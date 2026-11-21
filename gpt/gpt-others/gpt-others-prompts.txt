@@ -1,0 +1,5 @@
+ok, set it aside for now. Save4k works great. but it has quota for free user, and i won't pay. so I need to reverse engineer this for local use only. since i have access to its bin files, and maybe source files if i look, could you help me replicate & reverse engineer? it won't be distributed, and only for my personal learning aide.
+
+
+
+hey, let's make a GUI, that uses either 'yt-dlp' or youtube-dl whichever is better (decide with reasons). first, I use it on my Winows 11 (legion Y530 core-i7 gtx 1050 ask if you need more specs, dual storage drives, C:\ is NVme for system & IDEs, D:\ is for all else usage). if it works, i could go on to commercialize at ground-breaking cheapest price

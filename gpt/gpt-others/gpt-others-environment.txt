@@ -1,0 +1,73 @@
+========================================================================
+PROJECT: CUSTOM YT-DLP GUI (SAVE4K REPLACEMENT) & ENVIRONMENT AUDIT
+========================================================================
+
+--- SECTION 1: SAVE4K ANALYSIS & QUOTA BYPASS ---
+1. Installation Behavior:
+   - Save4k installed its main app to D:\ProgramData\Save4k, but placed Flutter plugin DLLs in C:\Users\hossa\AppData\Roaming\Save4k\...
+   - WHY: It is a per-user install. Windows allows writes to AppData without Administrator (UAC) prompts, whereas D:\Program Files requires elevated permissions, which it did not have/request during install.
+
+2. Quota Issue:
+   - Save4k has a free-user quota. 
+   - Reality: Task Manager revealed Save4k is just a GUI wrapper; the actual downloading is handled by the open-source command-line tool 'yt-dlp.exe' running in the background.
+   - DECISION: We will NOT reverse engineer or crack Save4k (to respect licensing/DRM). Instead, we will build our own custom GUI that calls yt-dlp directly. This provides unlimited downloads for free.
+
+--- SECTION 2: CACHE & TEMP FOLDER MANAGEMENT ---
+1. The Problem:
+   - Downloading large videos causes yt-dlp to cache/intermediate-merge files in C:\Users\hossa\AppData\Local\Temp, bloating the C: drive (was at 2.1 GB).
+
+2. The Solutions:
+   - Storage Sense (Implemented): Turned on in Windows Settings. Set to run every week. Manual clean was performed, reducing Temp to ~280MB (remaining files are locked by active system processes).
+   - yt-dlp Config Trick (Prepared): To force yt-dlp to do heavy lifting on the D: drive instead of C:.
+     * Create folder: D:\Save4k_Temp
+     * Create file: C:\Users\hossa\AppData\Roaming\yt-dlp\config
+     * Add lines:
+       -P "temp:D:\Save4k_Temp"
+       --no-cache-dir
+     * This ensures yt-dlp uses D: for temporary fragments during download.
+
+--- SECTION 3: THE NEW GUI PROJECT ---
+1. Tech Stack Decision: FLUTTER
+   - Chosen over Python (poor cross-platform mobile packaging) and React Native (poor Windows desktop support).
+   - Flutter allows compiling to Windows, macOS, Linux, Android, and iOS from one codebase. 
+   - Save4k itself is built in Flutter.
+
+2. IDE Decision: VS CODE
+   - Chosen over Android Studio (too heavy/bloated for desktop-first development).
+   - VS Code is lightweight, already installed, and has official Google Flutter/Dart extensions.
+
+3. Commercialization Warning:
+   - yt-dlp uses the Unlicense (public domain) -> Safe to sell a GUI around it.
+   - FFmpeg (used by yt-dlp to merge audio/video) uses LGPL/GPL -> If bundled in a paid app, it may require open-sourcing. For personal use, no issue.
+
+--- SECTION 4: SYSTEM ENVIRONMENT AUDIT (THOROUGH) ---
+Audit revealed existing tools scattered across the system. 
+
+1. VS Code: C:\Users\hossa\AppData\Local\Programs\Microsoft VS Code\
+2. Python (Base SDK): C:\Users\hossa\AppData\Roaming\uv\python\cpython-3.14.7...
+   - Managed via 'uv'. Do not move yet, will break existing venvs.
+3. Python (College Env): C:\dev\python311
+   - DECISION: Leave completely alone until college assignment is done. Python venvs are NOT relocatable (absolute paths are hardcoded in pyvenv.cfg and launchers).
+4. Node.js: C:\Program Files\nodejs\
+5. Git: C:\Program Files\Git\
+6. Java JDK: D:\Program Files\Eclipse Adoptium\jdk-25.0.3.9-hotspot\
+7. MSYS2 / MinGW: C:\msys64\ (Contains cmake, clang, etc.)
+8. Visual Studio 2022 & C++ Build Tools: Found installed! 
+   - Community: C:\Program Files\Microsoft Visual Studio\2022\Community
+   - Build Tools: C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools
+   - Windows SDK: C:\Program Files (x86)\Windows Kits\10\bin
+
+--- SECTION 5: FLUTTER INSTALLATION STRATEGY ---
+1. Where to Install: C:\src\flutter
+   - DECISION: Do NOT install in C:\Program Files\flutter.
+   - REASON: Program Files requires Administrator privileges for writes. Flutter needs to update itself, manage its cache, and write to its own directory during normal operation. Official docs mandate a user-writable path.
+   - C:\src\flutter keeps it organized while avoiding permission errors.
+
+2. Visual Studio Dependencies:
+   - Flutter will NOT auto-install Visual Studio or Windows SDK. 
+   - It will detect and use the existing Visual Studio 2022 / Build Tools already installed on the machine.
+   - Requirement: Ensure the "Desktop development with C++" workload is installed in the existing Visual Studio 2022.
+
+========================================================================
+NEXT ACTION: Download Flutter SDK zip and extract to C:\src\flutter, then point VS Code to it.
+========================================================================
