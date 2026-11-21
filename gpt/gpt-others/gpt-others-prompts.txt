@@ -2,4 +2,8 @@ ok, set it aside for now. Save4k works great. but it has quota for free user, an
 
 
 
-hey, let's make a GUI, that uses either 'yt-dlp' or youtube-dl whichever is better (decide with reasons). first, I use it on my Winows 11 (legion Y530 core-i7 gtx 1050 ask if you need more specs, dual storage drives, C:\ is NVme for system & IDEs, D:\ is for all else usage). if it works, i could go on to commercialize at ground-breaking cheapest price
+hey, let's make a GUI, that uses either 'yt-dlp' or youtube-dl whichever is better (decide with reasons). first, I use it on my Winows 11 (legion Y530 core-i7 gtx 1050 ask if you need more specs, dual storage drives, C:\ is NVme for system & IDEs, D:\ is for all else usage). if it works, i could go on to commercialize at ground-breaking cheapest price. 
+just develop the GUI, and charge the lowest possible price for it. Choose with reasoning: Python, Flutter, React native. Purpose it to cross-platform it if the prototype works on my windows. 
+I intend to build a server of my own, with my old laptop, elitebook 8570p (i5, 12GB RAM 1.2MHz, windows/kali-linux dual boot, dual sata storage of about 500GB each, one via caddy). It will be hosting as a server, that will take conversion requests via web API, and then allow download of the video for one ad each.
+
+
