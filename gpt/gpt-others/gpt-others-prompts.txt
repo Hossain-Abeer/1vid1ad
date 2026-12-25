@@ -1,9 +1,96 @@
-ok, set it aside for now. Save4k works great. but it has quota for free user, and i won't pay. so I need to reverse engineer this for local use only. since i have access to its bin files, and maybe source files if i look, could you help me replicate & reverse engineer? it won't be distributed, and only for my personal learning aide.
+ok now generate our 1vid1ad-gpt-roadmap-designTracker.txt and wait for validation. note, in our edition of the roadmap-designTracker, PHASE 0 must also include something like 'select programming language', 'choose ecosystem/stack' - if the VoiceBuddy-gpt-roadmap-designTracker.txt already didn't hinted this to you. 
+but you must not change the AI-ruleset. you can suggest changes/inserts to AI-ruleset, if I deem them valid, I'll proceed you to integrate/implement/insert them. 
+so let's do the AI-ruleset first. then we proceed with generating the 1vid1ad-gpt-roadmap-designTracker.txt with the validated/agreed AI-ruleset inside it
 
 
 
-hey, let's make a GUI, that uses either 'yt-dlp' or youtube-dl whichever is better (decide with reasons). first, I use it on my Winows 11 (legion Y530 core-i7 gtx 1050 ask if you need more specs, dual storage drives, C:\ is NVme for system & IDEs, D:\ is for all else usage). if it works, i could go on to commercialize at ground-breaking cheapest price. 
-just develop the GUI, and charge the lowest possible price for it. Choose with reasoning: Python, Flutter, React native. Purpose it to cross-platform it if the prototype works on my windows. 
-I intend to build a server of my own, with my old laptop, elitebook 8570p (i5, 12GB RAM 1.2MHz, windows/kali-linux dual boot, dual sata storage of about 500GB each, one via caddy). It will be hosting as a server, that will take conversion requests via web API, and then allow download of the video for one ad each.
 
 
+
+
+
+
+
+
+
+
+
+
+How we work on a project could be understood by the roadmap-designTrackers & roadmap-devTrackers of other projects of mine, which are of course unrelated & entirely different. but you could see the nature of my way of working. 
+in short, we do the different roadmaps in sequence:
+1. designTracker
+2. devTrackers
+3. deployTracker
+but they are just different types of roadmaps. and a roadmap is what we use to guide our way throughout the project. 
+
+desginTracker is where we decide on all aspects that could be decided before starting off. of course, we might come across those which only arise as we proceed with devTracker. in such instances, we decide on them on-demand and update both devTracker & designTracker aptly. and of course, we might also face aspects that we might skip for now and decide on later, but it's only when you suggest & I confirm you to do so.
+
+devTracker (development Tracker) is where implement all those on designTracker. like i said, there could be stuff we might not have on designTracker but need to develop. we do so and then update the designTracker aptly. so the devTracker 'corresponds' to the designTracker, not 'mirrors' it; this gives the flexibility we need to adapt to unforseen situation-demands
+
+deployTracker is where we port & deploy the project to another machine. it could be the target device, and the target device is project-dependent.
+
+since our project is a webApp, we need 3 or more phases in 'designTracker' & 'devTracker' roadmaps, not 'deployTracker' - Frontend, WebApp logic, Backend, depending on the project's need/nature.
+
+designTracker always starts with its "Section 0" as the re-clarification/listing out of the objectives of the project in focus & where we decide on the layout of the repo. 
+
+devTracker always starts with its "Section 0" as the environment setup & validation of existing data/repo & environment/binaries path. 
+
+
+express, wait for validation. if valid, expect uploads of those roadmaps as examples
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Throughout this entire chat, Always respond in short yet precise manner, with as few words as possible - for token efficiency & to help me retain focus.
+
+this chat will be related to the design, development & deployment of a webApp. GPT (you) will be teaching me concepts, guiding me & aiding me throughout the project; specifics of what & how you'll do will be detailed later. this will be on Github, which also serves as my portfolio as an engineer/developer.
+Name: 1vid1ad
+Type: WebApp, native app possible if seen growth when released commercially. primarily developed for self-consumption, hosted on one of my own machines, accessed via internal network. if satisfied we commercialize it - I intend to either buy hardware, build server machine, connect it to the web via real-IP with dedicated bandwidth, and host the webapp on it (gives me the opportunity to learn skills needs to build and admin servers); or pay a hosting service to do it. If in high demand (good profit), we proceed to build cross-platform native app. 
+
+
+Objectives:
+- downloads video from popular video sharing social media platforms. starting with Youtube. more platforms later, integrated as we proceed.
+- for Youtube, we use 'yt-dlp' as the engine. it's open-source. so when commercializing, we charge for the GUI-wrapper & other components of our webApp, so we are still legal to charge. 
+- two models of commercialization; [noob] 1 video downloaded for 1 ad prompted to screen of user (could be sourced from Adsense or whatever), or [premium]$5-monthly subscription, unlimited downloads with no ads. 
+- parallel downloading; max of [2 for noob] & [5 for premium] set by user. 
+- user profile, authentication via the common 'email & password'. 
+- to hook users in, a tab to benchmark & compare hardware/performance available. auxilary capability, not primary capability of the app, so could be focused on later after we already have a working app.
+- GUI & navigation as simple & user-friendly as possible. 
+- Aesthetics: minimalistic, modern, dark-tone/muted-colors, smooth animation. 
+- no AI-models needed as of yet, as no AI-capability is planned or seemed to be beneficial for now.
+
+I have 3 work devices: 
+1. Legion Y530 -> core i7, GTX 1050, 16GB RAM (2666MT/s), disk 0 (D:) SSD SATA 932GB, disk 1 (C:) SSD NVMe 954GB, Windows 11 (dual boot with Kali Linux on the same drive). My main workstation, preferrably not mobile. Primary machine. for development only, then ported to either of the other two.
+2. Thinkpad T460s -> core i5, 20GB RAM (2132MT/s), 256 NVMe SSD having (C:) & (D: of 10GB for temporary storing of data) virtual partitions, Windows 10. Secondary, mobile machine. for hosting local AI models and AI-based webApps. need each AI model to be sandboxed, as this device could be hosting multiple different models serving multiple different webApps for self-consumption. 
+3. EliteBook 8570p (solely for testing) -> dual boot (windows 10, kali linux), dual SATA SSD 500GB for each OS, one via caddy; 12GB (666MT/s) RAM; core-i5. intended to  serve (for self) as a cyber security lab: hosting docker instances, VMs, windows AD instances, databases for cyber security purposes. could also be sanctioned/sandboxed and serve as a database server. might not be relatable for now.
+
+Work will need to be synced across devices, since we be cloning Github repo locally. and so all development-related software, "~/dev/", and repo files,"~/DevApps/[repo]/", path must be consistent across devices. for this particular project, we have the repo files at "D:\DevApps\1vid1ad". "~/dev/" are synced via USB drive (external NVMe M.2 drive via an USB adapter).
+
+CPU-GPU capable: program must be developed with two 'branches of the pipeline' as its foundation - CPU-only, and GPU-enabled. let me explain, we are assumed to host it on T460s, but it doesn't have GPU so our app is CPU-only. but as we will be developing the app on both Y530 & T460s in tandem, like when I am home, it's always the Y530, when I travel, it's T460s - the app will have GPU-enabled processing so that its 'GPU-branch pipeline' could be 'tested' and utilized. of course, Y530 will not host the app for self-consumption. but when we commercialize the app, we intend to host the webapp on dedicated server - this 'GPU-branch pipeline' will then be ready to use, built in parallel with CPU-branch pipeline. furthermore, if as native app, we could expect smartphones to have the native app, and GPU-branch pipeline will become utilized again. needless to say, 'maxxed core utilization by default' for both CPU & GPU.
+
+
+about-me:
+Electrical & Electronics (B.Eng) {HAN University of Applied Sciences}, with certified specialization in 'Robotics & Automation'; Jr Cyber Security Analyst {Hack the Box}; Linux & Windows admin enthusiast {self}; PLC Electrical Engineer at HortiWorld; Music Composer {FL Studio, Audacity, Magix Music Maker}; Videography {MS Climpchamp, DaVinci Resolve}, 2D Graphics design {Canva, Photoshop, snapseed}, web dev {MERN stack, servers, flutter}; local AI dev (python, c++); hardware & kernel/firmware  (c++, rust).
+
+
+
+express your understanding. if valid, I'll prompt with task/data

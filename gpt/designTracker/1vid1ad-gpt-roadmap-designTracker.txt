@@ -1,0 +1,735 @@
+================================================================================
+1vid1ad — designTracker v1.0
+================================================================================
+
+CHANGES APPLIED
+- v1.0 : initial skeleton generated. No decisions taken yet. All items [ ].
+         PART A ruleset carried from VoiceBuddy v1.0 with three agreed
+         integrations:
+           (C1) §4 item 0.2 expanded to include programming language(s) and
+                ecosystem/stack(s).
+           (C2) §10 tracker filenames prefixed with project id:
+                1vid1ad-gpt-roadmap-<type>.txt.
+           (C3) §4 softens "fixed eight subsections" to per-project
+                subsection count; the eight topics remain required coverage
+                for this project.
+         Companion .txt writeups to be filled per subsection as we reach
+         each. Phase structure (Part B, Phases 1-5) provisional; amendable
+         via appendium.
+
+
+================================================================================
+PART A — AI-RULESET (governs this tracker)
+================================================================================
+
+================================================================================
+PRE-ROADMAP RULESET — STREAMLINED designTracker
+(unified; agreed; apply to all future projects)
+================================================================================
+
+--------------------------------------------------------------------------------
+0. AI-ROLE (cross-cutting; applies to all roadmap types)
+--------------------------------------------------------------------------------
+GPT's role per roadmap type:
+  - designTracker : teacher + decision aide. Teach the decision space
+                    (what each option is, how it works, trade-offs),
+                    prompt decisions as a list, record them in the tracker
+                    and companion .txt with full teaching prose.
+  - devTracker    : implementation guide. Guide the build of what was
+                    designed.
+  - deployTracker : deployment guide. Guide config/setup of the target
+                    machines.
+
+GPT is used as an aide/companion throughout every 1vid1ad roadmap —
+designTracker, devTracker, deployTracker — aiding, guiding, and consulting on
+design, development, and deployment alike.
+
+- GPT output is advisory. The engineer retains ownership and final say.
+- Substantive AI-generated material is logged per-project (see 0.1).
+
+--------------------------------------------------------------------------------
+1. PURPOSE & SCOPE
+--------------------------------------------------------------------------------
+The designTracker decides WHAT / WHY / HOW / WHERE for every component of the
+project's pipeline. It is written before and alongside development.
+
+- Every section/subsection contributes one component of a pipeline stage.
+- The pipeline is not laid out in one go; it is revealed sequentially as the
+  designTracker progresses upward. Section/subsection order corresponds to
+  pipeline stage order.
+- One pipeline only, with branches. Branches — not parallel pipelines — are how
+  multiple flows are expressed; branches reconnect to complete the dataflow.
+- Each subsection carries a companion .txt writeup that holds the design detail
+  (the decision log). The tracker entry itself is a short task-list pointer to
+  that writeup.
+
+- AI-aide note: GPT is used as a development aide/companion throughout —
+  drafting, review, and critique. All AI input is advisory; the engineer
+  retains ownership and logs substantive AI-generated material per 0.1.
+
+--------------------------------------------------------------------------------
+2. CORRESPONDENCE WITH devTracker
+--------------------------------------------------------------------------------
+- devTracker corresponds to designTracker — it does NOT mirror it. devTracker
+  is flexible: phases and subsections may differ; new items may arise during
+  development. No mapping table is kept; flexibility is deliberate.
+- Either tracker may lead; both may be progressed in parallel.
+- A devTracker step with no design counterpart is tagged (self-standing).
+- A designTracker subsection with no dev counterpart is tagged (decision-only).
+- Correspondence is declared in the headers of BOTH trackers.
+- A designTracker subsection ticks when its companion writeup is accepted
+  (designTracker leads; devTracker is flexible and may have no counterpart).
+- Appendium rule: any update in either tracker (new subsection, decision
+  change, correction) is mirrored in the other tracker as an appendium under
+  the relevant subsection. Both trackers stay updated in correspondence.
+- Retirement rule: when a decision in a subsection supersedes an earlier
+  item (from the brief, or from a previous subsection), the superseded
+  item is EXPLICITLY RETIRED — recorded as an appendium under the
+  subsection that owned it (or, if a brief-only item, noted under the
+  subsection that made it irrelevant). It is NOT silently dropped and
+  NOT carried forward as deferred.
+- Deferral hygiene: a deferred item carried to another subsection is
+  RE-EVALUATED at the receiving subsection against decisions made since
+  the deferral — retired if superseded, otherwise decided. Verbatim
+  carry-forward is a violation.
+- Machine-fact vs project-applicability: the machines' OS inventory is
+  a spec fact (0.3). Whether an OS participates in the project is a
+  project-applicability question (0.2/0.3). Do not let spec facts pull
+  non-applicable paths into a decision.
+
+--------------------------------------------------------------------------------
+3. TRACKING FORMAT, NUMBERING & TAGS
+--------------------------------------------------------------------------------
+- Checkboxes: [x] only. No status legend.
+- Numerals only, two levels: X.Y. No third-level numbering.
+- Sub-items are bullet text, never numbered children.
+- Strictly top-down, sequential.
+- Inline tags used on subsections:
+    (optional)        — may be skipped
+    (deferred)        — postponed; revisit trigger recorded
+    (self-standing)   — dev step with no design counterpart
+    (decision-only)   — design subsection with no dev counterpart
+  Tags are declared once in the Conventions subsection (Phase 0.6).
+- Deferred items are additionally visible in the Status block.
+
+--------------------------------------------------------------------------------
+4. PHASE 0 — REQUIRED COVERAGE (count per section not fixed)
+--------------------------------------------------------------------------------
+Subsection count per section is NOT fixed; it varies from project to project.
+The exact subsection division and count within Phase 0 — and within every
+other section — is decided in that project's tracker.
+
+Phase 0 covers the following topics as required coverage:
+
+  0.1 Project objectives (re-clarified)
+      Identity of the project, core task, products/deliverables, goals,
+      and any AI-usage rules.
+  0.2 Toolchain, environment, language & stack
+      OS, runtimes, programming language(s), ecosystem/stack(s),
+      libraries, versions.
+  0.3 Machines involved
+      Each device's role and the specs relevant to this project
+      (CPU / GPU / RAM / disk / OS).
+  0.4 Repo layout
+      Directories, files, .gitignore, portfolio-mirror note.
+  0.5 Data locations & sync
+      Data root, read/write paths, cross-device sync. Data inside the repo is
+      allowed when the project needs it; the policy is stated explicitly here,
+      not assumed.
+  0.6 Conventions
+      Naming, paths, numbering, encoding; declaration of the inline tags above.
+  0.7 Constants & config policy
+      Centralization, no magic numbers, evidence recorded when a constant is
+      amended.
+  0.8 Appendium mechanism
+      How and where later decision-changes are logged and back-referenced to
+      their origin subsection.
+
+No scope lock is used: the project stays dynamic and adapts to unforeseen
+conditions. Scope is expressed through objectives and through (optional) /
+(deferred) tags, not through a lock.
+
+--------------------------------------------------------------------------------
+5. SUBSECTION SCHEMA — IN THE TRACKER (SHORT)
+--------------------------------------------------------------------------------
+Each designTracker subsection is a short task-list entry:
+
+    [x] X.Y  TITLE
+        What  : the component/decision; scope; settled form — one line
+        Why   : the demand/constraint + objective tie forcing a decision
+        How   : how the chosen component(s) generally work — teaching prose,
+                non-code (what it is, how it functions, trade-offs, why chosen)
+        Where : position — the pipeline stage/component it contributes to.
+                pipeline stage + position; branch note if on a branch
+
+
+- These four fields are the only fields in the tracker entry.
+- The Where value is the same pipeline-contribution index recorded in the
+  writeup's Decision Record; it is recorded once, not duplicated.
+- Writeup location: declared once at tracker level (see header).
+  All designTracker writeups of all subsections live in the project's
+  gpt/designTracker/ directory, named designTracker-X.Y-topic.txt.
+
+--------------------------------------------------------------------------------
+6. COMPANION .TXT WRITEUP
+--------------------------------------------------------------------------------
+One companion .txt per subsection. It holds the design detail and expands the
+four fields in prose, followed by two blocks.
+
+Expanded fields:
+    What  / Why  / How  / Where — each explained below.
+
+    What (expanded):
+      - IDENTITY     : the component / decision named plainly.
+      - SCOPE        : what it includes; what it explicitly excludes.
+      - QUESTION     : the single question it answers.
+      - SETTLED FORM : one-line statement of the decision (settled).
+
+    Why (expanded):
+      - DEMAND       : the condition / constraint forcing a decision.
+      - OBJECTIVE TIE: which 0.1 objective(s) it serves.
+      - IF UNDECIDED : the cost of leaving it open.
+      - FILTERS      : the criteria the choice must satisfy.
+
+    How (expanded teaching content — required):
+      - WHAT each candidate option is — identity, plain language.
+      - HOW each option generally functions — the mechanism it uses.
+      - WHAT it does — the effect / capability it delivers.
+      - TRADE-OFFS — what each option costs, enables, forecloses.
+      - WHY the chosen option won — tied to the filters.
+      - GIVEN items are still taught: explain what they mean for the
+        project. Any related decision they expose (e.g. OS given →
+        server OS choice) is PROMPTED, never silently skipped.
+
+    Where (expanded):
+      - STAGE        : the pipeline stage / component it contributes to.
+      - POSITION     : sequential order; branch note if on a branch.
+      - PREDECESSOR  : what flows in from upstream.
+      - SUCCESSOR    : what flows out to downstream.
+
+Purpose Block:
+    Input                : what enters this component
+    Processing           : the transformation or decision performed
+    Output               : what leaves; format / units
+    Software / libraries : named tools
+    Pipeline position    : sequential order; branch note if the component is
+                           part of a branched path
+
+Decision Record:
+    Condition / Situation-demands : the condition that arose and what it
+                                    demands
+    Suggestions (if any)          : alternatives considered
+    Recommendation                : preferred option, with brief rationale
+    Decision + reason             : the settled choice and why it was chosen
+                                    over alternatives
+    Contribution to pipeline      : this subsection's index of its pipeline
+                                    component
+    Expected output               : outcome / behaviour / projection; ties to
+                                    project goals and portfolio value
+
+Evidence or reference, where it exists, is written inside Decision + reason.
+There is no separate Evidence or Verify field.
+
+No-gap rule
+  - If the What promises to decide X, the writeup must cover X.
+  - If a related decision is exposed and not yet prompted, it is carried
+    as an open item and prompted — not skipped.
+
+Working protocol per subsection (strict; no step may be skipped)
+  1. TEACH   — On entering X.Y the AI teaches the decision space: options,
+               trade-offs, recommendations, in prose. No companion .txt.
+  2. PROMPT  — The turn ends with an explicit decisions list — one line
+               per item — for the engineer to confirm/amend/reject. Handles
+               per §11 — same handles as the teaching turn, 1:1
+               correspondence. Every decision point must carry a
+               recommendation (§11). Iterate as needed until every item is
+               settled by the engineer.
+  3. SUMMARY — Once the engineer has settled all items, the AI prints a
+               DECISIONS SUMMARY: every item it deems decided, one line
+               each, marked [confirm], labelled with its §11 handle. This
+               is the AI's readback of the settled set. The engineer
+               validates or corrects it.
+  4. WAIT    — The AI NEVER writes the companion .txt on its own initiative.
+               Discussion, agreement, a validated summary, or "we have
+               enough data" is NOT consent to write. The AI waits for the
+               engineer's explicit instruction to produce the writeup
+               (e.g. "do the writeup").
+  5. WRITE   — Only after that explicit instruction does the AI produce the
+               companion .txt (per §5/§6 schema). Before producing it, the
+               AI states the writeup filename (per §10:
+               designTracker-<X.Y>-<topic>.txt) and its directory
+               (declared once at tracker level). If a settled item is still
+               missing, it asks before writing.
+  6. TICK    — The subsection ticks only after the writeup is accepted.
+
+  Violation guard: if the AI catches itself about to produce a writeup
+  without an explicit instruction, it stops and asks first. There is no
+  "reasonable inference" from the flow of conversation.
+
+Partwise consultation
+  - When a subsection has multiple parts (A / B / C / ...), the AI
+    presents ONE part at a time — teach + decisions list for that part
+    only. The engineer decides that part before the next is presented.
+  - The part split is proposed by the AI when the subsection is entered;
+    the engineer may accept, amend, or ask for a different split.
+  - Per-part decisions lists feed the DECISIONS SUMMARY once all parts
+    are settled.
+  - Do not bundle multiple parts into one teaching turn; do not present
+    the next part until the engineer has settled the current one.
+
+--------------------------------------------------------------------------------
+7. VERSIONING & CHANGE LOG
+--------------------------------------------------------------------------------
+- The designTracker title carries a version tag, e.g.
+  "1vid1ad — designTracker v1.0".
+- The version is bumped on structural change.
+- Edits are tracked in a CHANGES APPLIED header block at the top of the
+  tracker: a tracker-level change log of versioned edits.
+- Git history alone is not relied on; the CHANGES APPLIED block is visible to
+  any reader of the file.
+
+--------------------------------------------------------------------------------
+8. CLOSING BLOCKS
+--------------------------------------------------------------------------------
+At the end of the designTracker:
+
+- Key Decisions Summary — a fast-reference bullet list of the settled
+  decisions.
+- Status — the current state of the tracker and the next step.
+
+--------------------------------------------------------------------------------
+9. NOT APPLICABLE / DROPPED
+--------------------------------------------------------------------------------
+The following are deliberately not part of this ruleset, because the project is
+self-initiated rather than a graded assignment:
+
+- External authority citation (rubric / study guide / weekly sheets).
+- Ties to grading, oral assessment, defence, or submission.
+- A separate per-decision Evidence field in the tracker.
+- Logbook-doubling by the devTracker.
+- A hard rule that data must live outside the repo (the policy is stated in
+  Phase 0.5 instead).
+- A complexity-claim subsection.
+- Robustness and defence-prep as fixed phases (robustness, if needed, is a
+  normal subsection or a project-defined phase).
+- Defence or demo artefacts as fixed documents (project-specific; normal
+  subsections if wanted).
+- External-source citation format (no external authority to cite).
+- Cross-machine sync as a separate item (already covered by Phase 0.5).
+- (AI-usage rules moved to §0 as cross-cutting AI-ROLE.)
+
+--------------------------------------------------------------------------------
+10. TRACKER FILES & NAMING
+--------------------------------------------------------------------------------
+- Tracker subdirs: gpt/designTracker/, gpt/devTracker/, gpt/deployTracker/
+  (camelCase).
+- Tracker files (project-prefixed): <project>-gpt-roadmap-<type>.txt
+  (e.g. 1vid1ad-gpt-roadmap-designTracker.txt).
+- Per-subsection writeups: designTracker-<X.Y>-<topic>.txt (snake_case
+  topic) — same directory as the tracker.
+- Writeup location is declared once at tracker level (header) — all
+  designTracker writeups of all subsections live in gpt/designTracker/;
+  per-subsection Writeup fields are retired.
+- Tracker file structure: PART A — AI-RULESET, PART B — <PROJECT> DESIGNTRACKER.
+- Dates in appendiums: ISO YYYY-MM-DD.
+- Timestamps policy: appendiums carry dates (Appended field).
+  designTracker carries no other timestamps — git history is the date
+  source. devTracker's dated entries are its own convention (its
+  ruleset governs).
+
+--------------------------------------------------------------------------------
+11. PRESENTATION & HANDLES
+--------------------------------------------------------------------------------
+Consultation (teaching turns) is structured with stable handles so every
+decision is uniquely identifiable and trackable.
+
+Structure within a subsection [X.Y]:
+  - Parts          : A, B, C …
+  - Decision point : A.1, A.2, A.3 … (each is ONE decision)
+  - Options        : A.1.1, A.1.2, A.1.3 … (each option taught)
+  - Recommendation : mandatory for every decision point A.n — omitting it
+                     is a violation.
+  - Next part      : B.1, B.2 … with B.1.1, B.1.2 …
+
+Global handle form (used in decision lists, Settled Content, appendiums,
+and any cross-subsection reference):
+  [X.Y]-A.1     — decision point (part A)
+  [X.Y]-A.1.1   — option under it
+  [X.Y]-B.1     — decision point (part B); C.1 for part C; etc.
+  The part letter in the handle is the part the decision lives in —
+  never reuse A for a part-B decision.
+
+Decision list:
+  - Presented at the end of each part as a MIRROR of the teaching
+    presentation — same order, same handles, same structure. One line
+    per decision point. No renumbering, no re-derived order.
+  - Format: `[X.Y]-A.1: <chosen option / confirm-amend-reject>`.
+  - No fresh numbering; no decision without its handle.
+
+Teaching presentation:
+  - The teaching turn has EXACTLY TWO lists — no third list:
+      (1) TEACHING list — numbered bullets (1, 2, 3 …). Each numbered
+          item IS a decision point, carrying its handle (A.1, A.2 …;
+          B.1, B.2 …) with its options nested inline (A.1.1, A.1.2 …)
+          — each option briefly taught — and a mandatory Recommendation.
+      (2) DECISION PROMPT — a mirror of the teaching list: same order,
+          same handles, same structure. One line per decision point.
+  - THERE IS NO STANDALONE CONTEXT / FRAMING SECTION. Context belongs
+    INSIDE the numbered decision item(s) it serves — at the head of the
+    relevant item, before its options. Global context that applies to
+    the whole part is one or two unlabelled lead-in sentences, NOT a
+    labelled section, NOT its own header. A labelled "Context:" /
+    "Framing:" / "Preamble:" block is a violation — it creates a third
+    component.
+  - Two components only, always: (1) the teaching list of numbered
+    decision items — each item carries its own context inline —
+    (2) the decision prompt mirror.
+  - Handles ride on the numbered decision-point bullets — no separate
+    "decision points" list, no separate context list.
+  - No fresh numbering in the decision prompt; no re-derived order.
+  - Comparisons are presented as TABLES, not bullet lists or prose —
+    where options are compared at a decision point (each option row
+    carries its handle in a Handle column); where families / approaches
+    / criteria sets / proposed numbers are compared in the framing.
+
+Subsection references — written as [x.y] everywhere (e.g. [0.5], [1.1]).
+
+Traceability: settled content and appendiums cite handles rather than
+paraphrasing.
+
+================================================================================
+END OF AI-RULESET
+================================================================================
+
+
+================================================================================
+PART B — 1VID1AD DESIGNTRACKER
+================================================================================
+
+CORRESPONDENCE WITH devTracker
+  - devTracker corresponds to designTracker — not mirrors it; devTracker is
+    flexible. Phases/subsections may differ.
+  - Either tracker may lead; both may be progressed in parallel.
+  - Dev step without design counterpart : (self-standing).
+  - Design subsection without dev counterpart : (decision-only).
+  - A designTracker subsection ticks when its companion writeup is accepted
+    (designTracker leads).
+  - Appendium rule applies (see 0.8).
+  - Phase structure in Part B is provisional; amendable via appendium.
+
+WRITEUP LOCATION
+  - ~/DevApps/1vid1ad/gpt/designTracker/
+  - Named designTracker-<X.Y>-<topic>.txt
+  - Declared once here; per-subsection Writeup fields retired.
+
+TRACKER FILES
+  - ~/DevApps/1vid1ad/gpt/designTracker/1vid1ad-gpt-roadmap-designTracker.txt
+  - ~/DevApps/1vid1ad/gpt/devTracker/1vid1ad-gpt-roadmap-devTracker.txt
+  - ~/DevApps/1vid1ad/gpt/deployTracker/1vid1ad-gpt-roadmap-deployTracker.txt
+
+
+================================================================================
+PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
+================================================================================
+
+[ ] 0.1  PROJECT OBJECTIVES (RE-CLARIFIED)
+    What  : Re-state 1vid1ad identity, objectives, deliverables,
+            commercialization plan, AI-usage rules.
+    Why   : Anchor for every downstream decision.
+    How   : TBD — settled at 0.1.
+    Where : project-level anchor (no pipeline contribution).
+
+[ ] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
+    What  : Decide OS/runtimes, programming language(s), ecosystem/stack(s),
+            libraries, versions for dev and runtime.
+    Why   : Reproducibility across machines; language and stack choices
+            anchor every downstream build decision.
+    How   : TBD — settled at 0.2.
+    Where : development infrastructure.
+
+[ ] 0.3  MACHINES INVOLVED
+    What  : Roles and relevant specs of the devices involved (dev machines,
+            eventual host / target server).
+    Why   : Portability & deployment topology.
+    How   : TBD — settled at 0.3.
+    Where : deployment topology.
+
+[ ] 0.4  REPO LAYOUT
+    What  : Directory/file structure, .gitignore, portfolio-mirror note.
+    Why   : Consistent structure across machines; repo doubles as portfolio.
+    How   : TBD — settled at 0.4.
+    Where : filesystem contract.
+
+[ ] 0.5  DATA LOCATIONS & SYNC
+    What  : Data root, read/write paths, cross-device sync; state data-in-repo
+            policy explicitly.
+    Why   : 1vid1ad data policy must be declared, not assumed.
+    How   : TBD — settled at 0.5.
+    Where : data flow contract.
+
+[ ] 0.6  CONVENTIONS
+    What  : Naming, paths, numbering, encoding; declaration of inline tags.
+    Why   : Consistent readability, tooling, and review.
+    How   : TBD — settled at 0.6.
+    Where : meta-conventions.
+
+[ ] 0.7  CONSTANTS & CONFIG POLICY
+    What  : Centralization of constants; no magic numbers; amendment evidence.
+    Why   : Reproducibility and traceability.
+    How   : TBD — settled at 0.7.
+    Where : configuration layer.
+
+[ ] 0.8  APPENDIUM MECHANISM
+    What  : Where later decision-changes are logged and back-referenced.
+    Why   : Trackers must stay synchronized as decisions evolve.
+    How   : TBD — settled at 0.8.
+    Where : tracker maintenance mechanism.
+
+
+================================================================================
+PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
+================================================================================
+
+[ ] 1.1  DOWNLOAD ENGINE CORE
+    What  : Decide how the download engine (yt-dlp) is integrated and
+            invoked.
+    Why   : Objective 1 — download video from popular platforms, YouTube
+            first.
+    How   : TBD — settled at 1.1.
+    Where : pipeline stage 1 — download core.
+
+[ ] 1.2  PLATFORM ABSTRACTION LAYER
+    What  : Decide the adapter interface enabling later platforms beyond
+            YouTube.
+    Why   : Objective 1 — additional platforms integrated as we proceed.
+    How   : TBD — settled at 1.2.
+    Where : pipeline stage 1 — platform boundary.
+
+[ ] 1.3  PARALLEL DOWNLOAD ORCHESTRATION
+    What  : Decide concurrency model, worker pool, per-tier parallel limits
+            (2 noob / 5 premium).
+    Why   : Objective 5 — parallel downloading, tier-limited.
+    How   : TBD — settled at 1.3.
+    Where : pipeline stage 1 — concurrency layer.
+
+[ ] 1.4  DOWNLOAD STATE & PROGRESS REPORTING
+    What  : Decide how download status, progress, and completion are tracked
+            and surfaced.
+    Why   : Long-running jobs must report progress; drives UI and queue
+            behaviour.
+    How   : TBD — settled at 1.4.
+    Where : pipeline stage 1 — state surface.
+
+[ ] 1.5  STORAGE, NAMING & OUTPUT MANAGEMENT
+    What  : Decide where downloaded files live, naming scheme, lifecycle.
+    Why   : Downloads must land predictably for post-processing and user
+            delivery.
+    How   : TBD — settled at 1.5.
+    Where : pipeline stage 1 — output storage.
+
+
+================================================================================
+PHASE 2 — BACKEND: MEDIA PROCESSING PIPELINE  (provisional; amendable)
+================================================================================
+
+[ ] 2.1  POST-PROCESSING PIPELINE
+    What  : Decide format selection, container, transcoding chain after
+            download.
+    Why   : Downloaded media must be normalized/delivered in usable form.
+    How   : TBD — settled at 2.1.
+    Where : pipeline stage 2 — post-processing.
+
+[ ] 2.2  DUAL-CAPABLE FOUNDATION (CPU default + GPU branch)
+    What  : Decide how the CPU-only and GPU-enabled processing branches
+            are declared, selected, and kept in parallel.
+    Why   : Objective — dual-capable foundation; Y530 has GPU, T460s is
+            CPU-only; eventual dedicated server / native app may use GPU.
+    How   : TBD — settled at 2.2.
+    Where : pipeline stage 2 — dual-path processing branch.
+
+[ ] 2.3  FORMAT SELECTION & QUALITY HANDLING
+    What  : Decide defaults and user-facing quality/format options.
+    Why   : Users expect usable output; source formats vary.
+    How   : TBD — settled at 2.3.
+    Where : pipeline stage 2 — format policy.
+
+[ ] 2.4  OUTPUT VALIDATION
+    What  : Decide how processed output is verified before delivery.
+    Why   : Must not hand users corrupt or half-written files.
+    How   : TBD — settled at 2.4.
+    Where : pipeline stage 2 — validation gate.
+
+
+================================================================================
+PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
+================================================================================
+
+[ ] 3.1  BACKEND API & SERVICE CONTRACT
+    What  : Decide the HTTP/service API endpoints exposed.
+    Why   : Frontend needs a stable service contract.
+    How   : TBD — settled at 3.1.
+    Where : pipeline stage 3 — service contract.
+
+[ ] 3.2  FRONTEND–BACKEND BRIDGE
+    What  : Decide transport between frontend and backend.
+    Why   : WebApp logic needs reliable bidirectional transport.
+    How   : TBD — settled at 3.2.
+    Where : pipeline stage 3 — transport.
+
+[ ] 3.3  AUTHENTICATION & ACCOUNT SYSTEM
+    What  : Decide email & password auth, credential storage, session issue.
+    Why   : Objective 2 — user profile, authentication via email & password.
+    How   : TBD — settled at 3.3.
+    Where : pipeline stage 3 — auth.
+
+[ ] 3.4  USER PROFILE MANAGEMENT
+    What  : Decide profile structure, per-user settings, lifecycle.
+    Why   : Objective 2 — user profile.
+    How   : TBD — settled at 3.4.
+    Where : pipeline stage 3 — profile data.
+
+[ ] 3.5  SESSION & STATE MANAGEMENT
+    What  : Decide application state handling (auth session, active jobs,
+            download queue).
+    Why   : Multi-step flows — submit URL → download → deliver.
+    How   : TBD — settled at 3.5.
+    Where : pipeline stage 3 — state.
+
+[ ] 3.6  JOB QUEUE HANDLING
+    What  : Decide async execution for long-running download jobs.
+    Why   : Downloads are slow; UI must stay responsive.
+    How   : TBD — settled at 3.6.
+    Where : pipeline stage 3 — async execution.
+
+[ ] 3.7  FREEMIUM TIER ENFORCEMENT
+    What  : Decide how noob (ad-gated, 2 parallel) vs premium ($5/mo,
+            no ads, 5 parallel) tiers are gated and enforced.
+    Why   : Objective 3 — two commercialization models; objective 5 —
+            parallel limits per tier.
+    How   : TBD — settled at 3.7.
+    Where : pipeline stage 3 — tier gate.
+
+[ ] 3.8  AD SERVING INTEGRATION (noob tier)
+    What  : Decide ad source and how 1-video-per-ad gating is delivered
+            to the noob tier.
+    Why   : Objective 3 — noob monetization model.
+    How   : TBD — settled at 3.8.
+    Where : pipeline stage 3 — ad gate.
+
+[ ] 3.9  SUBSCRIPTION & BILLING (premium tier)
+    What  : Decide subscription mechanics, payment flow, entitlement.
+    Why   : Objective 3 — premium $5/monthly model.
+    How   : TBD — settled at 3.9.
+    Where : pipeline stage 3 — subscription system.
+
+[ ] 3.10  RATE LIMITING & QUOTAS
+    What  : Decide request rate limits and per-user quota guardrails.
+    Why   : Protect the service; enforce tier limits beyond parallelism.
+    How   : TBD — settled at 3.10.
+    Where : pipeline stage 3 — abuse guard.
+
+
+================================================================================
+PHASE 4 — FRONTEND  (provisional; amendable)
+================================================================================
+
+[ ] 4.1  LAYOUT & NAVIGATION
+    What  : Decide page structure and navigation flow.
+    Why   : Objective 6 — simple, user-friendly GUI.
+    How   : TBD — settled at 4.1.
+    Where : pipeline stage 4 — presentation.
+
+[ ] 4.2  AESTHETIC SYSTEM
+    What  : Decide colors, typography, spacing, iconography.
+    Why   : Objective 7 — minimalistic, modern, dark-tone/muted colors.
+    How   : TBD — settled at 4.2.
+    Where : pipeline stage 4 — visual language.
+
+[ ] 4.3  ANIMATION & TRANSITIONS
+    What  : Decide motion rules for UI feedback.
+    Why   : Objective 7 — smooth animations.
+    How   : TBD — settled at 4.3.
+    Where : pipeline stage 4 — motion.
+
+[ ] 4.4  DOWNLOAD FLOW UI
+    What  : Decide UI for URL submission, job status, progress, file
+            delivery.
+    Why   : Objectives 1 & 6 — core capability + usability.
+    How   : TBD — settled at 4.4.
+    Where : pipeline stage 4 — download interface.
+
+[ ] 4.5  ACCOUNT, PROFILE & AUTH UI
+    What  : Decide UI for sign-up, login, profile editing.
+    Why   : Objective 2 — user profile & authentication.
+    How   : TBD — settled at 4.5.
+    Where : pipeline stage 4 — account interface.
+
+[ ] 4.6  SUBSCRIPTION & BILLING UI
+    What  : Decide UI for premium upgrade, billing status, tier indicator.
+    Why   : Objective 3 — premium commercialization path.
+    How   : TBD — settled at 4.6.
+    Where : pipeline stage 4 — monetization interface.
+
+[ ] 4.7  BENCHMARK & COMPARISON UI  (deferred)
+    What  : Decide UI for hardware/performance benchmark & comparison tab.
+    Why   : Objective 4 — auxiliary capability, focused on after a working
+            app exists.
+    How   : TBD — settled at 4.7.
+    Where : pipeline stage 4 — auxiliary interface (not on core pipeline).
+
+
+================================================================================
+PHASE 5 — HOSTING & INFRASTRUCTURE DESIGN  (provisional; amendable)
+================================================================================
+
+[ ] 5.1  HOSTING TOPOLOGY
+    What  : Decide the trajectory — internal-network self-host → self-owned
+            real-IP server / paid host → native app path.
+    Why   : Objectives — self-consumption first, commercialize if satisfied.
+    How   : TBD — settled at 5.1.
+    Where : infrastructure layer — hosting.
+
+[ ] 5.2  SERVER SPECIFICATION & PROVISIONING APPROACH
+    What  : Decide server hardware spec (buy / build) or paid-host plan,
+            and the provisioning path.
+    Why   : Learning goal — build & admin own servers; also commercial
+            readiness.
+    How   : TBD — settled at 5.2.
+    Where : infrastructure layer — server.
+
+[ ] 5.3  NETWORK EXPOSURE & REAL-IP SETUP
+    What  : Decide real-IP, dedicated bandwidth, firewall, DNS/domain
+            approach.
+    Why   : External access is required for commercial release.
+    How   : TBD — settled at 5.3.
+    Where : infrastructure layer — network.
+
+[ ] 5.4  NATIVE APP PATH
+    What  : Decide cross-platform native app approach and when it
+            activates (if growth/profit triggers it).
+    Why   : Objective — native app possible if growth when released
+            commercially.
+    How   : TBD — settled at 5.4.
+    Where : infrastructure layer — distribution channel (future).
+
+
+================================================================================
+KEY DECISIONS SUMMARY (fast reference)
+================================================================================
+(none yet — tracker not started)
+
+================================================================================
+STATUS
+================================================================================
+- v1.0 skeleton generated. No decisions taken. All subsections [ ].
+- PART A ruleset carried from VoiceBuddy v1.0 with three agreed
+  integrations (C1, C2, C3).
+- Phase structure (Parts B, Phases 1-5) provisional; amendable via
+  appendium when reached.
+- Open questions for 0.x/1.x:
+    - Whether "Hosting & Infrastructure" (Phase 5) overlaps with
+      deployTracker responsibilities; resolve at first entry into
+      Phase 5.
+    - Whether "Platform Extensibility" deserves its own phase separate
+      from 1.2; resolve at first entry into Phase 1.
+- Next step: begin at 0.1.
