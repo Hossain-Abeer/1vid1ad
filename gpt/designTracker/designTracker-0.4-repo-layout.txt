@@ -1,0 +1,1074 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[0.4] REPO LAYOUT
+================================================================================
+File     : designTracker-0.4-repo-layout.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [0.4]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The internal shape of the 1vid1ad repository — its top-level directories
+  and files, the backend and frontend package structures, the creds/data/
+  gpt placement, the .gitignore policy, the deploy/ home, the portfolio-
+  mirror posture, and the roadmap-phase-to-code-dir mapping.
+
+SCOPE
+  Includes:
+    - repo identity: monorepo, name, visibility, licence, branch strategy
+    - backend structure: package name, skeleton, services/ growth, manifests,
+      tests, pyproject.toml content
+    - frontend structure: core/web split, subdirs, layering rule, package
+      files, tsconfig strategy, Node .gitignore categories
+    - placement: creds/, data/, docs/, gpt/, src/, top-level files, deploy/,
+      models/ category decision, remaining .gitignore categories
+    - roadmap-phase-to-code mapping for Phases 1–5
+    - portfolio-mirror posture
+    - deferred items carried forward
+  Explicitly excludes:
+    - naming conventions (snake_case / kebab-case / X.Y) → [0.6]
+    - data policy + data/ .gitignore final status → [0.5]
+    - sync carrier + paths → [0.5]
+    - absolute paths, machine-level locations → [0.5]
+    - tech stack choice → [0.2]
+    - pipeline content → Phases 1–5
+    - actual code that fills these dirs
+
+QUESTION
+  What does the 1vid1ad repo look like internally so it stays portfolio-
+  legible, multi-machine reproducible, secrets-safe, structurally ready for
+  the Python/uv/FastAPI + React/TS/Vite stack, and consistent with the
+  machine-level and identity decisions already settled in [0.3]?
+
+SETTLED FORM
+  Monorepo `1vid1ad`, public from start, MIT licence, main-only branch with
+  short-lived feature branches when a large refactor needs isolation. Top-
+  level: backend/ frontend/ docs/ gpt/ src/ creds/ data/ deploy/ + README.md
+  LICENSE .gitignore .editorconfig .env .dockerignore. Backend:
+  backend/app/{main.py, api/, services/, database/, core/} + backend/tests/
+  + pyproject.toml + uv.lock (no requirements.txt). Frontend: core/{api/,
+  state/, models/} + web/{components/, pages/, routes/, styles/} +
+  package.json pnpm-lock.yaml tsconfig.json (single, path aliases @core/*
+  @web/*) vite.config.ts. `creds/` = secrets only (ignored except .gitkeep
+  + README.md); `.env` at repo root tracked (config); `.env.*` ignored.
+  `data/` placeholder exists, ignored for now (policy → [0.5]). `docs/`
+  holds mandated prose (architecture overview + setup guide; filenames →
+  [0.6]). `gpt/{designTracker,devTracker,deployTracker}/` with 1vid1ad-gpt-
+  roadmap-<type>.txt naming. `src/` = cross-cutting helper scripts.
+  `deploy/` holds Dockerfile + compose.yaml; .dockerignore at repo root.
+  `models/` .gitignore category dropped (no AI models in 1vid1ad). Full
+  roadmap-phase-to-code mapping for Phases 1–5. Portfolio-mirror via
+  README + repo description + topics + visible gpt/ trackers.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  1vid1ad is a self-initiated, self-hosted webapp whose repo doubles as the
+  engineer's portfolio. Multi-machine work (Y530 Kali dev → T460s Ubuntu
+  target → eventual commercial server) needs a clean, reproducible layout
+  that doesn't leak secrets on a public repo. The backend/DB layer,
+  frontend core/web split, and tracker location are all decided; they need
+  a home. VoiceBuddy [0.4] already settled the same machine-agnostic
+  layout — and after the [0.2] collapse to uv + deploy-only Docker, the
+  repo shape is near-identical; 1vid1ad therefore inherits the bulk and
+  only adapts the aspects that diverge.
+
+OBJECTIVE TIE
+  [0.1]-D.1  v1 deliverable set (repo, running self-hosted instance, ...)
+  [0.1]-D.2  public GitHub repo; thorough README; trackers committed
+  [0.1]-D.3  trackers = AI-usage record (no separate log)
+  [0.1]-D.5  docs/ = architecture overview + setup guide
+  [0.1]-C.1  minimum-surface UI → clean frontend structure
+  [0.1]-C.2  dark minimal aesthetic → styles/ + design tokens
+  [0.1]-C.4  email+password + OAuth → auth services
+  [0.1]-C.6  dual-capable foundation → services/media/ CPU/GPU branches
+  [0.1]-C.8  hosting trajectory → deploy/ home
+  [0.2]-A.3.1  canonical Linux home paths
+  [0.2]-E.10.1  repo via GitHub; ~/dev/ via USB; DB/data per-machine
+  [0.3]-C.2.1  `hosted` group (creds/ placement)
+  [0.3]-B.4.1  Y530 D: scratch (data placement downstream)
+
+IF UNDECIDED
+  Repo layout drifts as code lands; secrets and data leak into git on a
+  public repo; the frontend core/web split ([0.2]-Part D) has nowhere to
+  land; the trackers have no agreed home; deploy artefacts have no home;
+  roadmap phases would invent their own dirs on the spot; deployTracker
+  paths would be made up.
+
+FILTERS
+  F1  Portfolio-legibility (public repo, README front door).
+  F2  Multi-machine reproducibility (paths from [0.2]-A.3.1).
+  F3  Secrets safety on a public repo (.gitignore + creds/ discipline).
+  F4  Structural readiness for the [0.2] stack (FastAPI + uv;
+      React + Vite + TS + core/web + pnpm).
+  F5  Minimal ceremony for a solo project.
+  F6  Consistency with VoiceBuddy [0.4] where the machine/stack model is
+      shared (after [0.2] collapse).
+  F7  Native-ready architecture ([0.2]-Part D) without premature native
+      work ([0.1]-C.8.1).
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–E): VoiceBuddy [0.4] + appendiums
+A1–A3 settled the same repo shape on the same machine set. After the
+[0.2] appendium A1 collapse (uv + deploy-only Docker), the repo shape is
+near-identical; 1vid1ad inherits the bulk and adapts the divergences
+recorded in the comparison section below. Where a decision is inherited
+verbatim, the teaching below cites that inheritance and records the
+settled outcome without re-teaching alternatives that were already settled
+in VoiceBuddy.
+
+--------------------------------------------------------------------------------
+PART A — REPO IDENTITY
+--------------------------------------------------------------------------------
+
+1. [0.4]-A.1 — Repo scope (monorepo)
+  Teaching: One GitHub repo containing backend, frontend, docs, trackers,
+  creds, scripts, deploy — vs split repos. Monorepo gives one clone per
+  machine, atomic commits across API+UI, single portfolio link, single
+  README. Split repos would mean independent release cadence (not needed
+  solo), two clones, two READMEs, two portfolio links, and cross-cutting
+  commits spanning repos.
+  Options:
+    A.1.1  Monorepo.
+    A.1.2  Split repos (backend / frontend).
+  Recommendation: A.1.1 — inherits VoiceBuddy [0.4]; solo project;
+  portfolio-legibility.
+  SETTLED: A.1.1.
+
+2. [0.4]-A.2 — Repo name
+  Teaching: Project name = repo name → GitHub URL /<user>/1vid1ad. The
+  name was settled at [0.1]-A.1.1 as repo + public product name; the
+  repo-name decision confirms that settlement.
+  Options:
+    A.2.1  `1vid1ad`.
+    A.2.2  Different repo name.
+  Recommendation: A.2.1 — confirm [0.1]-A.1.1.
+  SETTLED: A.2.1.
+
+3. [0.4]-A.3 — Repo visibility
+  Teaching: Public from start (portfolio objective, [0.1]-D.2.1; public
+  process signal via gpt/ trackers) vs private until v1 (polished reveal;
+  portfolio deferred; secrets discipline deferred). Public posture pushes
+  secrets discipline into .gitignore and creds/README where it belongs.
+  Options:
+    A.3.1  Public from start.
+    A.3.2  Private until v1.
+  Recommendation: A.3.1 — confirm [0.1]-D.2.1.
+  SETTLED: A.3.1.
+
+4. [0.4]-A.4 — Licence
+  Teaching: Open item — never settled in VoiceBuddy [0.4]; decided here.
+  MIT is permissive, standard portfolio signal, minimal text; allows
+  commercial use (matches the yt-dlp wrapper monetization posture —
+  charging for the wrapper, not the engine). Apache 2.0 adds explicit
+  patent grant; GPL v3 copyleft may conflict with commercialization; no
+  licence defaults to all-rights-reserved (blocks portfolio reuse
+  expectations).
+  Options:
+    A.4.1  MIT.
+    A.4.2  Apache 2.0.
+    A.4.3  GPL v3.
+    A.4.4  No licence.
+  Recommendation: A.4.1 — commercialization-compatible; portfolio-standard.
+  SETTLED: A.4.1 MIT.
+
+5. [0.4]-A.5 — Branch strategy
+  Teaching: Solo self-consumption; main-only with short-lived feature
+  branches when a large refactor needs isolation. Two long-lived branches
+  (main+dev) add discipline a solo project doesn't need; feature-per-PR is
+  heavy ceremony.
+  Options:
+    A.5.1  Main-only + short-lived feature branches when needed.
+    A.5.2  main + dev.
+    A.5.3  Feature-per-PR.
+  Recommendation: A.5.1 — inherits VoiceBuddy [0.4].
+  SETTLED: A.5.1.
+
+--------------------------------------------------------------------------------
+PART B — BACKEND STRUCTURE
+--------------------------------------------------------------------------------
+
+6. [0.4]-B.1 — Backend package name
+  Teaching: `backend/app/` matches the FastAPI idiom (`from app.main import
+  app`) and avoids a second layer. `backend/1vid1ad/` makes the package
+  installable later; extra layer not needed now. `backend/src/` clashes
+  with the top-level `src/` helper-scripts dir.
+  Options:
+    B.1.1  `backend/app/`.
+    B.1.2  `backend/1vid1ad/`.
+    B.1.3  `backend/src/`.
+  Recommendation: B.1.1 — inherits VoiceBuddy [0.4].
+  SETTLED: B.1.1.
+
+7. [0.4]-B.2 — Backend subdirectory layout
+  Teaching: Inherit VoiceBuddy's `backend/app/{main.py, api/, services/,
+  database/, core/}` skeleton — proven FastAPI idiom. Project-specific
+  top-levels (`download/`, `media/`, `platforms/` as siblings of `app/`)
+  would duplicate what `services/` is for; flattening loses separation of
+  concerns.
+  Options:
+    B.2.1  Same skeleton: main.py, api/, services/, database/, core/.
+    B.2.2  Add project-specific top-levels.
+    B.2.3  Flatten.
+  Recommendation: B.2.1.
+  SETTLED: B.2.1.
+
+  Subdir responsibilities (inherited + adapted):
+    api/       — HTTP routes/routers (Phase 3.1 endpoints; auth endpoints;
+                 tier endpoints; billing endpoints)
+    services/  — business logic: download engine, media processing,
+                 platform adapters, job queue, tier enforcement, ad gates,
+                 billing logic, rate limiting
+    database/  — DB code (not user data): migrations/, models.py,
+                 connection.py; Alembic home
+    core/      — config, security helpers, settings load, secrets read
+    main.py    — FastAPI app + Uvicorn entry
+
+8. [0.4]-B.3 — `services/` internal subdirs
+  Teaching: VoiceBuddy had `services/queue/`; 1vid1ad has more services.
+  Growing organically means: `services/queue/` now (required by Phase 3.6);
+  other subdirs land when their roadmap subsection begins. Pre-creating all
+  subdirs now would be premature (dirs may rename as phases settle);
+  flattening loses grouping.
+  Options:
+    B.3.1  Grow organically: queue/ now; others land per phase.
+    B.3.2  Pre-create all subdirs with .gitkeep.
+    B.3.3  Flat services/ (no subdirs).
+  Recommendation: B.3.1 — organic growth; avoids speculative empty dirs.
+  SETTLED: B.3.1.
+  LANDING MAP: services/queue/ now; services/auth/, services/profile/,
+  services/session/, services/tiers/, services/ads/, services/billing/,
+  services/rate_limit/ land with Phase 3 subsections; services/download/,
+  services/platforms/ land with Phase 1; services/media/ lands with
+  Phase 2.
+
+9. [0.4]-B.4 — Backend manifests
+  Teaching: After the [0.2] collapse to uv, VoiceBuddy's `requirements.txt`
+  + `pyproject.toml` becomes uv-shaped: `pyproject.toml` + `uv.lock` (uv
+  manages deps; no requirements.txt). Keeping requirements.txt alongside is
+  belt-and-suspenders redundancy; requirements.txt alone contradicts the
+  uv collapse.
+  Options:
+    B.4.1  `pyproject.toml` + `uv.lock` (no requirements.txt).
+    B.4.2  `pyproject.toml` + `uv.lock` + `requirements.txt`.
+    B.4.3  `requirements.txt` only.
+  Recommendation: B.4.1.
+  SETTLED: B.4.1.
+
+10. [0.4]-B.5 — Tests directory
+  Teaching: `backend/tests/` mirroring `app/` structure — inherits VoiceBuddy;
+  standard pytest layout. Co-located `backend/app/tests/` is non-standard;
+  top-level `tests/` mixes backend + frontend tests.
+  Options:
+    B.5.1  `backend/tests/` mirroring app/.
+    B.5.2  `backend/app/tests/`.
+    B.5.3  Top-level tests/.
+  Recommendation: B.5.1.
+  SETTLED: B.5.1.
+
+11. [0.4]-B.6 — `pyproject.toml` content beyond metadata
+  Teaching: VoiceBuddy carried ruff config + project metadata in
+  pyproject.toml. 1vid1ad inherits: metadata, ruff config, pytest config,
+  mypy config (if adopted). One file for Python tooling; separate
+  ruff.toml / pytest.ini / mypy.ini would scatter config.
+  Options:
+    B.6.1  pyproject.toml carries metadata + ruff + pytest + mypy.
+    B.6.2  Separate ruff.toml / pytest.ini / mypy.ini.
+    B.6.3  Metadata only.
+  Recommendation: B.6.1 — ruff is confirmed; pytest/mypy defaults inherited.
+  SETTLED: B.6.1.
+
+--------------------------------------------------------------------------------
+PART C — FRONTEND STRUCTURE
+--------------------------------------------------------------------------------
+
+12. [0.4]-C.1 — core/web split
+  Teaching: VoiceBuddy adopted `frontend/core/` + `frontend/web/` layering
+  to serve its native-app plan. 1vid1ad's native is deferred to [5.4], but
+  [0.2]-Part D's architecture is "native-ready". Adopting the split now
+  preserves [5.4] optionality cheaply; a flat `frontend/src/` would lose
+  the agnostic boundary and require rework if native materializes. The
+  cost is one directory boundary.
+  Options:
+    C.1.1  Adopt split: core/ + web/.
+    C.1.2  Flat `frontend/src/`.
+    C.1.3  Flat + defer decision to [5.4].
+  Recommendation: C.1.1 — inherits VoiceBuddy; matches [0.2] native-ready
+  note; same structural choice, different justification (optionality vs
+  active native plan).
+  SETTLED: C.1.1.
+
+13. [0.4]-C.2 — `core/` subdirs
+  Teaching: `core/{api/, state/, models/}` — inherits VoiceBuddy; matches
+  [0.2]-D.5.1 (TanStack Query + Zustand) and [0.2]-D.6.1 (EventSource).
+  Dropping models/ co-locates types with consumers (less discoverable);
+  renaming to client/store/types diverges from VoiceBuddy vocabulary.
+  Options:
+    C.2.1  core/{api/, state/, models/}.
+    C.2.2  core/{api/, state/}.
+    C.2.3  core/{client/, store/, types/}.
+  Recommendation: C.2.1.
+  SETTLED: C.2.1.
+
+14. [0.4]-C.3 — `web/` subdirs
+  Teaching: `web/{components/, pages/, routes/, styles/}` — standard React
+  layout: reusable components; route-level pages; route definitions (React
+  Router v6); Tailwind/token styles. Additional detail: `web/styles/` holds
+  Tailwind base + CSS-variable design tokens ([0.2]-D.3.1);
+  `web/components/ui/` is the shadcn/ui copy-in home ([0.2]-D.4.1).
+  Fewer dirs (components/views) or flat loses clarity.
+  Options:
+    C.3.1  web/{components/, pages/, routes/, styles/}.
+    C.3.2  web/{components/, views/}.
+    C.3.3  Flat web/.
+  Recommendation: C.3.1.
+  SETTLED: C.3.1.
+
+15. [0.4]-C.4 — Layering rule
+  Teaching: `web → core` only; `core/` must not import DOM APIs or `web/`
+  — enforces native-reusability; matches VoiceBuddy [0.4]. Bidirectional
+  imports destroy the boundary; ESLint boundary enforcement is stronger
+  than convention but extra config.
+  Options:
+    C.4.1  web → core only; core no DOM imports.
+    C.4.2  Bidirectional imports allowed.
+    C.4.3  Enforce via ESLint boundary rule (optional).
+  Recommendation: C.4.1 as rule; C.4.3 recorded as (optional) — can be
+  added when friction justifies it.
+  SETTLED: C.4.1 as rule; C.4.3 (optional).
+
+16. [0.4]-C.5 — Package files
+  Teaching: `frontend/{package.json, pnpm-lock.yaml, tsconfig.json,
+  vite.config.ts}` — inherits VoiceBuddy; matches [0.2]-D.9.1 (pnpm),
+  [0.2]-E.5.1 (Node 22 LTS, TS 5.x, Vite). Tailwind/PostCSS configs are
+  needed once Tailwind lands (Phase 4); `.npmrc` is pnpm tuning not needed
+  now.
+  Options:
+    C.5.1  package.json, pnpm-lock.yaml, tsconfig.json, vite.config.ts.
+    C.5.2  Add .npmrc.
+    C.5.3  Add tailwind.config.* + postcss.config.*.
+  Recommendation: C.5.1; Tailwind/PostCSS configs land at Phase 4 ([4.2]
+  aesthetic system); `.npmrc` deferred.
+  SETTLED: C.5.1.
+
+17. [0.4]-C.6 — TypeScript config strategy
+  Teaching: Single `tsconfig.json` with path aliases (`@core/*`, `@web/*`)
+  — one file; aliases make the layering visible. Split configs (Vite
+  scaffold default) are Vite-standard but more files; project references
+  are monorepo-grade overkill for one frontend.
+  Options:
+    C.6.1  Single tsconfig.json with path aliases.
+    C.6.2  Split configs (app + node).
+    C.6.3  Split configs + project references.
+  Recommendation: C.6.1 — may be revisited if Vite's scaffold demands split.
+  SETTLED: C.6.1.
+
+18. [0.4]-C.7 — Node .gitignore categories
+  Teaching: `node_modules/, dist/, build/, .vite/, .turbo/, .next/` —
+  inherits VoiceBuddy; covers current + possible future tooling. Narrower
+  (node_modules + dist only) may need additions later; current-only
+  (.vite only) omits .next/, .turbo/ defensive coverage.
+  Options:
+    C.7.1  Full defensive set.
+    C.7.2  node_modules/, dist/ only.
+    C.7.3  Current only.
+  Recommendation: C.7.1.
+  SETTLED: C.7.1.
+
+--------------------------------------------------------------------------------
+PART D — PLACEMENT
+--------------------------------------------------------------------------------
+
+19. [0.4]-D.1 — `creds/` placement
+  Teaching: Inherits VoiceBuddy [0.4] + appendium A2 + [0.2]-E.11.1.
+  Top-level `creds/` = secrets only; `creds/.gitkeep` + `creds/README.md`
+  (names, no values) committed; `.env` at repo root tracked (config);
+  `.env.*` ignored. VoiceBuddy original C1 (all secrets incl. `.env` in
+  creds/) was superseded by appendium A2; all-in untracked .env contradicts
+  [0.2]-E.11.1.
+  Options:
+    D.1.1  creds/ secrets only; .env at root tracked (config); .env.*
+           ignored; creds/.gitkeep + README.md committed.
+    D.1.2  All secrets incl. .env in creds/.
+    D.1.3  All-in untracked .env.
+  Recommendation: D.1.1 — confirm inherit.
+  SETTLED: D.1.1.
+
+20. [0.4]-D.2 — `data/` placement
+  Teaching: Inherits [0.4] placeholder; policy → [0.5]. `data/` placeholder
+  exists in repo, ignored for now; policy finalized at [0.5]. No `data/`
+  dir means policy-only; committing sample data now is premature (privacy
+  default on a public repo).
+  Options:
+    D.2.1  data/ placeholder exists, ignored for now; policy → [0.5].
+    D.2.2  No data/ dir.
+    D.2.3  data/ committed now.
+  Recommendation: D.2.1 — confirm inherit; full policy → [0.5].
+  SETTLED: D.2.1.
+
+21. [0.4]-D.3 — `docs/` placement
+  Teaching: [0.1]-D.5.1 mandates content: architecture overview + setup
+  guide. VoiceBuddy's docs/ was optional (G1); 1vid1ad's content is
+  mandated. Filenames deferred to [0.6] naming conventions.
+  Options:
+    D.3.1  docs/ holds mandated prose; filenames → [0.6].
+    D.3.2  docs/ optional.
+    D.3.3  No docs/.
+  Recommendation: D.3.1.
+  SETTLED: D.3.1.
+
+22. [0.4]-D.4 — `gpt/` placement
+  Teaching: Already settled at [0.2] tracker-level declarations.
+  `gpt/{designTracker,devTracker,deployTracker}/` with
+  `1vid1ad-gpt-roadmap-<type>.txt` + per-subsection writeups
+  `designTracker-X.Y-topic.txt`. VoiceBuddy's plain `roadmap-<type>.txt`
+  naming contradicts ruleset §10 C2 (project-prefixed).
+  Options:
+    D.4.1  gpt/ with project-prefixed filenames.
+    D.4.2  VoiceBuddy plain naming.
+  Recommendation: D.4.1 — confirm.
+  SETTLED: D.4.1.
+
+23. [0.4]-D.5 — `src/` placement
+  Teaching: Top-level `src/` = cross-cutting helper scripts (dev/build/
+  deploy); not the backend package; not the frontend. Inherits VoiceBuddy
+  [0.4] (user preference over `scripts/`). No helpers dir → ad-hoc
+  placement.
+  Options:
+    D.5.1  Top-level src/ = cross-cutting helper scripts.
+    D.5.2  scripts/ instead.
+    D.5.3  No helpers dir.
+  Recommendation: D.5.1 — inherits VoiceBuddy.
+  SETTLED: D.5.1.
+
+24. [0.4]-D.6 — Top-level files
+  Teaching: `README.md`, `LICENSE`, `.gitignore`, `.editorconfig`, `.env`
+  — exactly. No `.env.example` (dropped by VoiceBuddy appendium A2 — `.env`
+  is committed config); no top-level `requirements.txt` or `package.json`
+  (they live in backend/ and frontend/). CI files (.github/) deferred per
+  VoiceBuddy D.6. `.nvmrc` / `.python-version` not in VoiceBuddy; optional.
+  Options:
+    D.6.1  README.md, LICENSE, .gitignore, .editorconfig, .env.
+    D.6.2  Add .env.example.
+    D.6.3  Add CI files.
+    D.6.4  Add .nvmrc / .python-version.
+  Recommendation: D.6.1 — confirm inherit.
+  SETTLED: D.6.1.
+
+25. [0.4]-D.7 — `deploy/` home decision
+  Teaching: VoiceBuddy added `deploy/` (Dockerfile + compose.yaml) + root
+  `.dockerignore` at its [1.2] (Docker assumed). 1vid1ad: Docker
+  deploy-time only ([0.2]-A.4.2 after collapse) but definitely present
+  (self-consumption host on T460s; eventual commercial hosting). Adopting
+  `deploy/` now is standard and ready when deployTracker or Phase 5 lands.
+  Deferring risks ad-hoc placement; putting Dockerfile at root clutters
+  top-level.
+  Options:
+    D.7.1  deploy/ now: deploy/Dockerfile, deploy/compose.yaml;
+           .dockerignore at repo root.
+    D.7.2  Defer deploy/ creation to Phase 5.
+    D.7.3  Dockerfile/compose at repo root.
+  Recommendation: D.7.1.
+  SETTLED: D.7.1.
+
+26. [0.4]-D.8 — `models/` .gitignore category
+  Teaching: VoiceBuddy has AI models → `models/` in .gitignore. 1vid1ad has
+  no AI models ([0.1]; user note). Dropping `models/` keeps .gitignore
+  lean; keeping it defensively causes slight noise with no benefit.
+  Options:
+    D.8.1  Drop `models/` category.
+    D.8.2  Keep `models/` defensively.
+    D.8.3  Keep but drop now, re-add if ever needed (= D.8.1 in practice).
+  Recommendation: D.8.1 — drop; no AI models in 1vid1ad.
+  SETTLED: D.8.1.
+
+27. [0.4]-D.9 — `.gitignore` remaining categories
+  Teaching: Inherit VoiceBuddy [0.4] + A1/A2 minus `models/` (D.8).
+  Categories: Python (VoiceBuddy pattern), Node (C.7.1), Env/secrets
+  (`.env` tracked; `.env.*` ignored), IDE (`.vscode/*` except
+  `settings.json` + `extensions.json` — [0.2]-E.8.1), OS, Logs, creds
+  (except `.gitkeep` + README), data (ignored for now). Minimal would lose
+  defensive categories; adding more aggressive ignores can be done later.
+  Options:
+    D.9.1  Full inherited set as described.
+    D.9.2  Minimal (Python/Node/Env only).
+    D.9.3  More aggressive (add *.tmp, *.bak, etc.).
+  Recommendation: D.9.1.
+  SETTLED: D.9.1.
+
+--------------------------------------------------------------------------------
+PART E — ROADMAP-TO-CODE MAPPING, PORTFOLIO MIRROR, DEFERRED ITEMS
+--------------------------------------------------------------------------------
+
+28. [0.4]-E.1 — Phase 1 (download engine & platform layer) → code dirs
+  Teaching: Phase 1 = download engine core, platform abstraction, parallel
+  orchestration, state/progress, storage. Mapping: `services/download/`
+  (engine core, parallel orchestration, state/progress),
+  `services/platforms/` (adapter layer), `api/` (download endpoints);
+  storage/naming → [0.5]/config. Flat services/ loses grouping; separate
+  top-level download/ duplicates services/.
+  Options:
+    E.1.1  services/download/, services/platforms/, api/.
+    E.1.2  All in flat services/.
+    E.1.3  Separate top-level download/.
+  Recommendation: E.1.1.
+  SETTLED: E.1.1.
+
+29. [0.4]-E.2 — Phase 2 (media processing pipeline) → code dirs
+  Teaching: Phase 2 = post-processing, format/quality, CPU/GPU branch
+  selection, output validation. Mapping: `services/media/`. Placing it
+  inside services/download/ conflates download and processing; top-level
+  media/ duplicates services/.
+  Options:
+    E.2.1  services/media/.
+    E.2.2  Inside services/download/.
+    E.2.3  Top-level media/.
+  Recommendation: E.2.1.
+  SETTLED: E.2.1.
+
+30. [0.4]-E.3 — Phase 3 (WebApp logic) → code dirs — full mapping 3.1–3.10
+  Teaching: 1vid1ad's Phase 3 has 10 subsections (vs VoiceBuddy's 4).
+  Mapping settled now so no phase invents its own dirs. Fewer subdirs
+  loses precision; mapping at Phase 3 entry defers the decision and risks
+  ad-hoc placement.
+  Options:
+    E.3.1  Full mapping: 3.1 API → api/; 3.2 bridge → frontend/core/api/;
+           3.3 auth → api/ + services/auth/ + core/ (security); 3.4 profile
+           → services/profile/ + database/; 3.5 session/state →
+           services/session/ + core/; 3.6 queue → services/queue/; 3.7 tier
+           enforcement → services/tiers/; 3.8 ads → services/ads/; 3.9
+           billing → services/billing/; 3.10 rate limit →
+           services/rate_limit/ + core/.
+    E.3.2  Fewer subdirs (group into services/app/).
+    E.3.3  Map at Phase 3 entry only.
+  Recommendation: E.3.1 — mapping settled now; dirs land as phases reach
+  them (per B.3.1 organic growth).
+  SETTLED: E.3.1.
+
+31. [0.4]-E.4 — Phase 4 (frontend) → code dirs
+  Teaching: Phase 4 = layout/navigation, aesthetic system, animation, UI
+  flows, language scope, deferred benchmark tab. Mapping:
+  `frontend/web/{components/, pages/, routes/, styles/}` (per C.3.1);
+  `frontend/core/{api/, state/, models/}` (per C.2.1); benchmark tab (4.7,
+  deferred) → `web/pages/benchmark/` when it lands. Extra features/ layer
+  not needed; deferring the mapping risks ad-hoc dirs.
+  Options:
+    E.4.1  Map to existing web/ + core/ structure; benchmark → pages/benchmark/.
+    E.4.2  Separate top-level features/.
+    E.4.3  Map at Phase 4 entry only.
+  Recommendation: E.4.1.
+  SETTLED: E.4.1.
+
+32. [0.4]-E.5 — Phase 5 (hosting & infrastructure) → code dirs
+  Teaching: Phase 5 = hosting topology, server spec/provisioning, network
+  exposure, native app path. Mapping: `deploy/` (Dockerfile, compose.yaml,
+  per D.7.1) + `src/` helper scripts + `docs/` hosting docs; no backend/
+  frontend/ changes unless app config. New top-level infra/ duplicates
+  deploy/; no mapping risks ad-hoc placement.
+  Options:
+    E.5.1  deploy/ + src/ + docs/ hosting docs.
+    E.5.2  New top-level infra/.
+    E.5.3  No mapping.
+  Recommendation: E.5.1.
+  SETTLED: E.5.1.
+
+33. [0.4]-E.6 — Portfolio-mirror posture
+  Teaching: Inherits [0.1]-D.2.1 + VoiceBuddy [0.4]. README front door
+  (overview, badges, demo placeholder, status, links to gpt/ trackers) +
+  GitHub repo description + topics (`video-downloader`, `yt-dlp`, `fastapi`,
+  `react`, `typescript`, `self-hosted`, `freemium`) + visible gpt/ trackers;
+  no separate PORTFOLIO.md. A separate PORTFOLIO.md duplicates README;
+  private repo contradicts [0.1]-D.2.1.
+  Options:
+    E.6.1  README + repo description + topics + visible gpt/; no
+           PORTFOLIO.md.
+    E.6.2  Separate PORTFOLIO.md.
+    E.6.3  Private repo.
+  Recommendation: E.6.1.
+  SETTLED: E.6.1.
+
+34. [0.4]-E.7 — Deferred items carried forward
+  Teaching: Carry the standard deferral set: naming conventions → [0.6];
+  data policy + data/ .gitignore → [0.5]; .github/ CI → deferred; .vscode/
+  settings.json selective commit → later; deploy/ contents → Phase 5;
+  Tailwind/PostCSS configs → Phase 4; services/ subdirs beyond queue/ →
+  their phases. Deciding some now is premature; deferring beyond next
+  subsec violates deferral hygiene.
+  Options:
+    E.7.1  Carry the listed deferral set.
+    E.7.2  Decide some now.
+    E.7.3  Defer beyond next subsec.
+  Recommendation: E.7.1.
+  SETTLED: E.7.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted, with reasons)
+================================================================================
+
+SAME — inherited verbatim from VoiceBuddy [0.4] (22 items)
+  A.1 monorepo                       — both solo; portfolio-legibility; atomic commits
+  A.2 repo name = project name       — same pattern
+  A.3 public from start              — same portfolio-target; same secrets-hygiene
+  A.5 main-only + feature branches   — both solo self-consumption
+  B.1 backend/app/                   — same FastAPI idiom
+  B.2 backend skeleton               — same FastAPI convention (main.py, api/,
+                                        services/, database/, core/)
+  B.3 services/ organic growth       — same principle (queue/ now; others per phase)
+  B.5 backend/tests/ mirrors app/    — same pytest convention
+  B.6 pyproject carries metadata +   — same Python tooling posture
+      ruff + pytest + mypy
+  C.1 core/web split                 — both native-ready (different justification;
+                                        see adapted list)
+  C.2 core/{api/, state/, models/}   — same TanStack Query + Zustand + shared types
+  C.3 web/{components/, pages/,      — same React layout; ui/ = shadcn home;
+      routes/, styles/}                 styles/ = Tailwind + tokens
+  C.4 web → core only; core no DOM   — same layering rule
+  C.5 package.json, pnpm-lock.yaml,  — same frontend build setup
+      tsconfig.json, vite.config.ts
+  C.6 single tsconfig + path aliases — same TS config posture
+  C.7 Node .gitignore categories     — same defensive set
+  D.1 creds/ secrets only; .env at   — same (VoiceBuddy A2 + [0.2]-E.11.1 align)
+      root tracked; .env.* ignored
+  D.2 data/ placeholder, ignored     — same; policy → [0.5] in both
+  D.4 gpt/{...}/ layout (dirs)       — same directory structure
+                                        (filenames adapt — see adapted)
+  D.5 src/ = cross-cutting scripts   — same (user preference)
+  D.6 top-level files (README,       — same (VoiceBuddy A2 dropped .env.example)
+      LICENSE, .gitignore,
+      .editorconfig, .env)
+  D.9 .gitignore categories          — same (VoiceBuddy A1 IDE refinement applied)
+  E.6 portfolio-mirror posture       — same posture (topics adapted — see below)
+  E.7 deferral pattern               — same structure
+
+ADAPTED — changed for 1vid1ad reasons (10 items + 2 minor + 1 decided-now)
+  A.4 licence                        — VoiceBuddy: never settled at [0.4];
+                                       1vid1ad decided MIT now. Not an adaptation
+                                       (no prior value); decided-now item.
+  B.4 Python manifests               — VoiceBuddy: requirements.txt + pyproject;
+                                       1vid1ad: pyproject + uv.lock (no
+                                       requirements.txt). Reason: [0.2] collapse
+                                       to uv → uv-native lock replaces
+                                       requirements.txt; VoiceBuddy kept
+                                       requirements.txt as pip-compatible
+                                       artifact.
+  D.4 tracker filenames              — VoiceBuddy: roadmap-<type>.txt;
+                                       1vid1ad: 1vid1ad-gpt-roadmap-<type>.txt.
+                                       Reason: AI-ruleset §10 C2 project-prefixed.
+  D.3 docs/ status                   — VoiceBuddy: optional prose; 1vid1ad:
+                                       mandated content (architecture overview
+                                       + setup guide). Reason: [0.1]-D.5.1.
+  D.8 models/ .gitignore category    — VoiceBuddy: present (AI models);
+                                       1vid1ad: dropped. Reason: no AI models
+                                       in 1vid1ad ([0.1]; user note).
+  D.7 deploy/ placement              — VoiceBuddy: added at its [1.2] (after
+                                       Docker adoption); 1vid1ad: adopted now
+                                       at [0.4]. Reason: Docker deploy-only
+                                       already ([0.2]-A.4.2 after collapse);
+                                       deploy/ standard home ready for Phase 5.
+  C.1 core/web split rationale       — VoiceBuddy: native app planned early;
+                                       1vid1ad: native deferred to [5.4] but
+                                       architecture native-ready. Same choice,
+                                       different justification: buys optionality
+                                       cheaply.
+  E.1–E.5 roadmap-to-code mapping    — VoiceBuddy: mapped 3.1–3.4 only;
+                                       1vid1ad: full Phases 1–5 mapped.
+                                       Reason: 1vid1ad's Phase 3 has 10
+                                       subsections; full mapping prevents
+                                       ad-hoc dir creation.
+  B.3 services/ subdir content       — VoiceBuddy: queue/ at 0.4; voice-pipeline
+                                       subdirs later; 1vid1ad: queue/ now;
+                                       download/, media/, platforms/, auth/,
+                                       profile/, session/, tiers/, ads/,
+                                       billing/, rate_limit/ land per 1vid1ad
+                                       phase. Reason: different pipeline content;
+                                       same organic-growth principle.
+  E.6 repo topics                    — VoiceBuddy: voice-cloning, tts, local-ai,
+                                       fastapi, react, typescript, self-hosted;
+                                       1vid1ad: video-downloader, yt-dlp,
+                                       fastapi, react, typescript, self-hosted,
+                                       freemium. Reason: different product.
+  (Node version)                     — VoiceBuddy: 20 LTS; 1vid1ad: 22 LTS.
+                                       Reason: [0.2]-E.5.1 chose current LTS
+                                       (same pattern; version differs).
+  (Tailwind/PostCSS configs)         — VoiceBuddy: implied via styles/;
+                                       1vid1ad: deferred to Phase 4 explicitly.
+                                       Reason: 1vid1ad Phase 4 [4.2] owns
+                                       aesthetic system; configs land there.
+  (C.4.3 ESLint boundary)            — VoiceBuddy: not recorded; 1vid1ad:
+                                       recorded as (optional). Reason: 1vid1ad's
+                                       optional tag; VoiceBuddy left implicit.
+
+DECIDED-NOW FOR 1VID1AD (not adapted)
+  A.4 licence                        — never settled in VoiceBuddy [0.4];
+                                       MIT decided for 1vid1ad now.
+
+NOTHING CONTRADICTS. Total: 22 same, 10 adapted (+2 minor), 1 decided-now.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — Collapse rationale ([0.2] appendium A1).
+  1vid1ad collapses with VoiceBuddy on Python package manager (uv) and
+  Docker posture (deploy-time only). This makes the repo shape near-
+  identical to VoiceBuddy's; [0.4] inherits the bulk and adapts the
+  divergences recorded above.
+
+Note 2 — Frontend core/web split justification.
+  Native app deferred to [5.4], but [0.2]-Part D's architecture is
+  "native-ready"; the core/web split buys optionality cheaply. Adopting it
+  now avoids rework if native materializes.
+
+Note 3 — Full roadmap mapping.
+  1vid1ad's Phase 3 has 10 subsections (vs VoiceBuddy's 4). Full Phases 1–5
+  mapping settled at [0.4] so no phase invents its own dirs.
+
+Note 4 — deploy/ adopted at [0.4] (not later like VoiceBuddy).
+  Docker is deploy-time only ([0.2]-A.4.2) but definitely present. deploy/
+  is the standard home for Dockerfile + compose.yaml; adopted now so the
+  home exists before Phase 5 lands.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 0. Not a pipeline component. Cited whenever a code path is
+  referenced downstream.
+
+POSITION
+  Phase 0, after [0.3] (machines involved); before [0.5] (data locations &
+  sync), [0.6] (conventions), and all pipeline work (Phases 1–5).
+
+PREDECESSOR
+  [0.1] objectives (portfolio posture, docs content, v1 deliverables);
+  [0.2] stack (FastAPI + uv; React + Vite + TS + core/web + pnpm; Node 22;
+  deploy-only Docker); [0.3] (identity model; ~/dev/ toolchain concept;
+  hosted group; gpt/ trackers); VoiceBuddy [0.4] + appendiums A1–A3
+  (shared repo shape).
+
+SUCCESSOR
+  [0.5] (data locations & sync — reads data/ + creds/ placement);
+  [0.6] (naming conventions — names files and directories); Phases 1–5
+  (code lands inside this structure per E.1–E.5 mapping); deployTracker
+  (paths to clone, repo layout on target).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.2] stack; [0.3] identity/
+                       toolchain concepts; VoiceBuddy [0.4] + appendiums
+                       A1–A3 (shared repo shape after [0.2] collapse);
+                       engineer decisions during [0.4] consultation.
+Processing           : Confirm repo identity; lay out backend + frontend
+                       structures; place creds/data/docs/gpt/src/deploy;
+                       decide .gitignore categories; settle roadmap-phase-
+                       to-code mapping; confirm portfolio posture; record
+                       same-vs-adapted comparison vs VoiceBuddy; carry
+                       deferred items.
+Output               : A settled repository layout; .gitignore policy;
+                       creds placement; tracker location; deploy/ home;
+                       roadmap-phase-to-code mapping; portfolio posture;
+                       basis for [0.5] (data paths, sync carrier) and [0.6]
+                       (naming conventions).
+Software / libraries : none — design decision record only.
+Pipeline position    : none — Phase 0 infrastructure. Cited by [0.5],
+                       [0.6], Phases 1–5, deployTracker.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  The 1vid1ad repo must (a) serve the Python 3.12 + uv + FastAPI + PostgreSQL
+  + Redis/RQ backend, (b) serve the React 18 + TS + Vite SPA frontend with
+  core/web layering, (c) hold trackers, secrets, data placeholder, deploy
+  artefacts, helper scripts, (d) stay safe on a public repo despite being
+  the portfolio target, (e) be reproducible across Y530 Kali dev and T460s
+  Ubuntu target. VoiceBuddy [0.4] already settled the same repo shape on
+  the same machine set; after the [0.2] appendium A1 collapse (uv + deploy-
+  only Docker), the shape is near-identical. 1vid1ad inherits the bulk and
+  adapts the divergences.
+
+Suggestions (if any)
+  Per decision point in HOW above. Cross-cutting choices the engineer
+  weighed explicitly:
+    - Licence (open item) → MIT.
+    - core/web split → adopted for native-readiness.
+    - deploy/ home → adopted now (not deferred).
+    - models/ category → dropped (no AI models).
+    - Roadmap-phase mapping → full Phases 1–5.
+    - services/ subdirs → organic growth (queue/ now).
+    - Backend manifests → uv-native (pyproject + uv.lock).
+    - Tracker filenames → project-prefixed.
+
+Recommendation
+  Adopt the chosen items — same as VoiceBuddy's where the shared machine/
+  stack model applies; adapt the 10 divergences; decide the 1 open item
+  (licence) now.
+
+Decision + reason
+  ADOPTED — user confirmed all [0.4] items after consultation.
+  Settled content (cited by handle):
+    [0.4]-A.1  A.1.1  monorepo
+    [0.4]-A.2  A.2.1  repo name `1vid1ad`
+    [0.4]-A.3  A.3.1  public from start
+    [0.4]-A.4  A.4.1  MIT licence
+    [0.4]-A.5  A.5.1  main-only + short-lived feature branches
+    [0.4]-B.1  B.1.1  backend/app/
+    [0.4]-B.2  B.2.1  skeleton: main.py, api/, services/, database/, core/
+    [0.4]-B.3  B.3.1  services/ grows organically; queue/ now; others per
+                        phase
+    [0.4]-B.4  B.4.1  pyproject.toml + uv.lock (no requirements.txt)
+    [0.4]-B.5  B.5.1  backend/tests/ mirroring app/
+    [0.4]-B.6  B.6.1  pyproject.toml carries metadata + ruff + pytest +
+                        mypy
+    [0.4]-C.1  C.1.1  core/web split adopted
+    [0.4]-C.2  C.2.1  core/{api/, state/, models/}
+    [0.4]-C.3  C.3.1  web/{components/, pages/, routes/, styles/}
+    [0.4]-C.4  C.4.1 (+C.4.3 optional)  web → core only; core no DOM
+    [0.4]-C.5  C.5.1  package.json, pnpm-lock.yaml, tsconfig.json,
+                        vite.config.ts; Tailwind/PostCSS → Phase 4
+    [0.4]-C.6  C.6.1  single tsconfig.json with path aliases
+    [0.4]-C.7  C.7.1  Node .gitignore: node_modules/, dist/, build/,
+                        .vite/, .turbo/, .next/
+    [0.4]-D.1  D.1.1  creds/ secrets only; .env at root tracked; .env.*
+                        ignored
+    [0.4]-D.2  D.2.1  data/ placeholder, ignored for now; policy → [0.5]
+    [0.4]-D.3  D.3.1  docs/ holds mandated prose; filenames → [0.6]
+    [0.4]-D.4  D.4.1  gpt/ with project-prefixed filenames
+    [0.4]-D.5  D.5.1  top-level src/ = cross-cutting helper scripts
+    [0.4]-D.6  D.6.1  top-level files: README.md, LICENSE, .gitignore,
+                        .editorconfig, .env
+    [0.4]-D.7  D.7.1  deploy/ adopted now: deploy/Dockerfile,
+                        deploy/compose.yaml; .dockerignore at repo root
+    [0.4]-D.8  D.8.1  models/ .gitignore category dropped
+    [0.4]-D.9  D.9.1  .gitignore categories: Python, Node, Env/secrets,
+                        IDE, OS, Logs, creds, data
+    [0.4]-E.1  E.1.1  Phase 1 → services/download/, services/platforms/,
+                        api/
+    [0.4]-E.2  E.2.1  Phase 2 → services/media/
+    [0.4]-E.3  E.3.1  Phase 3 full mapping (3.1–3.10)
+    [0.4]-E.4  E.4.1  Phase 4 → web/ + core/; benchmark → pages/benchmark/
+    [0.4]-E.5  E.5.1  Phase 5 → deploy/ + src/ + docs/ hosting docs
+    [0.4]-E.6  E.6.1  portfolio-mirror: README + repo description + topics
+                        + visible gpt/ trackers; no PORTFOLIO.md
+    [0.4]-E.7  E.7.1  deferral set: naming → [0.6]; data policy → [0.5];
+                        .github/ CI deferred; .vscode/settings.json later;
+                        deploy/ contents → Phase 5; Tailwind/PostCSS →
+                        Phase 4; services/ subdirs → their phases
+  Reason: the layout satisfies the filters (portfolio-legibility, multi-
+  machine reproducibility, secrets safety, structural readiness for the
+  [0.2] stack, minimal ceremony, VoiceBuddy consistency where the shared
+  model applies).
+
+Contribution to pipeline
+  None — Phase 0 infrastructure. Index: none.
+
+Expected output
+  A settled repository layout; .gitignore policy; creds placement;
+  tracker location; deploy/ home; roadmap-phase-to-code mapping; portfolio
+  posture; basis for [0.5] (data paths, sync carrier) and [0.6] (naming
+  conventions). Ties to project goals (self-host → commercial; portfolio;
+  native-ready architecture) and portfolio value.
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Repo
+  - Scope     : monorepo
+  - Name      : `1vid1ad`
+  - Visibility: public from start
+  - Licence   : MIT
+  - Branch    : main only + short-lived feature branches when needed
+  - Top-level : backend/ frontend/ docs/ gpt/ src/ creds/ data/ deploy/
+                + README.md LICENSE .gitignore .editorconfig .env
+                .dockerignore
+  - Deferred  : .github/ (CI)
+
+Backend (Python 3.12, uv, FastAPI)
+  backend/
+  ├── app/
+  │   ├── main.py                # FastAPI app + Uvicorn entry
+  │   ├── api/                   # HTTP routes (routers)
+  │   ├── services/              # business logic
+  │   │   └── queue/             # async job handling
+  │   ├── database/              # DB code (NOT user data)
+  │   │   ├── migrations/
+  │   │   ├── models.py
+  │   │   └── connection.py
+  │   └── core/                  # config, security
+  ├── tests/
+  ├── pyproject.toml             # metadata, ruff, pytest, mypy configs
+  └── uv.lock                    # uv-managed lock (no requirements.txt)
+
+  services/ growth map (land per phase):
+    queue/         — now (Phase 3.6)
+    download/      — Phase 1
+    platforms/     — Phase 1
+    media/         — Phase 2
+    auth/          — Phase 3.3
+    profile/       — Phase 3.4
+    session/       — Phase 3.5
+    tiers/         — Phase 3.7
+    ads/           — Phase 3.8
+    billing/       — Phase 3.9
+    rate_limit/    — Phase 3.10
+
+Frontend (React 18 + TS + Vite SPA, Tailwind, shadcn, TanStack Query,
+Zustand, React Router v6, Framer Motion, pnpm; Node 22 LTS)
+  frontend/
+  ├── core/                      # platform-agnostic TS
+  │   ├── api/                   # fetch / SSE client (bridge)
+  │   ├── state/                 # Zustand stores
+  │   └── models/                # shared TS types
+  ├── web/                       # React DOM UI
+  │   ├── components/            # reusable components
+  │   │   └── ui/                # shadcn/ui copy-in home
+  │   ├── pages/                 # route-level pages
+  │   │   └── benchmark/         # deferred (4.7) — lands when tab lands
+  │   ├── routes/                # route definitions (React Router v6)
+  │   └── styles/                # Tailwind base + CSS-variable tokens
+  ├── package.json
+  ├── pnpm-lock.yaml
+  ├── tsconfig.json              # single; path aliases @core/*, @web/*
+  └── vite.config.ts
+
+  Layering rule: web → core only; core no DOM imports.
+  (ESLint boundary rule — optional; add when friction justifies.)
+  Tailwind/PostCSS configs — Phase 4 ([4.2] aesthetic system).
+
+Creds
+  - `creds/` top-level = secrets only
+  - `.gitignore` ignores `creds/` except creds/.gitkeep + creds/README.md
+  - `creds/README.md` names expected secret files (no values)
+  - `.env` at repo root tracked (config); `.env.*` ignored
+  - `.env.example` dropped (no template needed — .env is committed)
+
+Data
+  - `data/` dir placeholder exists in repo
+  - Ignored for now (privacy on a public repo)
+  - Policy → [0.5]
+  - Model weights: not applicable (no AI models in 1vid1ad; `models/`
+    .gitignore category dropped)
+
+Docs
+  - `docs/` holds mandated prose (architecture overview + setup guide)
+    per [0.1]-D.5.1
+  - Filenames → [0.6] naming conventions
+  - Trackers are NOT in docs/ — they live in gpt/
+
+Trackers
+  - gpt/designTracker/1vid1ad-gpt-roadmap-designTracker.txt
+  - gpt/designTracker/designTracker-X.Y-topic.txt  (per-subsection)
+  - gpt/devTracker/1vid1ad-gpt-roadmap-devTracker.txt   (when generated)
+  - gpt/deployTracker/1vid1ad-gpt-roadmap-deployTracker.txt (when generated)
+
+Deploy
+  - deploy/
+    - deploy/Dockerfile
+    - deploy/compose.yaml
+  - .dockerignore at repo root
+  - Adopted now; contents land per Phase 5 / deployTracker
+
+Top-level files
+  - README.md      : front door (overview, badges, demo placeholder,
+                     status, links to gpt/ trackers)
+  - LICENSE        : MIT
+  - .gitignore     : categories per below
+  - .editorconfig  : cross-editor consistency
+  - .env           : config at repo root, tracked (non-secret values)
+  - .dockerignore  : at repo root
+
+.gitignore categories
+  - Python    : __pycache__/, *.pyc, *.pyo, venv/, .venv/, env/,
+                .pytest_cache/, .ruff_cache/, .mypy_cache/, *.egg-info/,
+                build/, dist/
+  - Node      : node_modules/, dist/, build/, .vite/, .turbo/, .next/
+  - Env/secrets : .env tracked (not ignored); .env.* ignored;
+                  no .env.example entry (file dropped)
+  - IDE       : .vscode/* — except !.vscode/settings.json +
+                !.vscode/extensions.json; .idea/
+  - OS        : .DS_Store, Thumbs.db
+  - Logs      : *.log, logs/
+  - creds     : creds/ ignored except creds/.gitkeep + creds/README.md
+  - data      : data/ ignored for now (policy → [0.5])
+  - (models/ category dropped — no AI models)
+
+Roadmap-phase-to-code mapping
+  Phase 1 — Download engine & platform layer
+    1.1 engine core          → services/download/
+    1.2 platform abstraction → services/platforms/
+    1.3 parallel orchestration → services/download/
+    1.4 state & progress     → services/download/ + api/ (SSE endpoints)
+    1.5 storage/naming/output → services/download/ + [0.5] config
+
+  Phase 2 — Media processing
+    2.1 post-processing      → services/media/
+    2.2 dual-capable (CPU/GPU) → services/media/
+    2.3 format/quality       → services/media/
+    2.4 output validation    → services/media/
+
+  Phase 3 — WebApp logic
+    3.1 API                  → api/
+    3.2 bridge               → frontend/core/api/
+    3.3 authentication       → api/ + services/auth/ + core/ (security)
+    3.4 user profile         → services/profile/ + database/
+    3.5 session & state      → services/session/ + core/
+    3.6 job queue            → services/queue/
+    3.7 tier enforcement     → services/tiers/
+    3.8 ad serving           → services/ads/
+    3.9 subscription/billing → services/billing/
+    3.10 rate limiting       → services/rate_limit/ + core/
+
+  Phase 4 — Frontend
+    All UI                   → frontend/web/{components/, pages/, routes/,
+                               styles/}; frontend/core/{api/, state/, models/}
+    4.7 benchmark (deferred) → web/pages/benchmark/ when it lands
+
+  Phase 5 — Hosting & infrastructure
+    Docker / compose         → deploy/
+    helper scripts           → src/
+    hosting docs             → docs/
+    (no backend/frontend changes unless app config)
+
+Portfolio-mirror
+  - README front door + GitHub repo description + topics
+    (video-downloader, yt-dlp, fastapi, react, typescript, self-hosted,
+    freemium)
+  - Trackers visible in gpt/ (process signal)
+  - No separate PORTFOLIO.md
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Naming conventions (snake_case / kebab-case / X.Y) → [0.6]
+  - Data policy + data/ .gitignore status → [0.5]
+  - Sync carrier + paths → [0.5]
+  - .github/ CI workflows → deferred; can return in a later phase
+  - .vscode/settings.json selective commit → later (user's discretion)
+  - deploy/ contents (Dockerfile details, compose) → Phase 5
+  - Tailwind/PostCSS configs → Phase 4 ([4.2])
+  - services/ subdirs beyond queue/ → their phases (per B.3.1 landing map)
+  - Benchmark tab → web/pages/benchmark/ when it lands (4.7 deferred)
+  - C.4.3 ESLint boundary enforcement → (optional); add when friction
+    justifies
+
+================================================================================
+END OF designTracker-0.4 WRITEUP
+================================================================================
