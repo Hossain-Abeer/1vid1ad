@@ -1,3 +1,16 @@
+[0.1]-A 
+ 
+agreed on others. 
+next
+
+
+
+
+
+
+
+
+
 ok now generate our 1vid1ad-gpt-roadmap-designTracker.txt and wait for validation. note, in our edition of the roadmap-designTracker, PHASE 0 must also include something like 'select programming language', 'choose ecosystem/stack' - if the VoiceBuddy-gpt-roadmap-designTracker.txt already didn't hinted this to you. 
 but you must not change the AI-ruleset. you can suggest changes/inserts to AI-ruleset, if I deem them valid, I'll proceed you to integrate/implement/insert them. 
 so let's do the AI-ruleset first. then we proceed with generating the 1vid1ad-gpt-roadmap-designTracker.txt with the validated/agreed AI-ruleset inside it

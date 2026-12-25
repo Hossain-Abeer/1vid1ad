@@ -45,7 +45,8 @@ designTracker, devTracker, deployTracker — aiding, guiding, and consulting on
 design, development, and deployment alike.
 
 - GPT output is advisory. The engineer retains ownership and final say.
-- Substantive AI-generated material is logged per-project (see 0.1).
+- Substantive AI-generated material is tracked via the project's gpt/ trackers and appendiums 
+— the trackers themselves are the AI-usage record; no separate log file is required unless a project's 0.1 decides otherwise.
 
 --------------------------------------------------------------------------------
 1. PURPOSE & SCOPE
@@ -64,8 +65,8 @@ project's pipeline. It is written before and alongside development.
   that writeup.
 
 - AI-aide note: GPT is used as a development aide/companion throughout —
-  drafting, review, and critique. All AI input is advisory; the engineer
-  retains ownership and logs substantive AI-generated material per 0.1.
+  drafting, review, and critique. All AI input is advisory; the engineer retains ownership. 
+  Substantive AI-generated material is tracked via the gpt/ trackers and appendiums (see 0.1).
 
 --------------------------------------------------------------------------------
 2. CORRESPONDENCE WITH devTracker

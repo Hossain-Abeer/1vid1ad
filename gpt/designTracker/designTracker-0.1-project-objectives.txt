@@ -1,0 +1,674 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[0.1] PROJECT OBJECTIVES (RE-CLARIFIED)
+================================================================================
+File     : designTracker-0.1-project-objectives.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [0.1]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  Re-statement of what 1vid1ad is, why it exists, what it delivers, how it
+  commercializes, and how AI assistance is governed. This subsection is the
+  project-level anchor: every downstream decision cites it and must be
+  consistent with it.
+
+SCOPE
+  Includes:
+    - identity (name, one-line statement, core task)
+    - functional objectives (platform scope, engine, monetization, tiers)
+    - UX and technical-foundation objectives (GUI, aesthetics, motion, auth,
+      multi-user posture, dual-capable foundation, core utilization, hosting
+      trajectory, auxiliary benchmark tab)
+    - deliverables and AI-usage rules
+  Explicitly excludes:
+    - toolchain/environment specifics            -> [0.2]
+    - machine specs and roles                    -> [0.3]
+    - repo structure                             -> [0.4]
+    - data locations and sync                    -> [0.5]
+    - conventions                                -> [0.6]
+    - constants/config policy                    -> [0.7]
+    - appendium mechanism                        -> [0.8]
+    - anything about how the pipeline is built  -> Phases 1-5
+
+QUESTION
+  What is 1vid1ad, for whom does it exist, what does it deliver, and under
+  what rules does it evolve?
+
+SETTLED FORM
+  1vid1ad — "A self-hosted video downloader webapp — YouTube first, more
+  platforms as we grow." Core flow: "Submit a URL, choose quality, monitor
+  progress, receive the file." Freemium commercialization (noob + premium),
+  self-use first with engineer-judgment commercialization trigger, multi-user
+  from day 1, dual-capable CPU/GPU processing foundation from day 1, dark
+  minimalist UX, internal-network self-host first with a staged path to a
+  self-owned or paid host and possibly a native app. Trackers double as the
+  AI-usage record; no separate AI log file.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  The project cannot be designed without an anchor. Every later decision
+  (language, stack, auth mechanism, queue design, tier gating, hosting plan)
+  is derived from the objectives. The brief's intent — self-consumption first,
+  commercialize if satisfied — must be stated explicitly so that
+  commercialization-aware decisions (tiering, billing, ad-serving, legal
+  posture) are designed in from the start rather than bolted on.
+
+OBJECTIVE TIE
+  This subsection IS the objective set. Downstream ties are enumerated per
+  decision in HOW below.
+
+IF UNDECIDED
+  Downstream phases would be forced to guess: platform scope, monetization
+  posture, auth posture, and hosting trajectory would each become de-facto
+  decisions made implicitly by whoever touched them first. Scope creep (benchmark
+  tab, native app, extra perks) would be indistinguishable from core scope.
+
+FILTERS
+  Each decision must satisfy:
+    F1 — Consistent with the brief (self-use first; commercialize if satisfied).
+    F2 — Commercially aware but lean for v1 (no premature features).
+    F3 — Reproducible/teachable across the three work devices.
+    F4 — Portfolio-grade (repo doubles as engineer/developer portfolio).
+    F5 — Legal where the line is clear (yt-dlp wrapper monetization).
+    F6 — Dynamic scope (no scope lock; optional/deferred tags instead).
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+--------------------------------------------------------------------------------
+PART A — IDENTITY, CORE TASK & INTENT
+--------------------------------------------------------------------------------
+
+1. [0.1]-A.1 — Project name & public identity
+
+  Teaching: The name "1vid1ad" reads "1 video / 1 ad" — it encodes the
+  noob-tier commercialization model directly into the product identity. A
+  readable name is a portfolio asset: it appears in repo URLs, README titles,
+  and code comments.
+
+  Options:
+    A.1.1  "1vid1ad" as repo + public product name — thematic; encodes the
+           noob model; portfolio-consistent.
+    A.1.2  "1vid1ad" internal only; public alias later — flexible; delays
+           README/portfolio identity.
+    A.1.3  Rename now — clean slate; loses business-model tie.
+
+  Recommendation: A.1.1.
+  SETTLED: A.1.1 — "1vid1ad" as repo + public product name.
+
+2. [0.1]-A.2 — Identity statement (one-liner)
+
+  Teaching: A single sentence anchoring README, portfolio description, and
+  marketing. It should be descriptive, roadmap-aware, and distinct.
+
+  Options:
+    A.2.1  "A self-hosted video downloader webapp — YouTube first, more
+           platforms as we grow." — descriptive; roadmap-aware; technical.
+    A.2.2  "Download videos from your favorite platforms — cleanly, privately,
+           on your own terms." — friendlier; less technical.
+    A.2.3  "One video, one ad. Or none at all — your call." — plays on name;
+           marketing tone.
+    A.2.4  Engineer writes own — more control; delays settlement.
+
+  Recommendation: A.2.1.
+  SETTLED: A.2.1 — "A self-hosted video downloader webapp — YouTube first,
+  more platforms as we grow."
+
+3. [0.1]-A.3 — Core task statement
+
+  Teaching: One sentence describing the end-to-end user flow. A richer
+  statement surfaces the user-visible stages (quality choice, progress
+  monitoring, delivery) that downstream UI/API decisions inherit.
+
+  Options:
+    A.3.1  "User submits a video URL → yt-dlp fetches it → server delivers
+           the file." — precise; pipeline-aware.
+    A.3.2  "A user provides a URL; 1vid1ad downloads the video and delivers
+           it to their device." — plain; less pipeline detail.
+    A.3.3  "Submit a URL, choose quality, monitor progress, receive the
+           file." — richer; surfaces the user-visible stages.
+    A.3.4  Engineer writes own — .
+
+  Recommendation: A.3.1 (initial). Engineer amended to A.3.3 — richer user
+  flow chosen so downstream UI/API inherit quality/progress expectations.
+  SETTLED: A.3.3 — "Submit a URL, choose quality, monitor progress, receive
+  the file."
+
+4. [0.1]-A.4 — Primary intent & commercialization trigger
+
+  Teaching: The brief says self-consumption first and commercialization "if
+  satisfied." "Satisfied" is a judgment call. Formalizing a criterion makes
+  the trigger testable but risks premature gating; keeping it as judgment
+  preserves flexibility.
+
+  Options:
+    A.4.1  Self-use first; commercialize on engineer's judgment of
+           "satisfied"; no formal criterion — matches brief; flexible; risk
+           of drift.
+    A.4.2  Self-use first; formal satisfaction criterion (e.g. X weeks clean,
+           Y self-use cycles) — clearer trigger; premature.
+    A.4.3  Commercialize-first from day 1 — conflicts with brief.
+
+  Recommendation: A.4.1.
+  SETTLED: A.4.1 — self-use first; commercialize on engineer's judgment; no
+  formal criterion.
+  OPEN ITEM (carried): "satisfied" remains judgment; revisit if self-use
+  clarifies a criterion.
+
+--------------------------------------------------------------------------------
+PART B — FUNCTIONAL & COMMERCIALIZATION OBJECTIVES
+--------------------------------------------------------------------------------
+
+5. [0.1]-B.1 — Platform scope: launch platform + expansion policy
+
+  Teaching: Which platform(s) at launch, and how new ones are added. The
+  engine choice (B.2) depends on this.
+
+  Options:
+    B.1.1  YouTube first (yt-dlp engine); additional platforms later,
+           integrated as we proceed — matches brief; phased.
+    B.1.2  Multi-platform from day 1 — broad; premature; scope creep.
+    B.1.3  YouTube only, forever — narrow; no growth path.
+
+  Recommendation: B.1.1.
+  SETTLED: B.1.1 — YouTube first; additional platforms later.
+
+6. [0.1]-B.2 — Download engine choice
+
+  Teaching: yt-dlp is an open-source downloader engine, actively maintained,
+  with per-site extractors. Legally, charging for the GUI wrapper and
+  companion components (not yt-dlp itself) is compatible with yt-dlp's
+  open-source licensing posture; the user-facing product is the wrapper.
+
+  Options:
+    B.2.1  yt-dlp as engine; charge for GUI wrapper + other components when
+           commercializing — brief-mandated; legal to charge; open-source
+           respected.
+    B.2.2  yt-dlp + custom downloader fallback — complex; redundant.
+    B.2.3  Other engine (e.g. youtube-dl, custom scraper) — legal/maintenance
+           risk; yt-dlp already superior.
+
+  Recommendation: B.2.1.
+  SETTLED: B.2.1 — yt-dlp engine; monetize the wrapper + companion
+  components.
+  NOTE: legality posture carried into D.6 (commercial docs before charging).
+
+7. [0.1]-B.3 — Monetization model: two tiers
+
+  Teaching: Freemium with two tiers — an ad-gated noob tier and a paid
+  premium tier. The noob tier funnels users; the premium tier monetizes
+  commitment; the parallel-download cap (B.5) is the visible tier differentiator.
+
+  Options:
+    B.3.1  Noob (ad-supported, 1 ad / 1 video, 2 parallel) + Premium ($5/mo,
+           unlimited, no ads, 5 parallel) — brief-mandated; standard freemium.
+    B.3.2  Single premium-only tier ($5/mo) — simpler; narrower funnel.
+    B.3.3  Free-only with ads — no premium revenue.
+    B.3.4  Premium-only with higher price — less accessible.
+
+  Recommendation: B.3.1.
+  SETTLED: B.3.1 — two-tier freemium as above.
+
+8. [0.1]-B.4 — Ad source for noob tier
+
+  Teaching: The noob tier shows one ad per video downloaded. Ad sourcing
+  options range from a third-party ad network (passive revenue, privacy
+  trade-offs) to direct deals (control, sales effort).
+
+  Options:
+    B.4.1  AdSense or equivalent third-party ad network — standard; passive
+           revenue; privacy trade-offs.
+    B.4.2  Self-hosted static ad slots (direct deals) — control; requires
+           sales effort.
+    B.4.3  Affiliate/referral ads only — passive; lower ceiling.
+    B.4.4  Mixed (AdSense + direct deals) — complex; blend later.
+
+  Recommendation: B.4.1.
+  SETTLED: B.4.1 — AdSense or equivalent; concrete vendor selection DEFERRED
+  to [3.8] (Phase 3).
+
+9. [0.1]-B.5 — Parallel download limits per tier
+
+  Teaching: Parallel download orchestration (Phase 1.3) needs a concrete cap
+  per tier. Hard caps keep the host safe while still "parallel" from the
+  user's point of view. The user chooses within the cap.
+
+  Options:
+    B.5.1  Hard caps: noob max 2, premium max 5; user chooses within cap —
+           brief-mandated; sensible ceiling.
+    B.5.2  Higher caps (noob 3 / premium 10) — more generous; server load
+           risk.
+    B.5.3  Uncapped premium — literal "unlimited"; DoS risk.
+
+  Recommendation: B.5.1.
+  SETTLED: B.5.1 — caps 2 (noob) / 5 (premium); user-selectable within cap.
+
+10. [0.1]-B.6 — User-facing premium value (beyond ads + parallelism)
+
+  Teaching: What does the premium tier add beyond removing ads and raising
+  the parallel cap? Extra perks strengthen the upsell but complicate v1.
+
+  Options:
+    B.6.1  Ad-free + 5 parallel + "unlimited" messaging; no extra perks v1 —
+           lean; matches brief.
+    B.6.2  Add quality/format selection premium-only — stronger upsell;
+           complicates v1.
+    B.6.3  Priority queue + faster processing for premium — more compute;
+           introduces scheduling complexity.
+    B.6.4  Early access to new platforms — strategic; deferred.
+
+  Recommendation: B.6.1.
+  SETTLED: B.6.1 — lean premium value for v1. B.6.2/B.6.3/B.6.4 tagged
+  (deferred) if later adopted.
+
+--------------------------------------------------------------------------------
+PART C — UX & TECHNICAL FOUNDATION OBJECTIVES
+--------------------------------------------------------------------------------
+
+11. [0.1]-C.1 — UI simplicity & navigation principle
+
+  Teaching: "Simple & user-friendly" must be operationalized. A minimum-
+  surface principle keeps the core flow reachable in ≤2 clicks from home;
+  other surfaces are secondary.
+
+  Options:
+    C.1.1  Minimum-surface: core flow ≤2 clicks from home; everything else
+           secondary — brief-mandated; lean.
+    C.1.2  Feature-rich dashboard (all options visible) — powerful; noisy;
+           violates simplicity.
+    C.1.3  Wizard-style guided flow — guided; slower for repeat use.
+
+  Recommendation: C.1.1.
+  SETTLED: C.1.1.
+
+12. [0.1]-C.2 — Aesthetic direction
+
+  Teaching: The brief calls for minimalistic, modern, dark-tone/muted colors.
+  A restrained accent color anchors emphasis without breaking tone.
+
+  Options:
+    C.2.1  Dark-tone / muted palette; minimalist; modern typography;
+           restrained accent color — brief-mandated; coherent.
+    C.2.2  Dark-tone + optional light mode toggle — accessible; more work.
+    C.2.3  Light-tone default — conflicts with brief.
+
+  Recommendation: C.2.1.
+  SETTLED: C.2.1. Light-mode toggle (C.2.2) — (deferred).
+
+13. [0.1]-C.3 — Motion & animation policy
+
+  Teaching: "Smooth animations" must mean something: state-change feedback
+  (progress, navigation, toasts) rather than showcase animations.
+
+  Options:
+    C.3.1  Smooth, subtle transitions on state change; no gratuitous
+           animation — brief-mandated; professional.
+    C.3.2  Rich animated experience (hero animations, elaborate transitions)
+           — impressive; heavier; distracts.
+    C.3.3  Minimal/no animation — fast; feels unfinished.
+
+  Recommendation: C.3.1.
+  SETTLED: C.3.1.
+
+14. [0.1]-C.4 — Authentication & profile model
+
+  Teaching: Brief mandates email + password auth and user profiles. OAuth
+  adds convenience at the cost of external dependencies; a self-contained
+  credential store keeps the design simple but means handling password
+  security ourselves.
+
+  Options:
+    C.4.1  Email + password; own credential store; profile stores tier,
+           parallel pref, download history — brief-mandated; self-contained.
+    C.4.2  Email + password + OAuth (Google/GitHub) — convenient; adds
+           external deps.
+    C.4.3  Passwordless (magic link) only — modern; diverges from brief.
+
+  Recommendation: C.4.1 (initial). Engineer amended to C.4.2 — OAuth
+  convenience added. Concretes to [3.3]/[3.4] (Phase 3).
+  SETTLED: C.4.2 — email + password + OAuth (Google/GitHub).
+
+15. [0.1]-C.5 — Multi-user vs single-owner posture
+
+  Teaching: The auth/profile objectives imply multiple accounts. A self-use
+  host could be single-owner, but the commercial posture is multi-user from
+  day 1.
+
+  Options:
+    C.5.1  Design multi-user from day 1 (any number of accounts; auth
+           required for all) — matches auth requirement; commercial-ready.
+    C.5.2  Single-owner now; multi-user later — simpler v1; rework later.
+    C.5.3  Multi-user + admin role — more roles; adds complexity.
+
+  Recommendation: C.5.1.
+  SETTLED: C.5.1 — multi-user from day 1; admin role (C.5.3) DEFERRED.
+
+16. [0.1]-C.6 — Dual-capable processing foundation (CPU / GPU)
+
+  Teaching: The brief requires two pipeline branches — CPU-only and
+  GPU-enabled — built in parallel from day 1. The host reality: T460s is
+  CPU-only; Y530 has a GTX 1050 (dev only, GPU-branch testing). Commercial
+  hosting may use a dedicated server; a native app may run on GPU-capable
+  devices. A runtime-selectable branch keeps both alive.
+
+  Options:
+    C.6.1  Dual-capable foundation from day 1: CPU-only branch +
+           GPU-enabled branch, both maintained; runtime-selectable —
+           brief-mandated; future-proof.
+    C.6.2  CPU-first; GPU branch added when a GPU host exists — faster v1;
+           rework risk; violates brief.
+    C.6.3  GPU-only branch — blocks T460s host; conflicts.
+
+  Recommendation: C.6.1.
+  SETTLED: C.6.1 — dual-capable foundation; mechanism concretized at [2.2];
+  config at [0.7] (runtime selection).
+
+17. [0.1]-C.7 — CPU/GPU core utilization policy
+
+  Teaching: "Maxxed core utilization by default" for both branches. A default
+  of saturation with a later user-configurable ceiling preserves the brief's
+  default while leaving room for later multi-host tuning.
+
+  Options:
+    C.7.1  Saturate available cores by default; user-configurable ceiling
+           later — brief-mandated; simple.
+    C.7.2  Conservative default; user opts in — polite; underutilizes.
+    C.7.3  Hard-coded saturation; no config — simplest; conflicts with
+           multi-host future.
+
+  Recommendation: C.7.1.
+  SETTLED: C.7.1 — concretized at [2.2] / [0.7].
+
+18. [0.1]-C.8 — Hosting trajectory
+
+  Teaching: The brief gives a phased path: internal-network self-host →
+  commercial (self-owned real-IP server or paid host) → native app if growth.
+  The self-owned-server path doubles as a learning goal (build & admin
+  servers). Paid hosting trades that learning for convenience.
+
+  Options:
+    C.8.1  Internal-network self-host → self-owned server or paid host →
+           native app if growth — brief-mandated; phased.
+    C.8.2  Paid host from day 1 — learning goal unmet.
+    C.8.3  Self-hosted only, forever — no commercial reach.
+    C.8.4  Cloud-native (managed infra) from day 1 — fast; forgoes the
+           server-admin learning goal.
+
+  Recommendation: C.8.1.
+  SETTLED: C.8.1. Concretes to [5.1] (Phase 5).
+
+19. [0.1]-C.9 — Benchmark & comparison tab status
+
+  Teaching: The brief calls it auxiliary — focus after a working app exists.
+  Deferring preserves focus; keeping it as a deferred item preserves the
+  engagement hook.
+
+  Options:
+    C.9.1  Auxiliary; explicitly deferred to post-v1; tracked (deferred) —
+           brief-mandated; focus preserved.
+    C.9.2  Implement in v1 alongside core — engagement boost; scope creep.
+    C.9.3  Drop entirely — loses engagement hook.
+
+  Recommendation: C.9.1.
+  SETTLED: C.9.1 — deferred; tracked at [4.7]; revisit trigger: first working
+  end-to-end app exists.
+
+--------------------------------------------------------------------------------
+PART D — DELIVERABLES & AI-USAGE RULES
+--------------------------------------------------------------------------------
+
+20. [0.1]-D.1 — v1 deliverable set
+
+  Teaching: What must exist for v1 to be declared "working". Grounded in
+  A.3.3 (user flow), C.6.1 (dual-capable), C.9.1 (benchmark deferred).
+
+  Options:
+    D.1.1  Repo (code + trackers + docs), running self-hosted instance on
+           internal network, YouTube download via yt-dlp, auth, profile,
+           two-tier gating, dual-capable pipeline foundation — brief-aligned;
+           complete minimal.
+    D.1.2  Add benchmark tab to v1 — scope creep; contradicts C.9.1.
+    D.1.3  Narrower: download + auth only, no tiering in v1 — faster; defers
+           commercialization essentials.
+    D.1.4  Engineer writes own set.
+
+  Recommendation: D.1.1.
+  SETTLED: D.1.1.
+
+21. [0.1]-D.2 — Portfolio representation
+
+  Teaching: The repo doubles as the engineer's portfolio. A public repo with
+  a thorough README (overview, stack, screenshots, roadmap status, architecture
+  diagram) makes the build transparent and portfolio-ready. Credentials are
+  never committed (.env/secrets policy settled at [0.4]/[0.5]).
+
+  Options:
+    D.2.1  Public GitHub repo; thorough README; trackers committed —
+           portfolio-ready; transparent build.
+    D.2.2  Private repo; portfolio mirrored via case study page later —
+           controlled; less direct.
+    D.2.3  Public repo; minimal README — lean; weak portfolio signal.
+
+  Recommendation: D.2.1.
+  SETTLED: D.2.1.
+
+22. [0.1]-D.3 — AI-usage logging policy
+
+  Teaching: Ruleset §0 requires substantive AI-generated material be tracked
+  per project. The question is what the record IS. Options range from a
+  dedicated file to no separate file at all — in which case the gpt/ trackers
+  and their appendiums are the record (they already log decisions, amendments,
+  and their reasoning).
+
+  Options:
+    D.3.1  In-repo docs/ai-usage-log.md — transparent; portfolio-visible;
+           matches ruleset.
+    D.3.2  Logged outside repo (separate notes) — lighter repo; not
+           portfolio-visible.
+    D.3.3  No formal log; trackers serve as the record — minimal; trackers
+           already log decisions and provenance.
+    D.3.4  Per-turn verbose log — exhaustive; high overhead.
+
+  Recommendation: D.3.1 (initial). Engineer amended to D.3.3 — gpt/ trackers
+  themselves are the AI-usage record; no separate file.
+  SETTLED: D.3.3.
+  RULESET AMENDMENT (applied, find&replace):
+    §0 — replaced:
+      "- Substantive AI-generated material is tracked via the project's gpt/
+       trackers and appendiums — the trackers themselves are the AI-usage
+       record; no separate log file is required unless a project's 0.1
+       decides otherwise."
+    §1 AI-aide note — replaced:
+      "All AI input is advisory; the engineer retains ownership. Substantive
+       AI-generated material is tracked via the gpt/ trackers and appendiums
+       (see 0.1)."
+
+23. [0.1]-D.4 — AI-generated code: ownership & attribution
+
+  Teaching: Engineer owns final code. Since D.3.3 makes the trackers the
+  provenance record, no inline per-block attribution is needed; the
+  explainability requirement (engineer must be able to explain the code) is
+  the quality gate.
+
+  Options:
+    D.4.1  Engineer owns final code; no inline per-block attribution
+           required; provenance via trackers/appendiums; code fully explainable
+           by engineer.
+    D.4.2  Inline comments tagging AI-generated blocks — explicit; noisy.
+    D.4.3  No tracking; silent adoption — simple; weak provenance.
+    D.4.4  AI-generated blocks rewritten by engineer before merge — maximum
+           learning; slowest.
+
+  Recommendation: D.4.1 (reworded after D.3.3 — original wording cited "the
+  D.3.1 log provides provenance"; the D.3.1 reference was dropped).
+  SETTLED: D.4.1 (reworded) — engineer owns code; no inline attribution;
+  provenance via trackers/appendiums (per D.3.3); code fully explainable.
+
+24. [0.1]-D.5 — Documentation deliverables (committed)
+
+  Teaching: What documentation ships with the repo. A lean docs/ (architecture
+  overview, setup guide) plus trackers and README is a solid portfolio base;
+  API reference, contribution guide, CHANGELOG are premature for a solo build.
+
+  Options:
+    D.5.1  docs/ holds: architecture overview, setup guide; trackers committed
+           under gpt/; README at root — solid portfolio base.
+    D.5.2  Trackers + README only; no docs/ — lean; less onboarding depth.
+    D.5.3  D.5.1 + API reference, contribution guide, CHANGELOG — fuller;
+           premature for solo.
+    D.5.4  Engineer writes own set.
+
+  Recommendation: D.5.1.
+  SETTLED: D.5.1. D.5.3 extras — (deferred) until commercialization push.
+
+25. [0.1]-D.6 — Commercialization documentation trail
+
+  Teaching: Before any charge is taken, the legally-required trail must exist:
+  a legal note on the yt-dlp wrapper monetization basis, terms-of-service,
+  privacy policy, and a subscription billing records mechanism. Deferring all
+  of it until first paying user risks gating launch; building the full suite
+  before self-use is premature.
+
+  Options:
+    D.6.1  Before any charge: legal note, ToS, privacy policy, billing
+           records mechanism — legally required; brief-aligned.
+    D.6.2  Minimal: terms only; privacy folded in — simpler; less defensible.
+    D.6.3  Defer all commercial docs until first paying user — risk; may gate
+           launch.
+    D.6.4  Full suite early (before self-use stage) — premature; scope creep.
+
+  Recommendation: D.6.1.
+  SETTLED: D.6.1 — carried forward to Phase 3 (billing) / Phase 5 (hosting).
+
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Project-level anchor. No pipeline contribution.
+
+POSITION
+  First designTracker subsection. Precedes every other Phase 0 subsection and
+  all downstream phases.
+
+PREDECESSOR
+  None — this is the entry anchor.
+
+SUCCESSOR
+  [0.2] Toolchain, Environment, Language & Stack — inherits identity, platform
+  scope, dual-capable foundation requirement, hosting trajectory.
+
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : Project brief; engineer's intent and constraints.
+Processing           : Re-clarify and settle identity, objectives, tiers,
+                       UX/technical-foundation posture, deliverables, and
+                       AI-usage rules.
+Output               : The project's authoritative objective set — cited by
+                       every downstream subsection.
+Software / libraries : none (design-level decision).
+Pipeline position    : project-level anchor (no pipeline position; the
+                       pipeline is defined downstream of this subsection).
+
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  A self-initiated, self-hosted video-downloader webapp whose brief mixes
+  self-consumption intent with a conditional commercialization path. Without
+  an explicit objective set, downstream phases cannot anchor decisions
+  (stack, auth, tiering, hosting) and scope creep (benchmark tab, native app,
+  extra perks) would be indistinguishable from core scope.
+
+Suggestions (if any)
+  Within each decision point: options taught in HOW above. Cross-cutting:
+  formal vs judgment-based commercialization trigger (A.4); dedicated AI log
+  vs trackers-as-record (D.3); CPU-first vs dual-capable from day 1 (C.6).
+
+Recommendation
+  Per decision point — recommendations given in HOW; two were amended by the
+  engineer (A.3.3 over A.3.1; C.4.2 over C.4.1; D.3.3 over D.3.1).
+
+Decision + reason
+  All 25 decision points settled. Settled content (cited by handle):
+    [0.1]-A.1  A.1.1 — "1vid1ad" repo + public product name
+    [0.1]-A.2  A.2.1 — identity statement (self-hosted downloader; YouTube
+                        first, more platforms as we grow)
+    [0.1]-A.3  A.3.3 — core flow: submit URL → choose quality → monitor
+                        progress → receive file
+    [0.1]-A.4  A.4.1 — self-use first; engineer-judgment commercialization
+                        trigger; no formal criterion
+    [0.1]-B.1  B.1.1 — YouTube first; more platforms later
+    [0.1]-B.2  B.2.1 — yt-dlp engine; wrapper monetization
+    [0.1]-B.3  B.3.1 — two-tier freemium (noob / premium $5/mo)
+    [0.1]-B.4  B.4.1 — third-party ad network (vendor → [3.8])
+    [0.1]-B.5  B.5.1 — caps 2 / 5; user-selectable within cap
+    [0.1]-B.6  B.6.1 — lean premium value
+    [0.1]-C.1  C.1.1 — minimum-surface UI; core flow ≤2 clicks
+    [0.1]-C.2  C.2.1 — dark-tone/muted minimalist aesthetic
+    [0.1]-C.3  C.3.1 — subtle state-change motion
+    [0.1]-C.4  C.4.2 — email + password + OAuth
+    [0.1]-C.5  C.5.1 — multi-user from day 1
+    [0.1]-C.6  C.6.1 — dual-capable CPU/GPU foundation from day 1
+    [0.1]-C.7  C.7.1 — saturate cores by default; ceiling configurable later
+    [0.1]-C.8  C.8.1 — self-host → self-owned/paid host → native app if growth
+    [0.1]-C.9  C.9.1 — benchmark tab deferred (tracked [4.7])
+    [0.1]-D.1  D.1.1 — v1 deliverable set
+    [0.1]-D.2  D.2.1 — public GitHub repo; thorough README; trackers committed
+    [0.1]-D.3  D.3.3 — trackers = AI-usage record; no separate log file
+    [0.1]-D.4  D.4.1 — engineer owns code; provenance via trackers
+    [0.1]-D.5  D.5.1 — docs set (architecture overview, setup guide)
+    [0.1]-D.6  D.6.1 — commercial docs before charging (→ Phase 3/5)
+
+  Ruleset amendments made during [0.1] consultation (find&replace, applied):
+    §0, §1 AI-aide note — AI-usage record = gpt/ trackers + appendiums.
+
+Contribution to pipeline
+  Project-level anchor. Index: none (no pipeline component).
+
+Expected output
+  A stable objective set every downstream subsection cites: platform scope,
+  monetization posture, UX/technical foundation, deliverables, AI-usage rules.
+  Ties to project goals and portfolio value: portfolio-ready repo (D.2.1,
+  D.5.1), commercial-readiness (B.3, D.6.1), learning goals (C.8.1 server
+  admin; C.6.1 dual-capable), legal posture (B.2.1, D.6.1).
+
+
+================================================================================
+OPEN ITEMS CARRIED FROM [0.1]
+================================================================================
+  - "Satisfied" (A.4.1) remains engineer's judgment; revisit if self-use
+    clarifies a criterion.
+  - Ad vendor selection (B.4.1) → [3.8].
+  - Admin role (C.5.3) — deferred.
+  - Light-mode toggle (C.2.2) — deferred.
+  - Benchmark tab (C.9.1) — deferred; tracked at [4.7]; revisit trigger:
+    first working end-to-end app.
+  - Commercial docs mechanism (D.6.1) → Phase 3/5.
+  - D.5.3 extras (API reference, contribution guide, CHANGELOG) — deferred
+    until commercialization push.
+  - Premium extra perks (B.6.2/B.6.3/B.6.4) — deferred if adopted.
+
+================================================================================
+END OF designTracker-0.1 WRITEUP
+================================================================================
