@@ -1,5 +1,5 @@
 ================================================================================
-1vid1ad — designTracker v1.0
+1vid1ad — designTracker v1.1
 ================================================================================
 
 CHANGES APPLIED
@@ -16,6 +16,20 @@ CHANGES APPLIED
          Companion .txt writeups to be filled per subsection as we reach
          each. Phase structure (Part B, Phases 1-5) provisional; amendable
          via appendium.
+
+- v1.1 : PART A ruleset updates —
+           (R1) §6 step 2: "confirm/amend/reject" → "confirm / reject /
+                name an alternative option".
+           (R2) §11 decision-list format: `confirm-amend-reject` →
+                `<chosen option / confirm / reject / alternative>`.
+           (R3) §11: added "Terminology — re-issue vs amendment" block
+                ("amend" = writeup/tracker file changes only; consultation
+                turns are re-issued, never amended).
+           (R4) new §12 FILE-UPDATE METHOD — file updates presented as
+                find & replace (Find and Replace in TWO SEPARATE fenced
+                code blocks) or as amendment instruction; no silent edits;
+                structural ruleset changes bump version + add CHANGES
+                APPLIED line.
 
 
 ================================================================================
@@ -240,11 +254,11 @@ Working protocol per subsection (strict; no step may be skipped)
   1. TEACH   — On entering X.Y the AI teaches the decision space: options,
                trade-offs, recommendations, in prose. No companion .txt.
   2. PROMPT  — The turn ends with an explicit decisions list — one line
-               per item — for the engineer to confirm/amend/reject. Handles
-               per §11 — same handles as the teaching turn, 1:1
-               correspondence. Every decision point must carry a
-               recommendation (§11). Iterate as needed until every item is
-               settled by the engineer.
+               per item — for the engineer to confirm / reject / name an
+               alternative option. Handles per §11 — same handles as the
+               teaching turn, 1:1 correspondence. Every decision point must
+               carry a recommendation (§11). Iterate as needed until every
+               item is settled by the engineer.
   3. SUMMARY — Once the engineer has settled all items, the AI prints a
                DECISIONS SUMMARY: every item it deems decided, one line
                each, marked [confirm], labelled with its §11 handle. This
@@ -364,7 +378,7 @@ Decision list:
   - Presented at the end of each part as a MIRROR of the teaching
     presentation — same order, same handles, same structure. One line
     per decision point. No renumbering, no re-derived order.
-  - Format: `[X.Y]-A.1: <chosen option / confirm-amend-reject>`.
+  - Format: `[X.Y]-A.1: <chosen option / confirm / reject / alternative>`.
   - No fresh numbering; no decision without its handle.
 
 Teaching presentation:
@@ -397,6 +411,35 @@ Subsection references — written as [x.y] everywhere (e.g. [0.5], [1.1]).
 
 Traceability: settled content and appendiums cite handles rather than
 paraphrasing.
+
+Terminology — re-issue vs amendment
+  - "Amend" / "amendment" refers ONLY to changes applied to writeup and
+    tracker files (add, modify, insert, delete).
+  - The two consultation components (teaching list + decision prompt
+    mirror) are NEVER "amended". When new information arrives mid-
+    subsection, the AI RE-ISSUES the full turn — both components, full
+    text — with the new info integrated.
+  - Decision prompts accept: confirm / reject / alternative option.
+    "Amend" is not a consultation verb.
+
+--------------------------------------------------------------------------------
+12. FILE-UPDATE METHOD
+--------------------------------------------------------------------------------
+Whenever the AI updates a tracker or writeup file (add, modify, insert,
+delete):
+
+  - Present the change as find & replace instructions, with Find and
+    Replace in TWO SEPARATE fenced code blocks — never one combined
+    block. The first block contains ONLY the exact existing text; the
+    second block contains ONLY the exact new text. This keeps the
+    engineer's clipboard to one half at a time.
+  - Or as an amendment instruction citing the section/subsection and the
+    exact insertion/modification — the appendium mechanism (see 0.8 and
+    §2) is the core amendment policy.
+  - No silent edits. No whole-file regeneration unless the engineer asks
+    for it.
+  - Structural ruleset changes: bump the tracker version and add a
+    CHANGES APPLIED line (see §7).
 
 ================================================================================
 END OF AI-RULESET
