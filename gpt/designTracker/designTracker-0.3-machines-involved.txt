@@ -1,0 +1,633 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[0.3] MACHINES INVOLVED
+================================================================================
+File     : designTracker-0.3-machines-involved.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [0.3]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The machines that participate in 1vid1ad — their roles, the specs that bear
+  on project decisions, the Y530 dev-environment and GPU-testing path, the
+  T460s identity/permission model (login user, per-project service user,
+  shared group, non-root + sudo, container UID), and the 1vid1ad-specific
+  deltas relative to the VoiceBuddy machine model (same hardware set, same
+  shared machine-level model after the [0.2] appendium A1 collapse).
+
+SCOPE
+  Includes:
+    - machine participation set (which devices are in 1vid1ad)
+    - per-machine role (Y530 / T460s / EliteBook / USB NVMe adapter)
+    - hardware specs record (inherited facts)
+    - Y530 dev environment (Kali) and GPU path (native Kali CUDA)
+    - Y530 GPU-branch pipeline testing scope (1vid1ad-specific)
+    - T460s role: dev (mobile) + target server + multi-project host
+    - T460s identity model: login user, per-project service user, shared
+      group, non-root+sudo, container UID = service-user host UID
+    - inheritance of the VoiceBuddy [0.3] + appendiums A2–A5 model
+    - 1vid1ad-specific deltas: service user name, group name, GPU testing
+      scope, withdrawal of the "native Ubuntu partition on Y530" idea
+  Explicitly excludes:
+    - Linux/Windows path conventions (repo, toolchain dir, data dir, logs) → [0.5]
+    - sync mechanism (GitHub / USB NVMe / DB per-machine)                → [0.5]
+    - toolchain dir path, per-project data dir, port                     → [0.5]
+    - repo layout, .gitignore                                            → [0.4]
+    - naming/numbering/encoding conventions                              → [0.6]
+    - constants & config policy                                          → [0.7]
+    - appendium mechanism                                                → [0.8]
+    - pipeline components (download engine, media processing, etc.)      → Phases 1-5
+    - deployment procedure (deployTracker covers porting)                → deployTracker
+
+QUESTION
+  Which machines participate in 1vid1ad, doing what, on which specs — under
+  what Y530 dev-environment and GPU-testing path, what T460s identity model
+  for the multi-project host, and what 1vid1ad-specific deltas relative to
+  the VoiceBuddy model already settled for the same hardware set?
+
+SETTLED FORM
+  Participation set: Y530 + T460s (EliteBook out — cyber-security lab;
+  commercial-phase DB candidate only). Y530 = dev only (primary, not
+  mobile) plus GPU-branch pipeline testing on the GTX 1050; dev env =
+  Kali (bare-metal, separate partition on the same physical NVMe as Win11
+  — installed by unallocating space; not a VM, not inside C:\; native Kali
+  CUDA); D: 932GB SATA = data/scratch. T460s = dev (mobile) + target
+  server + multi-project host; Ubuntu 24.04 on NVMe-A; Win10 + 10GB D:
+  temp on NVMe-B; OS switch by physical drive swap. Identity model
+  inherited from VoiceBuddy [0.3] + A5: `abeer` (login) + per-project
+  service user (`1vid1ad` for this project) + shared `hosted` group;
+  non-root + sudo; container UID = service-user host UID; same UIDs/GIDs
+  on both machines (USB-sync ownership continuity). `~/dev/` toolchain
+  content: uv cache + uv-managed Python 3.12 + pnpm store + Node + ffmpeg
+  + standalone tools (uv + deploy-only Docker — after [0.2] appendium A1
+  collapse with VoiceBuddy); per-project deps local recreated from
+  manifests; service users read shared caches via `hosted`. Everything
+  else inherited verbatim from VoiceBuddy [0.3] + appendiums A2/A3/A4/A5.
+  Paths/ports/sync medium/group-name specifics deferred to [0.5] (group
+  name settled here as `hosted`).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  Y530 and T460s are used in tandem (Y530 at home, T460s while travelling);
+  T460s is the self-consumption host and eventual commercial-port target;
+  T460s hosts multiple projects, so identity/permission conventions set here
+  outlive 1vid1ad. The GPU-branch pipeline must be validated on hardware
+  that has a GPU — Y530's GTX 1050 is the only GPU available during self-
+  consumption. The [0.2] appendium A1 collapse made the machine-level model
+  identical to VoiceBuddy's; 1vid1ad therefore inherits that model and only
+  decides its own deltas.
+
+OBJECTIVE TIE
+  [0.1]-B.1/B.2  platform scope + engine — no machine-level tie beyond
+                  hosting
+  [0.1]-C.6      dual-capable CPU/GPU foundation from day 1 — Y530 GPU
+                  testing path; T460s CPU-only host
+  [0.1]-C.8      hosting trajectory — Y530 dev → T460s host → commercial
+                  server / native app
+  [0.1]-D.1/D.2  v1 deliverables + public portfolio repo — tandem workflow
+  [0.2]-A.1/A.3  Kali-primary dev + canonical Linux home paths — identical
+                  across both Linux installs
+
+IF UNDECIDED
+  Machine roles would be ambiguous (is T460s host-only? is Y530 GPU-test?
+  is EliteBook in scope?); the identity model on the multi-project host
+  would be undefined (which UIDs, which group, what permissions); the GPU-
+  branch pipeline would have no validation target; the [0.2]-inherited
+  model would drift between projects.
+
+FILTERS
+  F1  Tandem workflow preserved (Y530 at home, T460s while travelling).
+  F2  GPU-branch pipeline validated on hardware with a GPU.
+  F3  Multi-project host isolation (per-project service user + shared
+      group).
+  F4  Same UIDs/GIDs across machines for USB-sync ownership continuity.
+  F5  Consistent with [0.2]-A.3 canonical Linux home paths.
+  F6  Machine-level model identical to VoiceBuddy (same hardware set; same
+      ~/dev/ toolchain content after the [0.2] collapse).
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Part A): 1vid1ad shares the Y530/T460s machine
+set with VoiceBuddy; the two projects differ in what they build, but the
+machines, their roles, and the multi-project-host identity model are shared.
+The [0.2] appendium A1 collapse made the Python-PM and Docker-posture
+aspects identical too — so the machine-level model in VoiceBuddy [0.3] +
+appendiums A2–A5 is 1vid1ad's baseline.
+
+--------------------------------------------------------------------------------
+PART A — MACHINE ROLES & SPECS
+--------------------------------------------------------------------------------
+
+1. [0.3]-A.1 — Machine participation set
+  Teaching: Which devices are in 1vid1ad's scope. The EliteBook is a
+  cyber-security lab (Docker, VMs, Windows AD, databases); it is not a
+  dependency of the self-consumption phase. Y530 + T460s are the tandem
+  pair: Y530 at home, T460s while travelling and then hosting. Including
+  EliteBook now would be scope creep without benefit.
+  Options:
+    A.1.1  Y530 + T460s only (EliteBook out).
+    A.1.2  Y530 + T460s + EliteBook.
+    A.1.3  Y530 only.
+  Recommendation: A.1.1.
+  SETTLED: A.1.1.
+
+2. [0.3]-A.2 — Y530 role
+  Teaching: Y530 is the home workstation; T460s is the target host. Y530's
+  role in 1vid1ad is dev + GPU-branch testing (amended below). It is not
+  the host — that is T460s per [0.1]-C.8.1. Its GTX 1050 is the only GPU
+  available for GPU-branch validation during self-consumption.
+  Options:
+    A.2.1  Dev only (primary, not mobile) — not target, not host.
+    A.2.2  Dev + host.
+    A.2.3  Host only.
+  Recommendation: A.2.1.
+  ENGINEER AMENDMENT: Y530 is also used to test the GPU-branch pipeline
+  (GTX 1050). The amendment concretizes where the GPU branch gets
+  validated — on the only GPU available.
+  SETTLED: A.2.1 + GPU-branch pipeline testing.
+
+3. [0.3]-A.3 — T460s role
+  Teaching: T460s is the mobile dev machine AND the target server AND a
+  multi-project host (per the engineer note: T460s hosts multiple webapps;
+  only one runs at a time due to hardware bottleneck; details in subsequent
+  subsections). A single-project view would lose the multi-project context
+  that motivates the identity model (per-project service user, shared
+  group).
+  Options:
+    A.3.1  Dev (mobile) + target server + multi-project host.
+    A.3.2  Dev (mobile) + target server, single-project.
+    A.3.3  Dev (mobile) only.
+    A.3.4  Target server only.
+  Recommendation: A.3.1.
+  SETTLED: A.3.1.
+
+4. [0.3]-A.4 — EliteBook role in 1vid1ad
+  Teaching: The EliteBook is the cyber-security lab (Docker, VMs, Windows
+  AD, databases; dual-boot Win10 + Kali; dual SATA SSD 500GB ×2). It is
+  not a dependency of the self-consumption phase. Commercial-phase DB
+  candidate only — matching VoiceBuddy posture.
+  Options:
+    A.4.1  Out of 1vid1ad — cyber-security lab; commercial-phase DB
+           candidate only.
+    A.4.2  In — target/DB/test server.
+    A.4.3  In — dev-only fallback.
+  Recommendation: A.4.1.
+  SETTLED: A.4.1.
+
+5. [0.3]-A.5 — External USB NVMe adapter role
+  Teaching: The USB NVMe adapter became free when its drive became the
+  T460s Ubuntu NVMe install. Whether it is used as USB sync carrier is a
+  [0.5] question (sync mechanism), not a [0.3] decision.
+  Options:
+    A.5.1  Free / unassigned — sync-medium question → [0.5].
+    A.5.2  Reassign as USB sync carrier.
+    A.5.3  Retire from project scope.
+  Recommendation: A.5.1.
+  SETTLED: A.5.1.
+
+6. [0.3]-A.6 — Specs record (confirm-only; given data, no alternatives)
+  Teaching: Specs are facts inherited from VoiceBuddy [0.3] — same hardware
+  set. Confirming here records them in 1vid1ad's tracker for direct
+  citation downstream.
+  Record:
+    Y530   — i7; GTX 1050; 16GB RAM @ 2666 MT/s; C: NVMe 954GB (Win11 +
+             Kali on separate partitions — dual-boot bare-metal, Kali
+             installed by unallocating space; NOT a VM, NOT inside C:\);
+             D: SATA 932GB.
+    T460s  — i5; 20GB RAM @ 2132 MT/s; CPU-only; NVMe-A → Ubuntu 24.04
+             (target); NVMe-B → Win10 256GB (C:) + 10GB D: logical temp
+             partition; OS switch by physical drive swap.
+    EliteBook — i5; 12GB RAM @ 666 MT/s; 2× SATA SSD 500GB (Win10 + Kali,
+             one via caddy); dual-boot.
+  Options:
+    A.6.1  Adopt as recorded (VoiceBuddy [0.3] records).
+    A.6.2  Re-derive specs from devices.
+  Recommendation: A.6.1.
+  SETTLED: A.6.1.
+
+--------------------------------------------------------------------------------
+PART B — Y530: DEV ENVIRONMENT & GPU PATH
+--------------------------------------------------------------------------------
+
+Context (inline): VoiceBuddy [0.3] settled Kali (bare-metal) as dev env and
+native Kali CUDA as GPU path. The [0.2] appendium A1 collapse to uv changed
+one thing for 1vid1ad: uv installs Python 3.12 independently of the distro
+default, which dissolves Kali's "newer default Python" objection just as it
+did for VoiceBuddy. Re-evaluate with fresh eyes.
+
+7. [0.3]-B.1 — Y530 dev environment
+  Teaching: Kali is already installed; native GTX 1050 CUDA; bare-metal
+  kernel/systemd; apt. uv installs Python 3.12 independently of Kali's
+  default Python. WSL2 Ubuntu 24.04 would give exact parity with T460s but
+  adds VM overhead, RAM capping (~50% of 16GB), constrained CUDA
+  passthrough, and a second Linux env to keep in sync. Adding WSL2 on top
+  of Kali duplicates WSL2's overhead with no benefit. A native Ubuntu
+  install replacing Kali would destroy the existing setup with no benefit
+  over Kali.
+  Options:
+    B.1.1  Kali (bare-metal, separate partition; uv installs Python 3.12).
+    B.1.2  WSL2 Ubuntu 24.04.
+    B.1.3  Both.
+    B.1.4  Native Ubuntu install (replacing Kali).
+  Recommendation: B.1.1.
+  SETTLED: B.1.1.
+
+8. [0.3]-B.2 — Y530 GPU path
+  Teaching: Native Kali CUDA gives full GTX 1050 access; the GPU branch
+  uses ffmpeg NVENC/NVDEC ([0.2]-B.4.1). WSL2 CUDA is constrained and
+  redundant with B.1.1. "None yet" conflicts with the A.2 amendment (GPU
+  branch testing is now active on Y530).
+  Options:
+    B.2.1  Native Kali CUDA.
+    B.2.2  WSL2 CUDA.
+    B.2.3  Both.
+    B.2.4  None yet (deferred).
+  Recommendation: B.2.1.
+  SETTLED: B.2.1.
+
+9. [0.3]-B.3 — Y530 GPU-branch testing scope
+  Teaching: Per [0.1]-C.6.1 the dual-capable foundation (CPU + GPU branches)
+  is built in parallel from day 1. During self-consumption, the T460s host
+  is CPU-only; Y530's GTX 1050 is the only GPU available. So Y530 tests the
+  GPU branch (NVENC/NVDEC path + any GPU-specific logic); T460s exercises
+  the CPU branch; both branches are validated before commercial hosting.
+  Options:
+    B.3.1  Y530 tests GPU branch; T460s CPU branch; both validated before
+           commercial hosting.
+    B.3.2  Y530 tests GPU branch only at commercialization.
+    B.3.3  T460s also tests GPU branch (no GPU on T460s).
+  Recommendation: B.3.1.
+  SETTLED: B.3.1.
+
+10. [0.3]-B.4 — D: 932GB SATA role on Y530
+  Teaching: D: is the data/scratch disk — downloads, temp media, model/test
+  files, DB dumps, non-repo working data. The repo stays on the canonical
+  Linux home path ([0.2]-A.3.1). Mixing repo + data on D: would break the
+  canonical path convention; leaving it unassigned pushes the decision into
+  [0.5] without a benefit.
+  Options:
+    B.4.1  Data/scratch/storage disk.
+    B.4.2  Repo + data mixed on D:.
+    B.4.3  Unassigned (carry to [0.5]).
+  Recommendation: B.4.1 — full data location policy in [0.5].
+  SETTLED: B.4.1.
+
+11. [0.3]-B.5 — Withdrawn ideas (confirm-only)
+  Teaching: The "native Ubuntu partition on Y530" idea assumed an Ubuntu
+  boot that does not exist. Hardware reality: Y530 has one physical NVMe
+  containing Windows 11 (C:) and Kali on separate partitions — Kali was
+  installed bare-metal by unallocating space and letting the installer take
+  it. Not a VM. Not inside C:\ (C:\ is a Windows volume, not a bare-metal
+  OS location). Withdraw the idea.
+  Options:
+    B.5.1  Withdraw "native Ubuntu partition on Y530".
+    B.5.2  Re-open the Ubuntu-partition idea.
+  Recommendation: B.5.1.
+  SETTLED: B.5.1.
+
+--------------------------------------------------------------------------------
+PART C — 1vid1ad-SPECIFIC DELTAS (INHERITANCE FROM VOICEBUDDY [0.3])
+--------------------------------------------------------------------------------
+
+Context (inline): After the [0.2] appendium A1 collapse, the machine-level
+model is identical to VoiceBuddy's. The remaining consultative work is
+small: three 1vid1ad-specific deltas + confirmation of verbatim
+inheritance + the standard deferral set for [0.5]. Everything else in the
+machine model is inherited as-is (cited by VoiceBuddy handles).
+
+12. [0.3]-C.1 — Service user name
+  Teaching: Per-project service user (VoiceBuddy E15 concept: system account
+  with no login shell, no sudo; exists to run one project's unit / one
+  project's container). On the T460s multi-project host, each project gets
+  its own service user. `1vid1ad` matches project name and pattern;
+  `voicebuddy` cannot be reused (per-project isolation).
+  Options:
+    C.1.1  `1vid1ad`.
+    C.1.2  `vid1ad` (shorter).
+    C.1.3  `svc-1vid1ad` (prefix convention).
+    C.1.4  Reuse `voicebuddy` (not permitted — per-project isolation).
+  Recommendation: C.1.1.
+  SETTLED: C.1.1.
+
+13. [0.3]-C.2 — Group name
+  Teaching: VoiceBuddy E16 concept: a Unix group spanning the login user +
+  all service users; grants shared path access (not privilege, not equal
+  rights). One shared group across all projects on the T460s host is
+  simpler than per-project groups and consistent with "shared toolchain dir
+  readable by all service users". `hosted` is the name already used in
+  VoiceBuddy appendiums A4/A5.
+  Options:
+    C.2.1  `hosted` — one shared group across projects.
+    C.2.2  `1vid1ad-hosted` — per-project group.
+    C.2.3  `apps` / `svc` (generic).
+  Recommendation: C.2.1.
+  SETTLED: C.2.1.
+
+14. [0.3]-C.3 — Inherit VoiceBuddy [0.3] + appendiums A2–A5 verbatim
+  Teaching: Not a re-taught decision — a confirmation that everything else
+  in the machine model is inherited as-is, with 1vid1ad-specific GPU-branch
+  testing on Y530 ([0.3]-A.2 + B.3.1 deltas already added) plus the two
+  deltas above (service user `1vid1ad`, group `hosted`).
+  Inherited content (cited by VoiceBuddy handles):
+    - Machine specs (VoiceBuddy [0.3] SETTLED CONTENT; adopted here at A.6.1)
+    - Y530 = dev only; Kali dev env; native Kali CUDA; bare-metal on
+      separate partition of the same NVMe; D: SATA scratch disk
+    - T460s = dev (mobile) + target server + multi-project host; Ubuntu
+      24.04 on NVMe-A; Win10 + 10GB D: on NVMe-B; OS switch by physical
+      drive swap
+    - EliteBook = out (commercial-phase DB candidate only)
+    - Identity model (VoiceBuddy E15/E16/E21 + appendium A5):
+        `abeer` (login) + per-project service user + `hosted` group;
+        non-root + sudo; container UID = service user host UID (via
+        `USER` in Dockerfile = `ARG HOST_UID=$(id -u <service>)`);
+        same UIDs/GIDs on both machines (USB-sync ownership continuity);
+        group host-side; isolation moved to container namespaces + cgroups
+    - `~/dev/` toolchain concept (VoiceBuddy [0.3] 0.2-A1 follow-up):
+        uv cache + uv-managed Python 3.12 + pnpm store + Node + ffmpeg +
+        standalone tools; per-project deps local recreated from manifests
+        (requirements.txt / package-lock.json); service users read shared
+        caches via `hosted`; model files not in scope for 1vid1ad
+    - Appendium A2 (Windows path convention retired) — VoiceBuddy uses
+      Linux-only paths; same for 1vid1ad (already set by [0.2]-A.3.1)
+    - Appendium A3 (dual-capable foundation cross-reference) — same
+      principle; 1vid1ad anchors GPU-capable dev path on Y530
+    - Appendium A4 (machine roles revised: T460s = dev + target + host;
+      identity set on both machines) — inherited
+    - Appendium A5 (Docker container UID carries the isolation; group
+      remains host-side) — inherited (Docker deploy-time only after
+      [0.2] appendium A1)
+  Options:
+    C.3.1  Inherit verbatim (plus the already-settled 1vid1ad deltas:
+           GPU-branch testing on Y530; service user `1vid1ad`; group
+           `hosted`).
+    C.3.2  Re-derive each inherited point for 1vid1ad.
+    C.3.3  Inherit selectively (re-decide some points).
+  Recommendation: C.3.1.
+  SETTLED: C.3.1.
+
+15. [0.3]-C.4 — Deferred items carried to [0.5]
+  Teaching: Same deferral set as VoiceBuddy [0.3], for 1vid1ad. Paths,
+  ports, sync mechanism, data dir — all belong to [0.5] where the data-and-
+  sync contract is settled. Deciding any of them now would be premature;
+  pushing them beyond [0.5] would violate deferral hygiene.
+  Deferred:
+    - Linux path conventions (repo, toolchain dir, data dir, logs)  → [0.5]
+    - Login username uniformity (confirmed inherited as `abeer`)    → [0.5]
+    - Sync mechanism (repo via GitHub; ~/dev/ via USB NVMe;
+      DB/data per-machine)                                          → [0.5]
+    - Toolchain dir path                                            → [0.5]
+    - Per-project data dir                                          → [0.5]
+    - Port (VoiceBuddy recommendation 8000 — 1vid1ad likely needs a
+      different port if both run simultaneously)                   → [0.5]
+    - Service-user names set at C.1.1 (`1vid1ad`) — confirmation only
+  Options:
+    C.4.1  Defer all to [0.5] as listed.
+    C.4.2  Decide some now (port, data dir).
+    C.4.3  Defer further than [0.5].
+  Recommendation: C.4.1 — revisit trigger: entry into [0.5].
+  SETTLED: C.4.1.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — Y530 GPU-branch testing (amendment during [0.3]-A consultation).
+  Y530 = dev only (primary, not mobile) — not target, not host — PLUS GPU-
+  branch pipeline testing (GTX 1050). Concretizes where the GPU branch gets
+  validated; only GPU available during self-consumption.
+
+Note 2 — Hardware correction during [0.3]-B consultation.
+  Y530 has ONE physical NVMe drive containing Windows 11 (C:) and Kali on
+  separate partitions — Kali was installed bare-metal by unallocating
+  space, its installer taking that region. NOT a VM. NOT inside C:\ (C:\
+  is a Windows volume, not a bare-metal OS location).
+
+Note 3 — Collapse rationale ([0.2] appendium A1).
+  1vid1ad collapses with VoiceBuddy on Python package manager (uv) and
+  Docker posture (deploy-time only). This makes the machine-level model
+  identical to VoiceBuddy's, so [0.3] inherits that model with only the
+  deltas recorded in Part C.
+
+Note 4 — T460s multi-project host (carried from [0.2] engineer note).
+  T460s hosts multiple webapps; only one runs at a time due to hardware
+  bottleneck; details in subsequent subsections.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 0. Not a pipeline component. Cited whenever a machine or identity
+  is referenced downstream.
+
+POSITION
+  Phase 0, after [0.2] (toolchain & environment) and its appendium A1
+  (uv + deploy-only Docker collapse with VoiceBuddy); before [0.4] (repo
+  layout) and [0.5] (data locations & sync).
+
+PREDECESSOR
+  [0.1] objectives; [0.2] toolchain + appendium A1; VoiceBuddy [0.3] +
+  appendiums A2–A5 (shared machine-level model).
+
+SUCCESSOR
+  [0.4] (path convention references the login user); [0.5] (paths for
+  toolchain dir, per-project data dir, sync carrier, port); Phase 1.x
+  (download/media pipeline runtime on T460s; GPU-branch pipeline on Y530
+  during dev); deployTracker (identity/setup on target); commercial-phase
+  appendium.
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.2] toolchain + appendium A1
+                       collapse; VoiceBuddy [0.3] + appendiums A2–A5;
+                       machine list; engineer notes (GPU-branch testing on
+                       Y530; hardware correction).
+Processing           : Decide participation set; assign roles per machine;
+                       confirm hardware specs record; confirm Y530 dev
+                       environment (Kali) and GPU path (native CUDA);
+                       establish GPU-branch testing scope on Y530;
+                       confirm T460s role (dev + target + multi-project
+                       host); settle 1vid1ad-specific deltas (service user
+                       `1vid1ad`; group `hosted`); confirm verbatim
+                       inheritance of the VoiceBuddy machine model;
+                       carry the standard deferral set to [0.5].
+Output               : Per-machine role + specs record; Y530 dev env +
+                       GPU path; T460s identity model (inherited + 1vid1ad
+                       deltas); GPU-branch testing scope; deferred items
+                       recorded for [0.5].
+Software / libraries : none (design decision record only).
+Pipeline position    : none — Phase 0 infrastructure. Cited by [0.5],
+                       deployTracker, Phases 1–5.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  Y530 and T460s are used in tandem; T460s is the self-consumption host
+  and eventual commercial-port target and a multi-project host. The GPU
+  branch must be validated on hardware with a GPU — Y530's GTX 1050 is the
+  only GPU available during self-consumption. VoiceBuddy [0.3] already
+  settled the same machine set with the same roles and identity model; the
+  [0.2] appendium A1 collapse made the Python-PM and Docker-posture aspects
+  identical too, so the machine-level model is shared. 1vid1ad inherits
+  that model and only decides its own deltas.
+
+Suggestions (if any)
+  Per decision point above. Small comparison sets taught in HOW:
+    Participation set: Y530+T460s (chosen) / +EliteBook / Y530 only
+    Y530 role         : dev only + GPU test (amended) / dev+host / host only
+    T460s role        : dev+target+multi-project host (chosen) /
+                        dev+target single-project / dev only / target only
+    EliteBook         : out (chosen) / in-target / in-dev
+    USB NVMe adapter  : free (chosen) / USB sync carrier / retire
+    Y530 dev env      : Kali (chosen) / WSL2 Ubuntu / both / native Ubuntu
+    Y530 GPU path     : native Kali CUDA (chosen) / WSL2 CUDA / both / none
+    GPU-branch scope  : Y530 GPU, T460s CPU, both validated (chosen) /
+                        Y530 only at commercialization / T460s also GPU
+    Y530 D: role      : data/scratch (chosen) / repo+data mixed / unassigned
+    Ubuntu-partition  : withdrawn (chosen) / re-open
+    Service user      : `1vid1ad` (chosen) / `vid1ad` / `svc-1vid1ad` /
+                        reuse `voicebuddy` (not permitted)
+    Group name        : `hosted` (chosen) / `1vid1ad-hosted` / generic
+    Inheritance       : verbatim (chosen) / re-derive / selective
+    Deferral set      : defer all to [0.5] (chosen) / decide some now /
+                        defer further
+
+Recommendation
+  Adopt the chosen items — Kali dev (bare-metal, uv dissolves the Python
+  version objection); native Kali CUDA (GPU-branch testing); Y530 GPU,
+  T460s CPU, both validated before commercial hosting; per-project service
+  user + shared `hosted` group (the correct least-privilege posture for a
+  multi-project host); verbatim inheritance of VoiceBuddy [0.3] +
+  appendiums A2–A5; defer paths/ports/sync medium to [0.5].
+
+Decision + reason
+  ADOPTED — user confirmed each item across the [0.3] consultation.
+  Settled content (cited by handle):
+    [0.3]-A.1  A.1.1  participation set: Y530 + T460s only (EliteBook out)
+    [0.3]-A.2  A.2.1 + GPU testing — Y530 dev only + GPU-branch pipeline
+                       testing (GTX 1050)
+    [0.3]-A.3  A.3.1  T460s: dev (mobile) + target server + multi-project
+                       host
+    [0.3]-A.4  A.4.1  EliteBook out (commercial-phase DB candidate only)
+    [0.3]-A.5  A.5.1  USB NVMe adapter free; sync medium → [0.5]
+    [0.3]-A.6  A.6.1  specs adopted as recorded (VoiceBuddy [0.3])
+    [0.3]-B.1  B.1.1  Kali (bare-metal, separate partition; uv installs
+                       Python 3.12 independently of distro default)
+    [0.3]-B.2  B.2.1  native Kali CUDA
+    [0.3]-B.3  B.3.1  GPU-branch testing scope: Y530 GPU branch; T460s
+                       CPU branch; both validated before commercial hosting
+    [0.3]-B.4  B.4.1  Y530 D: 932GB SATA = data/scratch (downloads, temp
+                       media, model/test files, DB dumps); repo stays on
+                       canonical home path
+    [0.3]-B.5  B.5.1  withdraw "native Ubuntu partition on Y530"
+    [0.3]-C.1  C.1.1  service user `1vid1ad`
+    [0.3]-C.2  C.2.1  group `hosted` (shared across projects)
+    [0.3]-C.3  C.3.1  inherit VoiceBuddy [0.3] + appendiums A2–A5 verbatim
+                       (+ 1vid1ad deltas: GPU-branch testing on Y530;
+                       service user `1vid1ad`; group `hosted`)
+    [0.3]-C.4  C.4.1  defer paths/ports/sync/data-dir to [0.5]
+  Reason: lowest-friction options consistent with the filters (tandem
+  workflow, GPU-branch validation, multi-project isolation, cross-machine
+  UID continuity, canonical Linux home paths, shared machine model with
+  VoiceBuddy).
+
+Contribution to pipeline
+  None — Phase 0 infrastructure. Index: none.
+
+Expected output
+  A per-machine role + specs record; settled Y530 dev environment (Kali)
+  and GPU path (native CUDA); settled GPU-branch testing scope (Y530);
+  settled T460s identity model (inherited + 1vid1ad deltas — service user
+  `1vid1ad`, group `hosted`); deferred items for [0.5]. Ties to project
+  goals (self-host → commercial; dual-capable foundation) and portfolio
+  value (tandem workflow, GPU-branch validation, multi-project host model).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Y530 (dev workstation, primary)
+  - Role         : dev only (primary, not mobile) — not target, not host —
+                   PLUS GPU-branch pipeline testing (GTX 1050)
+  - Specs        : i7, GTX 1050, 16GB @ 2666, 954GB NVMe (Win11 + Kali
+                   on separate partitions — dual-boot bare-metal, Kali
+                   installed by unallocating space; NOT a VM; NOT inside
+                   C:\), D: 932GB SATA
+  - Dev env      : Kali (B.1.1) — bare metal
+  - GPU path     : native Kali CUDA (B.2.1) — used for GPU-branch
+                   pipeline testing (NVENC/NVDEC path + GPU-specific logic)
+  - D: role      : data/scratch/storage disk (B.4.1)
+  - Withdrawn    : native Ubuntu partition on Y530 (B.5.1)
+
+T460s (target server, multi-project host)
+  - Role         : dev (mobile) + target server + multi-project host
+  - Specs        : i5, 20GB @ 2132, CPU-only; NVMe-A → Ubuntu 24.04
+                   (target); NVMe-B → Win10 256GB (C:) + 10GB D: temp
+                   logical partition; OS switch by physical drive swap
+  - CPU branch   : exercised on T460s (validated alongside Y530 GPU branch)
+  - Service user : `1vid1ad` (per-project; C.1.1)
+  - Group        : `hosted` (shared across projects; C.2.1)
+  - Dev identity : non-root + sudo (inherited from VoiceBuddy E21)
+
+EliteBook
+  - Role         : out of 1vid1ad, for now (cyber-security lab;
+                   commercial-phase DB candidate only)
+  - Specs        : i5, 12GB @ 666, 2× 500GB SATA SSD (Win10 + Kali,
+                   one via caddy); dual-boot
+
+External USB NVMe adapter
+  - Role         : free / unassigned; sync-medium question → [0.5]
+
+Inherited machine-level model (from VoiceBuddy [0.3] + appendiums A2–A5)
+  - Identity model : `abeer` (login) + per-project service user + `hosted`
+                     group; non-root + sudo; container UID = service-user
+                     host UID; same UIDs/GIDs on both machines (USB-sync
+                     ownership continuity); group host-side; isolation via
+                     container namespaces + cgroups
+  - `~/dev/` toolchain content : uv cache + uv-managed Python 3.12 +
+                     pnpm store + Node + ffmpeg + standalone tools; per-
+                     project deps local recreated from manifests;
+                     service users read shared caches via `hosted`
+  - Windows path convention retired (VoiceBuddy A2) — Linux-only paths
+  - Dual-capable foundation cross-reference (VoiceBuddy A3) — anchored at
+    1vid1ad's Y530 GPU path
+  - Machine roles revised (VoiceBuddy A4) — T460s dev + target + host;
+    identity set on both machines
+  - Docker container UID carries the isolation (VoiceBuddy A5) — applies
+    at deploy time (Docker deploy-time only, per [0.2] appendium A1)
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Linux path conventions (repo, toolchain dir, data dir, logs) → [0.5]
+  - Sync mechanism (repo via GitHub; ~/dev/ via USB NVMe; DB/data per-
+    machine) → [0.5]
+  - Toolchain dir path → [0.5]
+  - Per-project data dir → [0.5]
+  - Port (VoiceBuddy recommendation 8000 — 1vid1ad likely needs a
+    different port if both run simultaneously) → [0.5]
+  - T460s multi-webapp hosting pattern (one active at a time; hardware
+    bottleneck) — noted; details in subsequent subsections
+  - Commercial-phase DB candidate (EliteBook) — revisit at
+    commercialization phase
+
+================================================================================
+END OF designTracker-0.3 WRITEUP
+================================================================================

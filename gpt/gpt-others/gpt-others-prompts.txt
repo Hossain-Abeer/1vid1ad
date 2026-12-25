@@ -22,6 +22,38 @@ now proceed to do its .txt writeup, make sure to include everything we've discus
 
 
 
+doesn't 'VoiceBuddy-...Tracker's [0.3] already provide all the decisions needed for '1vid1ad-...Tracker's [0.3]? 
+list out the ones that you can already deem as decided, then the ones that you need me to decide.
+
+
+[0.5]
+valid. 
+now proceed to do its .txt writeup, make sure to include everything we've discussed and everything you taught me, and the list of, with reasons, the ones already deem consistent/same with VS that needed to alter/adapt from other.. be thorough
+
+
+
+before i validate, 
+list out, with reasons, the ones that you can already deem as consistent/same with the other project, then the ones that you needed to alter/adapt from other.
+
+
+
+[0.5] 
+propose part split
+
+
+
+
+"D:\DevApps\VoiceBuddy\gpt\designTracker\designTracker-0.3-machines_involved.txt". list out contradictions. if none, then do subsec part split
+
+
+
+
+now '1vid1ad-..Tracker's [0.3] could well be very similar to 'VoiceBuddy-..Tracker's [0.3], as both are revolved on the same set of devices. could 'VoiceBuddy-..Tracker's [0.3]'s writeup aid you in what already could be decided, or with data for you to teach & prompt efficiently? uploaded now, then you propse 'subsec part split' or vice versa?
+
+
+
+
+
 
 
 
