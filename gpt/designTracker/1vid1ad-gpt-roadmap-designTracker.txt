@@ -483,13 +483,17 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
     How   : TBD — settled at 0.1.
     Where : project-level anchor (no pipeline contribution).
 
-[ ] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
+[x] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
     What  : Decide OS/runtimes, programming language(s), ecosystem/stack(s),
             libraries, versions for dev and runtime.
     Why   : Reproducibility across machines; language and stack choices
             anchor every downstream build decision.
     How   : TBD — settled at 0.2.
     Where : development infrastructure.
+    Appendium A1: A.4.1 -> A.4.2 (Docker deploy-time only); B.6/E.4.3 ->
+                  E.4.1 (uv + pyproject + uv.lock). Collapse with
+                  VoiceBuddy on both aspects. See [0.2] writeup,
+                  appendium A1.
 
 [ ] 0.3  MACHINES INVOLVED
     What  : Roles and relevant specs of the devices involved (dev machines,

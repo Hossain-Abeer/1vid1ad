@@ -1,0 +1,941 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[0.2] TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
+================================================================================
+File     : designTracker-0.2-toolchain-environment.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [0.2]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The complete toolchain, environment, language and stack decision set for
+  1vid1ad: OS posture (dev / initial host / commercial host), programming
+  language(s), ecosystem/stack(s), libraries, versions, containerization
+  posture, and the GPU-compute layer. This subsection answers "what is the
+  project built with, and on what does it run".
+
+SCOPE
+  Includes:
+    - OS & environment posture (dev OS, initial runtime host OS, commercial
+      server OS, cross-machine path parity, Linux access for learning)
+    - Backend language & ecosystem (download engine, media processing, GPU
+      branch, CPU branch, Python runtime/tooling)
+    - WebApp logic language & ecosystem (HTTP framework, DB engine, ORM,
+      auth/session, OAuth libs, job queue, realtime transport, billing,
+      rate limiting)
+    - Frontend language & ecosystem (framework, build tool, styling,
+      component library, state, realtime client, routing, animation,
+      package manager)
+    - Shared tooling, versions & GPU-compute stack (container bases,
+      orchestration, GPU-in-containers, Python/Node toolchains, ffmpeg,
+      yt-dlp pinning, IDE, VCS, sync mechanism, env/secret handling)
+  Explicitly excludes:
+    - machine roles & hardware specs                  -> [0.3]
+    - repo directory layout and .gitignore content    -> [0.4]
+    - data root, read/write paths, full sync policy   -> [0.5]
+    - naming/numbering/encoding conventions           -> [0.6]
+    - constants & config centralization policy        -> [0.7]
+    - appendium mechanism                             -> [0.8]
+    - DB schema, tables, migrations content           -> Phase 3
+    - pipeline logic and implementation               -> Phases 1-5
+
+QUESTION
+  Which OS posture, programming languages, ecosystems, libraries and
+  versions — and which containerization and GPU-compute approach — does
+  1vid1ad adopt across its backend, WebApp-logic, and frontend layers, such
+  that the tandem Y530/T460s workflow stays path-faithful and the eventual
+  commercial server is a drop-in port?
+
+SETTLED FORM
+  Two programming languages only: Python 3.12 (backend + WebApp logic) and
+  TypeScript/JavaScript (frontend). Linux-primary dev (Kali on Y530; Debian
+  or Ubuntu LTS on a spare NVMe in T460s); Docker foundational (dev
+  toolchain + deploy in containers); canonical Linux home paths identical on
+  both machines (~/DevApps/1vid1ad and ~/dev/); commercial server Debian/
+  Ubuntu LTS. Backend: Python 3.12, yt-dlp CLI subprocess, ffmpeg CLI pinned,
+  GPU branch via ffmpeg NVENC/NVDEC + NVIDIA Container Toolkit, CPU branch
+  ffmpeg software codecs. WebApp logic: Python 3.12, FastAPI, PostgreSQL 16,
+  SQLAlchemy 2 + Alembic, server-side sessions, Authlib + passlib/argon2,
+  Redis + RQ, SSE, Stripe, Redis-backed rate limiting. Frontend: React 18 +
+  TypeScript, Vite SPA, Tailwind + design tokens, shadcn/ui, TanStack Query +
+  Zustand, EventSource, React Router v6, Framer Motion, pnpm. Shared: multi-
+  stage Docker images (python:3.12-slim / node:22-alpine), Docker Compose,
+  Python 3.12 with pip + venv (single toolchain), Node 22 LTS + pnpm + TS
+  5.x + Vite, pinned ffmpeg and yt-dlp in the container, VS Code with
+  committed settings/extensions, Git + GitHub, repo via GitHub and ~/dev/ via
+  USB NVMe, .env tracked (config) + creds/secrets.env untracked (secrets).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  1vid1ad is developed on two machines used in tandem (Y530 at home, T460s
+  while travelling), then ported to T460s for self-consumption hosting, then
+  potentially to a dedicated commercial server. The toolchain must therefore
+  be path-faithful across machines, cross-platform coherent, containerized so
+  porting is drop-in, and capable of a dual-branch (CPU-only / GPU-enabled)
+  processing foundation that satisfies the [0.1] objectives. Docker is a
+  foundational preference for the commercialization path.
+
+OBJECTIVE TIE
+  [0.1]-B.1  YouTube first — yt-dlp engine
+  [0.1]-B.2  yt-dlp engine; wrapper monetization
+  [0.1]-C.6  dual-capable CPU/GPU foundation from day 1
+  [0.1]-C.7  saturate cores by default
+  [0.1]-C.8  self-host → self-owned/paid host → native app
+  [0.1]-D.1  v1 deliverable set
+  [0.1]-D.2  public portfolio repo
+  [0.1]-C.4  email+password + OAuth (C.4.2)
+  [0.1]-C.5  multi-user from day 1 (C.5.1)
+  [0.1]-B.3/B.4/B.5/B.6  two-tier freemium, ads, parallel caps, lean premium
+
+IF UNDECIDED
+  Every downstream phase would invent its own stack: yt-dlp could be imported
+  or shelled out inconsistently; CPU/GPU branches could be conflated; auth
+  could drift between session/JWT; DB engine could be chosen twice; path
+  conventions could diverge between machines and break sync. The "drop-in
+  port" property would be lost.
+
+FILTERS
+  F1  Satisfies [0.1] objectives (dual-capable, freemium, multi-user,
+      self-host-first).
+  F2  Path-faithful across Y530 and T460s; identical toolchain paths.
+  F3  Container-friendly (Docker foundational).
+  F4  Legal & licensing-clean (yt-dlp wrapper monetization).
+  F5  Portfolio-grade and portfolio-visible (public repo).
+  F6  Reproducible / pinned / deterministic across machines.
+  F7  Supports the deferred native-app path without foreclosing it.
+  F8  Matches engineer's existing skills and the tandem workflow (Kali dev,
+      Windows design work).
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+================================================================================
+PART A — OS & ENVIRONMENT POSTURE
+================================================================================
+
+Context (inline, applies to Part A): Y530 and T460s are used in tandem; Y530
+has one drive with Win11 + Kali dual-boot; T460s has Win10 + ~10 GB logical
+partition and a spare empty NVMe M.2 available for a Linux install; both
+machines must carry identical paths for repo and toolchain; Docker is
+foundational; designTracker work is OS-agnostic; devTracker implementation
+happens on Kali.
+
+1. [0.2]-A.1 — Dev OS posture
+  Teaching: Where implementation work happens. Options range from Windows-
+  native to Linux-native to container-only. The engineer's stated intent
+  (devTracker implementation on Kali) and the path-faithfulness requirement
+  point to a Linux-primary dev posture, with Windows retained for the
+  OS-agnostic designTracker work and other non-dev tasks.
+  Options:
+    A.1.1  Kali-primary: Y530 Kali + T460s new Linux NVMe install; Windows
+           retained for designTracker + non-dev.
+    A.1.2  Windows-native dev.
+    A.1.3  WSL2 on Windows.
+    A.1.4  Containers-only on Windows host.
+  Recommendation: A.1.1 — matches "devTracker on Kali"; Linux-path parity;
+  zero workflow change.
+  SETTLED: A.1.1.
+
+2. [0.2]-A.2 — T460s spare-NVMe Linux distro (also initial runtime host OS)
+  Teaching: The T460s will receive a Linux install on the spare NVMe; that
+  install doubles as the initial runtime-host OS for self-consumption. The
+  distro should match the eventual commercial server for parity. Debian/
+  Ubuntu LTS is the standard hosting default; Kali matches Y530 but is a
+  security-lab distro, not a server-host default; Arch rolling is unsuitable
+  for a production host.
+  Options:
+    A.2.1  Debian / Ubuntu LTS.
+    A.2.2  Kali.
+    A.2.3  Other (Fedora / Rocky / Arch).
+    A.2.4  No install; WSL2 on T460s.
+  Recommendation: A.2.1.
+  SETTLED: A.2.1.
+
+3. [0.2]-A.3 — Filepath & toolchain-path parity across machines
+  Teaching: "Same path" must mean a canonical Linux home-relative form so
+  that sync via USB or clone is drop-in. Windows can reach the same paths via
+  WSL2. Windows-partition mounting (/mnt/d) and per-machine translation
+  scripts both violate parity by construction or by drift.
+  Options:
+    A.3.1  Canonical Linux home paths on both Linux installs:
+           ~/DevApps/1vid1ad + ~/dev/; Windows side accesses repo via WSL2
+           at the same paths.
+    A.3.2  Repo/toolchain on a Windows partition mounted as /mnt/d/...
+    A.3.3  Per-machine paths + sync translation script.
+  Recommendation: A.3.1.
+  SETTLED: A.3.1.
+
+4. [0.2]-A.4 — Docker posture
+  Teaching: Docker foundational means dev toolchain and deploy both run in
+  containers; the host OS runs Docker + the repo checkout. This delivers
+  runtime parity (dev == initial host == commercial server) and isolation
+  for multi-app hosting on T460s. Deploy-only Docker and "later Docker" both
+  break parity or force rework.
+  Options:
+    A.4.1  Docker foundational: dev toolchain and deploy both container-
+           based; host OS runs Docker + repo.
+    A.4.2  Docker at deployment only.
+    A.4.3  No Docker yet; add at commercialization.
+  Recommendation: A.4.1.
+  SETTLED: A.4.1.
+
+5. [0.2]-A.5 — Eventual commercial server OS
+  Teaching: Debian/Ubuntu LTS serves the server-admin learning goal and is
+  the industry hosting default with long support and native Docker support.
+  Other Linuxes are acceptable but less standard; Windows Server is atypical
+  for container workloads; a managed container platform forgoes the learning
+  goal.
+  Options:
+    A.5.1  Debian / Ubuntu LTS.
+    A.5.2  Other Linux.
+    A.5.3  Windows Server.
+    A.5.4  Managed container platform.
+  Recommendation: A.5.1.
+  SETTLED: A.5.1.
+
+================================================================================
+PART B — BACKEND LANGUAGE & ECOSYSTEM
+================================================================================
+
+Context (inline): Backend = download engine integration + media processing +
+dual-capable (CPU/GPU) branch.
+
+6. [0.2]-B.1 — Backend language
+  Teaching: yt-dlp is Python-native; GPU compute via CUDA is Python-first;
+  the engineer already works in Python. Node/Go/Rust would force CLI-only
+  yt-dlp access and a thinner media/GPU ecosystem.
+  Options:
+    B.1.1  Python 3.12.
+    B.1.2  Node.js / TypeScript.
+    B.1.3  Go.
+    B.1.4  Rust.
+  Recommendation: B.1.1.
+  SETTLED: B.1.1.
+
+7. [0.2]-B.2 — yt-dlp integration mode
+  Teaching: CLI subprocess with --dump-json and progress template parsing
+  keeps the wrapper legally distinct from the engine, decouples from yt-dlp
+  internals (extractor updates do not require wrapper rewrites), and matches
+  the [0.1]-B.2 wrapper-monetization posture. Importing the Python library
+  couples the wrapper to internals; third-party wrappers add drift.
+  Options:
+    B.2.1  CLI subprocess; --dump-json + progress template parsing.
+    B.2.2  Python library import.
+    B.2.3  Third-party wrapper lib.
+  Recommendation: B.2.1.
+  SETTLED: B.2.1.
+
+8. [0.2]-B.3 — Media processing engine
+  Teaching: ffmpeg CLI (pinned) is the standard; yt-dlp already uses it;
+  broad codec support. PyAV narrows features; GStreamer is heavier and
+  steeper.
+  Options:
+    B.3.1  ffmpeg CLI (pinned).
+    B.3.2  PyAV.
+    B.3.3  GStreamer.
+  Recommendation: B.3.1.
+  SETTLED: B.3.1.
+
+9. [0.2]-B.4 — GPU-branch compute stack
+  Teaching: The GPU branch must be functional today on the Y530 GTX 1050 and
+  ready for a future GPU on the commercial server. ffmpeg hardware accel
+  (NVENC/NVDEC) plus the NVIDIA Container Toolkit satisfies the [0.1]-C.6
+  dual-capable requirement without dragging in a heavy ML dependency. PyTorch
+  via CUDA / TensorRT / custom CUDA kernels are future-flexible but premature.
+  Options:
+    B.4.1  ffmpeg NVENC/NVDEC + NVIDIA Container Toolkit.
+    B.4.2  CUDA via PyTorch / onnxruntime-gpu.
+    B.4.3  TensorRT.
+    B.4.4  CUDA custom kernels.
+  Recommendation: B.4.1.
+  SETTLED: B.4.1. (Future ML-based processing can extend the GPU branch —
+  this is a deferred, not an exclusion.)
+
+10. [0.2]-B.5 — CPU-branch compute approach
+  Teaching: CPU branch is ffmpeg software codecs with thread saturation
+  ([0.1]-C.7.1 default). Works everywhere; predictable; matches the
+  dual-capable requirement by pairing with the GPU branch.
+  Options:
+    B.5.1  ffmpeg software codecs, thread saturation.
+    B.5.2  CPU SIMD custom code.
+    B.5.3  Single-threaded conservative.
+  Recommendation: B.5.1.
+  SETTLED: B.5.1.
+
+11. [0.2]-B.6 — Backend runtime version & dependency lock
+  Teaching: Python 3.12 pinned; the package-manager choice was raised here
+  and later reconciled with Part E (see contradiction resolution below). At
+  this part the recommendation was uv + pyproject + uv.lock. The engineer
+  ultimately adopted pip + venv (E.4.3) for the whole project (single
+  toolchain), so B.6 is retired in favour of E.4.3.
+  Options (original):
+    B.6.1  Python 3.12; uv + pyproject.toml + uv.lock.
+    B.6.2  pip + requirements.txt.
+    B.6.3  Poetry.
+    B.6.4  Conda / pixi.
+  Recommendation (original): B.6.1 — later retired.
+  SETTLED (final): E.4.3 — Python 3.12; pip + venv + requirements.txt.
+  CONTRADICTION RESOLUTION: B.6.1 (uv) and E.4.3 (pip+venv) conflicted across
+  Parts B and E. Engineer decision: adopt E.4.3 for both B.6 and E.4 — one
+  Python toolchain project-wide (pip + venv + requirements.txt).
+
+================================================================================
+PART C — WEBAPP LOGIC LANGUAGE & ECOSYSTEM
+================================================================================
+
+Context (inline): WebApp logic = API server, auth/session, job queue, tier
+gating, billing/ad gates, realtime progress.
+
+12. [0.2]-C.1 — WebApp logic language/runtime
+  Teaching: Backend is Python; keeping the WebApp logic in Python shares
+  types/models/toolchain and simplifies containers. Node/TS duplicates
+  tooling; Go adds a second toolchain.
+  Options:
+    C.1.1  Python 3.12.
+    C.1.2  Node.js / TypeScript.
+    C.1.3  Go.
+  Recommendation: C.1.1.
+  SETTLED: C.1.1.
+
+13. [0.2]-C.2 — HTTP framework
+  Teaching: FastAPI is async-native, has Pydantic validation, auto-OpenAPI,
+  and a large ecosystem. Flask is simpler but sync-first with more glue;
+  Django is heavier and opinionated; Litestar is fast but smaller.
+  Options:
+    C.2.1  FastAPI.
+    C.2.2  Flask.
+    C.2.3  Django + DRF.
+    C.2.4  Litestar.
+  Recommendation: C.2.1.
+  SETTLED: C.2.1.
+
+14. [0.2]-C.3 — Database engine (with Turso discussion)
+  Teaching: The workload is auth + profiles + tier gating + Stripe webhooks
+  + job metadata — a relational, concurrent-write workload. PostgreSQL 16
+  is MVCC-native, fits multi-user + multi-instance commercial deployment,
+  and runs cleanly in a container. SQLite is fine at single-user scale but
+  single-writer; MySQL similar-but-less-featured; MongoDB is a weak fit for
+  the relational shape.
+  Options:
+    C.3.1  PostgreSQL 16.
+    C.3.2  SQLite.
+    C.3.3  MySQL / MariaDB.
+    C.3.4  MongoDB.
+  Recommendation: C.3.1.
+
+  TURSO DISCUSSION (engineer raised it; recorded here so the reasoning is
+  preserved):
+    - Turso is a Rust-based fork of SQLite (libSQL) adding MVCC and
+      BEGIN CONCURRENT, so multiple write transactions run their logic in
+      parallel and serialize at commit. Benchmarks show write throughput
+      scaling to roughly 7x SQLite at 64 connections. It is NOT unlimited
+      multi-writer like PostgreSQL: it still serializes at commit, and in
+      embedded-replica setups writes forward to a primary where they cannot
+      run in parallel.
+    - Other Turso benefits: SQLite compatibility; embedded replicas for
+      local-read workloads; per-tenant database provisioning via API
+      (interesting for a freemium product).
+    - Drawbacks vs PostgreSQL for this project: younger ecosystem and
+      thinner operational maturity; production Turso is Turso Cloud, which
+      either puts data off the engineer's infrastructure or requires a
+      self-hosted libSQL setup that cuts against the self-host-first
+      commercial posture ([0.1]-C.8.1). The engineer's workload is not
+      read-heavy edge — it is relational-core, so Postgres fits naturally.
+    - Verdict: PostgreSQL for the core multi-tenant store; Turso recorded
+      as a deferred alternative under C.3, revisit trigger = per-user DB
+      isolation requirement (native-app phase or tenant-level provisioning).
+  SETTLED: C.3.1 PostgreSQL 16. Turso — (deferred) under C.3.
+
+15. [0.2]-C.4 — ORM & migrations
+  Teaching: SQLAlchemy 2 + Alembic is the standard; full control;
+  async-capable; migration trail. SQLModel is lighter but smaller; Django
+  ORM only applies if Django is chosen; raw SQL loses migration automation.
+  Options:
+    C.4.1  SQLAlchemy 2 + Alembic.
+    C.4.2  SQLModel.
+    C.4.3  Django ORM.
+    C.4.4  Raw SQL + hand migrations.
+  Recommendation: C.4.1.
+  SETTLED: C.4.1.
+
+16. [0.2]-C.5 — Authentication/session model
+  Teaching: Server-side sessions with HTTP-only cookie + shared store
+  (Postgres/Redis) are revocable, secure-by-default, and scale cleanly.
+  JWT access+refresh is stateless but harder to revoke and leakage-prone.
+  A hybrid (session cookie + JWT for future native) is flexible but deferred
+  until the native-app phase.
+  Options:
+    C.5.1  Server-side sessions; HTTP-only cookie; store in Redis/Postgres.
+    C.5.2  JWT access + refresh.
+    C.5.3  Hybrid (session + JWT for native) — (deferred).
+  Recommendation: C.5.1.
+  SETTLED: C.5.1; C.5.3 deferred to native-app trigger.
+
+17. [0.2]-C.6 — Auth & OAuth libraries ([0.1]-C.4.2 requires email+password
+    + OAuth Google/GitHub)
+  Teaching: Authlib (OAuth providers) + passlib/argon2 (password hashing)
+  give a well-scoped, standard solution. FastAPI-Users is integrated but
+  opinionated; hand-rolled auth is a security risk.
+  Options:
+    C.6.1  Authlib + passlib/argon2.
+    C.6.2  FastAPI-Users.
+    C.6.3  Hand-rolled.
+  Recommendation: C.6.1.
+  SETTLED: C.6.1.
+
+18. [0.2]-C.7 — Job queue technology (drives [1.3] parallel downloads and
+    [3.6] async jobs)
+  Teaching: Redis + RQ (or ARQ) is simple, and Redis is dual-purpose (queue
+  + session store + rate-limit store). Celery is feature-rich but heavy; DB-
+  backed queues avoid an extra service at polling cost; in-process asyncio
+  loses jobs on restart and blocks horizontal scale.
+  Options:
+    C.7.1  Redis + RQ (or ARQ).
+    C.7.2  Celery + Redis/RabbitMQ.
+    C.7.3  DB-backed queue (Postgres).
+    C.7.4  In-process asyncio only.
+  Recommendation: C.7.1.
+  SETTLED: C.7.1.
+
+19. [0.2]-C.8 — Realtime progress transport
+  Teaching: SSE is one-way push over plain HTTP; simple and sufficient for
+  download progress. WebSocket is bidirectional but heavier; polling is
+  simple but noisy.
+  Options:
+    C.8.1  SSE.
+    C.8.2  WebSocket.
+    C.8.3  Polling.
+  Recommendation: C.8.1.
+  SETTLED: C.8.1.
+
+20. [0.2]-C.9 — Billing integration (premium tier)
+  Teaching: Stripe Checkout + Customer Portal + subscriptions is the de-facto
+  standard with hosted UI, webhooks, and test mode — fits a $5/mo product.
+  Paddle and LemonSqueezy are merchant-of-record options (handles tax) but
+  less flexible; manual/offline is unsuitable for subscription automation.
+  Options:
+    C.9.1  Stripe.
+    C.9.2  Paddle.
+    C.9.3  LemonSqueezy.
+    C.9.4  Manual / offline.
+  Recommendation: C.9.1.
+  SETTLED: C.9.1.
+
+21. [0.2]-C.10 — Rate limiting & tier enforcement approach
+  Teaching: Redis-backed rate limiter middleware + DB policy lookup
+  (tier in DB, counters in Redis) is fast and consistent with C.7.1.
+  In-process limiter breaks with >1 worker/instance; nginx-layer limiting is
+  coarser than per-user/per-tier.
+  Options:
+    C.10.1  Redis-backed rate limiter + DB tier lookup.
+    C.10.2  In-process limiter.
+    C.10.3  Reverse-proxy limiter only.
+  Recommendation: C.10.1.
+  SETTLED: C.10.1.
+
+================================================================================
+PART D — FRONTEND LANGUAGE & ECOSYSTEM
+================================================================================
+
+Context (inline): Frontend = UI for download flow, auth/profile,
+subscription/billing, plus deferred benchmark tab. Must serve [0.1]-C.1.1
+(minimum-surface), C.2.1 (dark minimal), C.3.1 (subtle motion).
+Engineer's note: web is primary; cross-platform native is secondary — the
+recommendations below must not foreclose the native path.
+
+22. [0.2]-D.1 — Frontend framework
+  Teaching: React 18 + TypeScript has the largest ecosystem and is already
+  the engineer's MERN-familiar stack. React Native/Expo later reuses this
+  knowledge; Flutter is also available to the engineer as an alternative
+  native path. Vue/Svelte/Solid/Qwik are viable but smaller-ecosystem; plain
+  HTML/JS is poor for a multi-view SPA.
+  Options:
+    D.1.1  React 18 + TypeScript.
+    D.1.2  Vue 3 + TypeScript.
+    D.1.3  Svelte 5 / SvelteKit.
+    D.1.4  Solid / Qwik.
+    D.1.5  Plain HTML/JS.
+  Recommendation: D.1.1.
+  SETTLED: D.1.1.
+
+23. [0.2]-D.2 — Meta-framework / build tool
+  Teaching: Vite + React SPA is simple, fast-HMR, and deploys as static
+  assets behind FastAPI/nginx; the API server is Python, so a Node SSR
+  runtime alongside it would add a second server runtime. Next.js (SSR/RSC,
+  SEO) and Remix are viable but add runtime weight; Astro is content-first
+  and wrong for an app-heavy UI.
+  Options:
+    D.2.1  Vite + React (SPA).
+    D.2.2  Next.js.
+    D.2.3  Remix.
+    D.2.4  Astro.
+  Recommendation: D.2.1.
+  SETTLED: D.2.1 — SPA served by FastAPI/nginx.
+
+24. [0.2]-D.3 — Styling approach
+  Teaching: Tailwind CSS + CSS variables (design tokens) enforce the dark
+  minimal aesthetic at the config layer with negligible runtime. CSS Modules
+  is native but more manual; CSS-in-JS adds runtime; a UI kit fights custom
+  identity.
+  Options:
+    D.3.1  Tailwind CSS + CSS variables (design tokens).
+    D.3.2  CSS Modules / plain CSS.
+    D.3.3  styled-components / Emotion.
+    D.3.4  UI kit (MUI, Chakra).
+  Recommendation: D.3.1.
+  SETTLED: D.3.1.
+
+25. [0.2]-D.4 — Component library
+  Teaching: shadcn/ui (Radix + Tailwind) is copy-in, fully styleable,
+  accessible primitives, and matches Tailwind. Radix-only is more authoring;
+  MUI/Chakra/Ant are heavy and dictate look-and-feel; Headless UI is minimal.
+  Options:
+    D.4.1  shadcn/ui (Radix + Tailwind).
+    D.4.2  Radix Primitives + custom CSS.
+    D.4.3  MUI / Chakra / Ant.
+    D.4.4  Headless UI.
+  Recommendation: D.4.1.
+  SETTLED: D.4.1.
+
+26. [0.2]-D.5 — Client state management
+  Teaching: TanStack Query (server state) + Zustand (client state) is the
+  standard 2025 split — small, clean. Redux Toolkit is heavier; Context-only
+  re-renders at scale; Jotai/Valtio are viable but smaller.
+  Options:
+    D.5.1  TanStack Query + Zustand.
+    D.5.2  Redux Toolkit.
+    D.5.3  React Context only.
+    D.5.4  Jotai / Valtio.
+  Recommendation: D.5.1.
+  SETTLED: D.5.1.
+
+27. [0.2]-D.6 — Realtime progress client (matches [0.2]-C.8.1 SSE)
+  Teaching: EventSource + TanStack Query cache invalidation is zero-dep and
+  matches C.8.1. WebSocket client contradicts C.8.1; polling is noisy.
+  Options:
+    D.6.1  EventSource + TanStack Query cache invalidation.
+    D.6.2  WebSocket client.
+    D.6.3  Polling.
+  Recommendation: D.6.1.
+  SETTLED: D.6.1.
+
+28. [0.2]-D.7 — Routing
+  Teaching: React Router v6 is standard and well-documented. TanStack Router
+  is type-safe but newer; Next.js file-based routing only applies if D.2.2
+  is chosen.
+  Options:
+    D.7.1  React Router v6.
+    D.7.2  TanStack Router.
+    D.7.3  File-based (Next.js).
+  Recommendation: D.7.1.
+  SETTLED: D.7.1.
+
+29. [0.2]-D.8 — Animation library ([0.1]-C.3.1 subtle motion)
+  Teaching: Framer Motion is declarative and small. Motion One is minimal;
+  CSS transitions are zero-dep but less expressive; GSAP has commercial
+  licensing for some plugins.
+  Options:
+    D.8.1  Framer Motion.
+    D.8.2  Motion One.
+    D.8.3  CSS transitions only.
+    D.8.4  GSAP.
+  Recommendation: D.8.1.
+  SETTLED: D.8.1.
+
+30. [0.2]-D.9 — Frontend build & dependency manager
+  Teaching: pnpm is fast, strict, and disk-efficient — matches the engineer's
+  precedent. npm is universal but slower; yarn/bun are fine but less standard.
+  Options:
+    D.9.1  pnpm.
+    D.9.2  npm.
+    D.9.3  yarn / bun.
+  Recommendation: D.9.1.
+  SETTLED: D.9.1.
+
+NATIVE-PATH NOTE (engineer note 1): The SPA + HTTP/SSE architecture is
+native-ready — a future native app consumes the same API with no rework.
+Native layer tech is deferred to [5.4] (candidates: React Native/Expo
+reusing TS+React+TanStack, or Flutter). Nothing in Part D forecloses either.
+
+================================================================================
+PART E — SHARED TOOLING, VERSIONS & GPU-COMPUTE STACK
+================================================================================
+
+Context (inline): Cross-cutting tools used by both language stacks (Python
++ TS), containers, versions, and the GPU-compute layer.
+
+31. [0.2]-E.1 — Container base images & runtime
+  Teaching: Multi-stage builds with python:3.12-slim (backend) and
+  node:22-alpine (frontend build) plus official Redis/Postgres images is
+  small, standard, and reproducible. A single fat image is simpler but
+  harder to scale; ubuntu:24.04 base is uniform but bigger; distroless is
+  minimal but harder to debug.
+  Options:
+    E.1.1  Multi-stage: python:3.12-slim backend; node:22-alpine frontend
+           build; static served by nginx or FastAPI; Redis+Postgres official.
+    E.1.2  Single fat image (all-in-one).
+    E.1.3  ubuntu:24.04 base.
+    E.1.4  Distroless.
+  Recommendation: E.1.1.
+  SETTLED: E.1.1.
+
+32. [0.2]-E.2 — Container orchestration / composition
+  Teaching: Docker Compose fits the single-host trajectory (T460s, then
+  commercial server). Swarm is niche; Kubernetes (k3s) is overkill for one
+  host; plain docker-run scripts are brittle.
+  Options:
+    E.2.1  Docker Compose (single host).
+    E.2.2  Docker Swarm.
+    E.2.3  Kubernetes (k3s) — (deferred).
+    E.2.4  Plain docker-run scripts.
+  Recommendation: E.2.1.
+  SETTLED: E.2.1; Kubernetes (deferred) — revisit only if multi-host needed.
+
+33. [0.2]-E.3 — GPU support in containers (Y530 GTX 1050; eventual server GPU)
+  Teaching: NVIDIA Container Toolkit with compose device reservation
+  exposes the GPU to containers, matching B.4.1. GPU-via-VM is heavy; host-
+  level NVENC outside containers breaks container parity (A.4.1).
+  Options:
+    E.3.1  NVIDIA Container Toolkit; compose device reservation.
+    E.3.2  GPU passthrough via VM.
+    E.3.3  No container GPU; host-level ffmpeg NVENC.
+  Recommendation: E.3.1.
+  SETTLED: E.3.1 — CPU-only branch in same compose stack without device
+  reservation ([0.1]-C.6.1 dual-capable).
+
+34. [0.2]-E.4 — Python version & tooling
+  Teaching: Python 3.12; the package-manager choice was raised here after
+  B.6 recommended uv. Engineer decision: pip + venv + requirements.txt —
+  single toolchain project-wide; matches "T460s hosts multiple webapps"
+  simplification (engineer note: only one active at a time due to hardware
+  bottleneck; details in subsequent subsections).
+  Options:
+    E.4.1  Python 3.12; uv + pyproject + uv.lock.
+    E.4.2  Python 3.11; uv.
+    E.4.3  Python 3.12; pip + venv.
+  Recommendation (original): E.4.1.
+  Engineer decision: E.4.3.
+  SETTLED: E.4.3. (B.6.1 retired; B.6 adopts E.4.3. Single Python
+  toolchain: pip + venv + requirements.txt.)
+
+35. [0.2]-E.5 — Node/TS toolchain
+  Teaching: Node 22 LTS + pnpm + TypeScript 5.x + Vite matches D.9.1; LTS;
+  modern. Bun is fast but less mature; Node 20 LTS is older but fine.
+  Options:
+    E.5.1  Node 22 LTS; pnpm; TypeScript 5.x; Vite.
+    E.5.2  Bun.
+    E.5.3  Node 20 LTS.
+  Recommendation: E.5.1.
+  SETTLED: E.5.1.
+
+36. [0.2]-E.6 — ffmpeg pinning
+  Teaching: Pin inside the backend container image (static build or apt-
+  pinned) with NVENC support — reproducible, parity across hosts. Host-
+  installed ffmpeg drifts; latest-from-source is unstable.
+  Options:
+    E.6.1  Pinned in backend container image; NVENC included.
+    E.6.2  Host-installed ffmpeg.
+    E.6.3  Latest from source.
+  Recommendation: E.6.1.
+  SETTLED: E.6.1.
+
+37. [0.2]-E.7 — yt-dlp pinning & update strategy
+  Teaching: Pinned in container with an explicit upgrade step keeps things
+  reproducible and deliberate; auto-update on every start can break silently;
+  unpinned drifts.
+  Options:
+    E.7.1  Pinned in container; explicit upgrade step (release cadence).
+    E.7.2  Auto-update on every start.
+    E.7.3  Unpinned.
+  Recommendation: E.7.1.
+  SETTLED: E.7.1.
+
+38. [0.2]-E.8 — Editor / IDE
+  Teaching: VS Code across Y530 Windows and both Linux installs, with
+  committed .vscode/settings.json and extensions.json; the rest ignored —
+  matches workflow, cross-OS, consistent settings. Neovim is powerful but
+  less consistent; JetBrains is rich but paid/heavier.
+  Options:
+    E.8.1  VS Code; committed settings.json + extensions.json; rest ignored.
+    E.8.2  Neovim / other.
+    E.8.3  JetBrains (PyCharm / WebStorm).
+  Recommendation: E.8.1 (VoiceBuddy precedent 0.4 A1).
+  SETTLED: E.8.1.
+
+39. [0.2]-E.9 — Version control & repo host
+  Teaching: Git + GitHub (public, per [0.1]-D.2.1) — portfolio-mandated;
+  standard; CI later. GitLab or dual-host is not portfolio-host or redundant.
+  Options:
+    E.9.1  Git + GitHub (public repo).
+    E.9.2  GitLab (self-hosted or HAN).
+    E.9.3  Both (GitHub primary, mirror elsewhere).
+  Recommendation: E.9.1.
+  SETTLED: E.9.1.
+
+40. [0.2]-E.10 — Sync mechanism across machines
+  Teaching: Repo via GitHub clone/pull; ~/dev/ (toolchain) via the existing
+  USB NVMe sync; DB/data not synced (each machine own). Clean separation of
+  source vs data. USB-everything is slow and risks conflicting copies;
+  cloud-sync-everything risks sync conflicts and secret exposure.
+  Options:
+    E.10.1  Repo via GitHub; ~/dev/ via USB NVMe; DB/data not synced.
+    E.10.2  Everything via USB drive.
+    E.10.3  Everything via cloud sync.
+  Recommendation: E.10.1 — full data/sync policy finalized at [0.5].
+  SETTLED: E.10.1.
+
+41. [0.2]-E.11 — Credentials & env-var handling (specifics to [0.4]/[0.5])
+  Teaching: .env at repo root (tracked, no secrets) for config;
+  creds/secrets.env (untracked) for secrets — precedent from VoiceBuddy;
+  clean split. All-in untracked .env is simpler but harder to share config;
+  a secret manager (Vault) is overkill for v1.
+  Options:
+    E.11.1  .env root tracked (config); creds/secrets.env untracked (secrets).
+    E.11.2  All-in .env (untracked).
+    E.11.3  Secret manager (Vault etc.).
+  Recommendation: E.11.1 — finalized at [0.4]/.gitignore and [0.5].
+  SETTLED: E.11.1.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — web primary, native secondary. Confirmed: SPA + FastAPI API + SSE
+is native-ready; native layer deferred to [5.4]; nothing in [0.2] forecloses
+React Native/Expo or Flutter.
+
+Note 2 — language count. Two programming languages only: Python (backend +
+WebApp logic) and TypeScript/JS (frontend). SQL, shell, YAML/TOML/JSON/
+Dockerfile are non-programming supporting formats. The apparent variety is
+libraries/frameworks within those two languages, not distinct languages.
+
+Note 3 — E.4.3 choice rationale (T460s multi-webapp hosting). T460s is
+expected to host multiple webapps; only one runs at a time due to hardware
+bottleneck (details to be provided in subsequent subsections). pip + venv +
+requirements.txt keeps per-app Python environments simple and matches that
+pattern; uv's advantages are less relevant under "one active at a time".
+
+Note 4 — contradiction resolution. B.6.1 (uv) vs E.4.3 (pip+venv). Engineer
+chose E.4.3 for both. B.6.1 retired; B.6 adopts E.4.3.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Development infrastructure and stack foundation.
+
+POSITION
+  Second designTracker subsection. Follows [0.1] (objectives); precedes [0.3]
+  (machines), [0.4] (repo layout), [0.5] (data & sync), [0.6] (conventions),
+  [0.7] (constants), [0.8] (appendium).
+
+PREDECESSOR
+  [0.1] Project objectives — identity, platform scope, dual-capable
+  requirement, multi-user posture, hosting trajectory, portfolio posture.
+
+SUCCESSOR
+  [0.3] Machines involved — inherits OS posture, container runtime, GPU
+  stack; concretizes hardware roles.
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; engineer's device tandem workflow;
+                       engineering skills; VoiceBuddy precedent.
+Processing           : Decide OS posture, two-language stack, frameworks,
+                       libraries, database engine, containers, GPU stack,
+                       versions, pinning, IDE, VCS, sync mechanism, env/secret
+                       handling. Resolve cross-part contradictions (B.6 vs
+                       E.4).
+Output               : A pinned, reproducible, path-faithful toolchain and
+                       stack spec for the entire project.
+Software / libraries : Python 3.12; pip + venv; yt-dlp CLI; ffmpeg CLI;
+                       FastAPI; PostgreSQL 16; SQLAlchemy 2 + Alembic;
+                       Authlib + passlib/argon2; Redis + RQ (or ARQ); SSE;
+                       Stripe; React 18 + TS; Vite; Tailwind + tokens;
+                       shadcn/ui; TanStack Query + Zustand; EventSource;
+                       React Router v6; Framer Motion; pnpm; Node 22 LTS;
+                       TS 5.x; Docker multi-stage; Docker Compose; NVIDIA
+                       Container Toolkit; VS Code; Git + GitHub.
+Pipeline position    : cross-cutting infrastructure — the foundation every
+                       later phase builds on; no pipeline position of its own.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  The project is developed on two tandem machines, ported to T460s for
+  self-consumption hosting, and possibly ported to a dedicated commercial
+  server. It must serve a dual-capable (CPU/GPU) processing foundation, a
+  multi-user multi-tier product, and the portfolio-nature of the repo. A
+  pinned, reproducible, path-faithful stack is therefore required; Docker
+  foundational is a stated preference.
+
+Suggestions (if any)
+  Per decision point above. Cross-cutting choices the engineer weighed
+  explicitly:
+    - DB engine alternatives, incl. Turso (libSQL) concurrency discussion
+      → recorded and rejected for v1; deferred to a per-user-isolation
+      trigger.
+    - Python package manager: uv vs pip+venv → resolved to pip+venv for
+      single-toolchain simplicity.
+    - Auth: session vs JWT vs hybrid → session for web; hybrid deferred to
+      native app.
+    - Native app stack → deferred to [5.4] (React Native/Expo or Flutter).
+
+Recommendation
+  Per decision point in HOW; engineer amended two points: B.6 (uv →
+  retired; adopts E.4.3) and E.4 (uv → pip + venv). All other recommendations
+  confirmed.
+
+Decision + reason
+  Settled content (cited by handle):
+    [0.2]-A.1  A.1.1  Kali-primary dev; Windows for designTracker/non-dev
+    [0.2]-A.2  A.2.1  T460s spare-NVMe distro: Debian/Ubuntu LTS (also
+                        initial runtime host)
+    [0.2]-A.3  A.3.1  canonical Linux home paths ~/DevApps/1vid1ad and
+                        ~/dev/ on both Linux installs; Windows via WSL2 at
+                        same paths
+    [0.2]-A.4  A.4.1  Docker foundational (dev toolchain + deploy)
+    [0.2]-A.5  A.5.1  commercial server OS: Debian/Ubuntu LTS
+    [0.2]-B.1  B.1.1  Python 3.12
+    [0.2]-B.2  B.2.1  yt-dlp CLI subprocess; --dump-json + progress template
+    [0.2]-B.3  B.3.1  ffmpeg CLI pinned
+    [0.2]-B.4  B.4.1  GPU: ffmpeg NVENC/NVDEC + NVIDIA Container Toolkit
+    [0.2]-B.5  B.5.1  CPU: ffmpeg software codecs, thread saturation
+    [0.2]-B.6  E.4.3  (retired B.6.1 uv) Python 3.12 + pip + venv
+    [0.2]-C.1  C.1.1  Python 3.12 (same as backend)
+    [0.2]-C.2  C.2.1  FastAPI
+    [0.2]-C.3  C.3.1  PostgreSQL 16 (Turso deferred)
+    [0.2]-C.4  C.4.1  SQLAlchemy 2 + Alembic
+    [0.2]-C.5  C.5.1  server-side sessions; HTTP-only cookie; Redis/PG store
+                        (hybrid C.5.3 deferred)
+    [0.2]-C.6  C.6.1  Authlib + passlib/argon2
+    [0.2]-C.7  C.7.1  Redis + RQ (or ARQ)
+    [0.2]-C.8  C.8.1  SSE
+    [0.2]-C.9  C.9.1  Stripe
+    [0.2]-C.10 C.10.1 Redis-backed rate limiter + DB tier lookup
+    [0.2]-D.1  D.1.1  React 18 + TypeScript
+    [0.2]-D.2  D.2.1  Vite + React SPA
+    [0.2]-D.3  D.3.1  Tailwind CSS + CSS variables (design tokens)
+    [0.2]-D.4  D.4.1  shadcn/ui (Radix + Tailwind)
+    [0.2]-D.5  D.5.1  TanStack Query + Zustand
+    [0.2]-D.6  D.6.1  EventSource + TanStack Query cache invalidation
+    [0.2]-D.7  D.7.1  React Router v6
+    [0.2]-D.8  D.8.1  Framer Motion
+    [0.2]-D.9  D.9.1  pnpm
+    [0.2]-E.1  E.1.1  multi-stage: python:3.12-slim; node:22-alpine; nginx/
+                        FastAPI static; Redis+Postgres official
+    [0.2]-E.2  E.2.1  Docker Compose (single host) [k8s deferred]
+    [0.2]-E.3  E.3.1  NVIDIA Container Toolkit; compose device reservation
+    [0.2]-E.4  E.4.3  Python 3.12; pip + venv
+    [0.2]-E.5  E.5.1  Node 22 LTS; pnpm; TypeScript 5.x; Vite
+    [0.2]-E.6  E.6.1  ffmpeg pinned in backend container; NVENC included
+    [0.2]-E.7  E.7.1  yt-dlp pinned in container; explicit upgrade step
+    [0.2]-E.8  E.8.1  VS Code; committed settings.json + extensions.json;
+                        rest ignored
+    [0.2]-E.9  E.9.1  Git + GitHub (public)
+    [0.2]-E.10 E.10.1 repo via GitHub; ~/dev/ via USB NVMe; DB/data not synced
+    [0.2]-E.11 E.11.1 .env root tracked (config); creds/secrets.env untracked
+
+  Ruleset-level changes triggered during [0.2] consultation (recorded in
+  tracker CHANGES APPLIED, not here): terminology (re-issue vs amendment),
+  decision-prompt verb set, §12 FILE-UPDATE METHOD.
+
+Contribution to pipeline
+  Cross-cutting infrastructure foundation. Index: none (no pipeline
+  component).
+
+Expected output
+  A pinned, reproducible, path-faithful stack enabling: drop-in port from
+  Y530 → T460s → commercial server; dual-capable CPU/GPU pipeline branches;
+  multi-user multi-tier commercial readiness; public portfolio presentation;
+  and native-app-friendly architecture (SPA + API + SSE). Ties to project
+  goals (self-host → commercial; server-admin learning) and portfolio value.
+
+================================================================================
+OPEN ITEMS CARRIED FROM [0.2]
+================================================================================
+  - Turso (deferred) under C.3 — revisit trigger: per-user DB isolation
+    requirement (native-app phase or tenant-level provisioning).
+  - Kubernetes (deferred) under E.2 — revisit only if multi-host needed.
+  - Hybrid session+JWT (C.5.3) — deferred to native-app trigger.
+  - Native app layer tech — deferred to [5.4] (React Native/Expo vs
+    Flutter).
+  - .env / secrets policy — finalized at [0.4] (.gitignore) and [0.5].
+  - Full data/sync policy — finalized at [0.5].
+  - T460s multi-webapp hosting pattern (one active at a time; hardware
+    bottleneck) — noted; details in subsequent subsections.
+
+================================================================================
+APPENDIUM A1 — amends [0.2]
+================================================================================
+Appended : 2026-12-25
+Amends   : [0.2] — Toolchain, environment, language & stack
+Reason   : Engineer decision to collapse two divergent aspects (Python
+           package manager; Docker posture) with VoiceBuddy — both
+           projects share the same machines and the same ~/dev/
+           toolchain directory.
+
+CHANGES
+
+  A1.1  Python package manager — E.4.3 RETIRED -> E.4.1 (uv)
+        Was : E.4.3 — Python 3.12; pip + venv + requirements.txt.
+              B.6 referenced E.4.3.
+        Now : E.4.1 — Python 3.12; uv + pyproject.toml + uv.lock.
+              B.6 references E.4.1.
+        Reason : match VoiceBuddy's uv choice; single shared toolchain
+              layout under ~/dev/ (uv cache, uv-managed Python, pnpm
+              store, Node, ffmpeg, standalone tools) works identically
+              for both projects.
+        Retires Engineer Note 3 (E.4.3 rationale — T460s multi-webapp,
+              one active at a time) — superseded by the collapse.
+        Retires Engineer Note 4 (B.6/E.4 contradiction resolution) —
+              superseded; B.6 and E.4 now both E.4.1.
+
+  A1.2  Docker posture — A.4.1 RETIRED -> A.4.2 (deploy-time only)
+        Was : A.4.1 — Docker foundational (dev toolchain + deploy in
+              containers).
+        Now : A.4.2 — Docker at deployment only; dev = native venv +
+              toolchain (matches VoiceBuddy A4.1 "no Docker during dev").
+        Reason : unified dev workflow across both projects; single
+              ~/dev/ toolchain directory semantics hold.
+        Unchanged : deploy-side decisions — E.2 compose, E.3 GPU-in-
+              container, E.6/E.7 pinned in image, A.2/A.5 host/server
+              OS. GPU-branch testing on Kali runs ffmpeg NVENC natively
+              (no container needed during dev).
+
+  A1.3  WHAT — SETTLED FORM update
+        "Docker foundational (dev toolchain + deploy in containers)" ->
+        "Docker deploy-time only".
+        "Python 3.12 with pip + venv (single toolchain)" -> "Python 3.12
+        with uv (single toolchain)".
+
+  A1.4  DECISION RECORD — settled content lines updated:
+        [0.2]-A.4 : A.4.2 (was A.4.1)
+        [0.2]-B.6 : E.4.1 (was E.4.3)
+        [0.2]-E.4 : E.4.1 (was E.4.3)
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
+END OF designTracker-0.2 WRITEUP
+================================================================================

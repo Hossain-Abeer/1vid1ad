@@ -9,11 +9,16 @@ next
 
 
 
+[1.1]-B 
+confirm all your recommendations. 
+next 
 
 
 
 
-
+[0.5]
+valid. 
+now proceed to do its .txt writeup, make sure to include everything we've discussed and everything you taught me. be thorough
 
 
 
