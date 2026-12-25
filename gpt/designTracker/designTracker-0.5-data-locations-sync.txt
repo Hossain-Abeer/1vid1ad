@@ -1,0 +1,1013 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[0.5] DATA LOCATIONS & SYNC
+================================================================================
+File     : designTracker-0.5-data-locations-sync.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [0.5]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The absolute filesystem paths, data policy, cache/storage locations, sync
+  mechanism, group name, port, and login username for 1vid1ad — Linux-only.
+  Inherits VoiceBuddy [0.5] + appendiums A1/A2 bulk; adapts project names;
+  adds 1vid1ad-specific storage items (Postgres, Redis, downloads, temp,
+  per-user subdirs); drops VoiceBuddy items N/A to 1vid1ad (models cache,
+  data/samples).
+
+SCOPE
+  Includes: path model; login user; service user + group; repo path;
+  toolchain dir; data/logs/creds placement; identity set on both machines;
+  ownership/permissions; data/ git policy; data/ layout; downloaded media;
+  per-user subdirs; Postgres path; Redis path; temp/transcode scratch; repo
+  sync; toolchain carrier; creds sync; models cache (N/A); data/logs sync;
+  sync map + policy; port; logs structure; DB backup path; Y530 D: scratch
+  use; Docker framing; deferrals.
+  Excludes: repo-internal structure ([0.4]); naming conventions ([0.6]);
+  pipeline content (Phases 1–5); Docker volumes/ownership mechanics
+  (Phase 5 / deployTracker); reverse proxy / https (commercial phase);
+  Windows paths (retired per [0.3]-C.3.1 inheritance of VoiceBuddy A2).
+
+QUESTION
+  Where does everything live on disk, who owns it, and what carries what
+  between Y530 (Kali, dev + GPU-branch test) and T460s (Ubuntu, target +
+  multi-project host) — given that T460s is a multi-project host and
+  Windows is not in the 1vid1ad workflow?
+
+SETTLED FORM
+  Model 1 + D-a. Repo: /home/abeer/DevApps/1vid1ad (identical on both
+  machines). Toolchain dir: /home/abeer/dev (login-user-keyed, project-
+  agnostic, USB-synced). Data + logs: <repo>/data/, <repo>/logs/ — owned
+  1vid1ad:hosted, mode 2775, git-ignored (data/ ignored except
+  data/README.md layout doc). Creds: <repo>/creds/ — secrets only,
+  git-ignored except .gitkeep + README.md; .env at repo root tracked
+  (config); .env.* ignored. Data policy P3-adapted: data/ fully ignored
+  except data/README.md; no committed samples. Data layout:
+  data/{pg/, downloads/, tmp/} + README; downloads/<user_id>/ per-user;
+  Redis ephemeral; temp at data/tmp/. No models cache (no AI models).
+  Group: hosted. Port: 8001. Login user: abeer. Service user: 1vid1ad.
+  Identity set exists on both machines with same UID/GID. Toolchain
+  carrier: dedicated USB drive (S1). Repo sync: GitHub. Creds: manual USB
+  (CS1). Data/logs: local only. Docker: deploy-time only ([0.2]-A.4.2);
+  host paths stand regardless; volume specifics → Phase 5/deployTracker.
+  Y530 D: 932GB not used for 1vid1ad. DB backup → Phase 3. Logs structure
+  → [0.6]/Phase 1.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  All "path → [0.5]" carries from [0.2] (canonical ~/DevApps/1vid1ad + ~/dev/),
+  [0.3] (identity set, hosted group, toolchain concept, gpt/ trackers,
+  Y530 D: scratch), and [0.4] (data/ placeholder, creds/, deploy/, gpt/
+  filenames) land here. Two Linux machines (Y530 Kali dev, T460s Ubuntu
+  target) must share an identical path convention so commands and scripts
+  port verbatim. T460s is a multi-project host — paths must not collide
+  across future projects; per-project service users exist. A public repo
+  ([0.4]-A.3.1) must keep secrets and private data out of git. Toolchain
+  sync must use USB (stated preference; [0.2]-E.10.1). Model weights are
+  N/A for 1vid1ad (no AI models). Windows paths were retired (VoiceBuddy
+  A2; inherited via [0.3]-C.3.1). 1vid1ad's pipeline adds Postgres, Redis,
+  downloaded media, temp scratch, multi-user subdirs — none of which
+  VoiceBuddy had — so 1vid1ad must decide those storage paths fresh.
+
+OBJECTIVE TIE
+  [0.1]-D.1  v1 deliverable set — self-hosted instance runs on T460s at
+             these paths
+  [0.1]-C.5  multi-user from day 1 → per-user subdirs
+  [0.1]-C.8  hosting trajectory → internal-network self-host at these
+             paths → commercial server port
+  [0.1]-D.2  public repo → secrets/data out of git
+  [0.1]-B.4  ads/noob tier — no path tie beyond data/README
+  [0.2]-A.3  canonical Linux home paths
+  [0.2]-E.10  repo via GitHub; ~/dev/ via USB; DB/data per-machine
+  [0.3]-B.4  Y530 D: 932GB scratch (non-use resolved here)
+  [0.3]-C.1  service user `1vid1ad`
+  [0.3]-C.2  group `hosted`
+  [0.4]-D.1  creds = secrets only; .env at repo root tracked
+  [0.4]-D.2  data/ placeholder, ignored for now; policy → [0.5]
+  [0.4]-D.7  deploy/ at top-level
+
+IF UNDECIDED
+  Every path reference in devTracker and deployTracker would be invented on
+  the spot; secrets or private data could leak into a public repo;
+  multi-project conventions drift; the toolchain sync has no carrier; the
+  DB/Redis/downloads/temp storage has no home; per-user isolation on disk
+  is undefined; the port collides with VoiceBuddy's 8000 if both configs
+  exist.
+
+FILTERS
+  F1  dev/target parity (identical paths on Y530 Kali and T460s Ubuntu)
+  F2  secrets/data safety on a public repo
+  F3  multi-project maintainability (T460s multi-project host)
+  F4  least privilege (service user writes only what it needs)
+  F5  minimal friction for a solo dev
+  F6  Linux-only (Windows retired per [0.3]-C.3.1)
+  F7  consistency with VoiceBuddy [0.5] + A1/A2 where the shared machine/
+      stack model applies
+  F8  USB-sync ownership continuity (identity set on both machines)
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): VoiceBuddy [0.5] + appendiums A1
+(creds vs .env taxonomy) and A2 (identity set on both machines) settled the
+path model, identity, ownership, sync, and names for the same machine set.
+1vid1ad inherits the bulk; adapts project-specific names; adds storage
+items VoiceBuddy had no equivalent for (Postgres, Redis, downloads, temp,
+per-user subdirs); drops VoiceBuddy items N/A to 1vid1ad (models cache,
+data/samples voice-clip concept). Each item below is tagged SAME /
+ADAPTED / NEW / DROPPED with the reason inline.
+
+--------------------------------------------------------------------------------
+PART A — PATH MODEL & PATHS
+--------------------------------------------------------------------------------
+
+1. [0.5]-A.1 — Path model  [SAME — inherited from VoiceBuddy [0.5]]
+  Teaching: Four models compared for where repo + data live relative to the
+  login user (abeer) and the per-project service UID (1vid1ad):
+    Model 1 (login-user-keyed): /home/abeer/DevApps/1vid1ad (repo; abeer
+      owns) + /home/abeer/dev (toolchain; abeer owns). Service user reads
+      code via hosted group. Smallest permission lift: g+rx on /home/abeer
+      (traverse only), g+rX on repo. All repos grouped under DevApps/.
+    Model 2 (project-UID-keyed): /home/1vid1ad/1vid1ad (service user's
+      home). Service owns its home — no traversal problem. Login user edits
+      inside it via group (setgid + umask 002, or ACLs). Repos scatter
+      across /home/<project-uid>/; service user would have to exist on Y530
+      just to own a home dir. Semantically tidy but higher setup friction.
+    Model 3 (/srv per project): /srv/1vid1ad/repo, /srv/1vid1ad/data. FHS
+      standard for service data; neither user owns the parent; group
+      access. REJECTED: compromise of any one service risks the whole tree;
+      dev on /srv is unusual.
+    Model 4 (hybrid): /home/abeer/DevApps/1vid1ad (repo) +
+      /srv/1vid1ad/data, logs. Natural ownership per path; two roots per
+      project.
+  DECIDED: Model 1 + D-a —
+    Repo under the login user (Model 1's streamline) AND data/logs as
+    subdirs inside the repo tree (D-a), owned by the service user.
+    - Repo tree: owned by abeer, group hosted, umask 022 → files 644, dirs
+      755 → service reads via group.
+    - data/ + logs/: owned 1vid1ad:hosted, mode 2775 → service writes;
+      login user reads/writes via group.
+    - No /srv. No service home on Y530 — but identity set exists on both
+      machines (A.7; ownership continuity).
+    - Docker is deploy-time only ([0.2]-A.4.2 after collapse); if volume
+      semantics matter later, Phase 5/deployTracker owns them — Part A's
+      paths stand regardless.
+  WHY CHOSEN: repo ownership follows the principal that writes it daily
+  (abeer); data ownership follows the principal that writes it (1vid1ad).
+  Smallest permission lift. Repos grouped under DevApps/ → discoverable.
+  D-a honours data-in-repo. Toolchain dir unaffected.
+  Options:
+    A.1.1  Model 1 + D-a.
+    A.1.2  Model 2 — project-UID-keyed.
+    A.1.3  Model 3 — /srv.
+    A.1.4  Model 4 — hybrid.
+  Recommendation: A.1.1.
+  SETTLED: A.1.1.
+
+2. [0.5]-A.2 — Login user  [SAME — abeer on both machines]
+  Teaching: Name of the human login account on both machines.
+    `abeer` — names the person; same on Y530 Kali and T460s Ubuntu →
+    identical paths → USB sync verbatim; service user `1vid1ad` is
+    separate; no collision.
+    `admin` — generic, attack-target, overloaded.
+    `webapp` / `webdev` — conflates human with app; constrains identity to
+    one category. A login user is a person — name the person; role comes
+    from sudo membership, not the name.
+  Options:
+    A.2.1  `abeer`.
+    A.2.2  `admin`.
+    A.2.3  `webapp` / `webdev`.
+  Recommendation: A.2.1.
+  SETTLED: A.2.1.
+
+3. [0.5]-A.3 — Service user & group  [ADAPTED — `voicebuddy` → `1vid1ad`;
+   group `hosted` SAME]
+  Teaching: Already settled at [0.3]-C.1.1 (service user `1vid1ad`) and
+  [0.3]-C.2.1 (group `hosted`). Confirm-only. Identity set exists on both
+  machines with the same UID/GID (VoiceBuddy A2) for USB-sync ownership
+  continuity. Group spans abeer + all service users — grants shared path
+  access; NOT equal rights, NOT privilege, NOT sharing itself (VoiceBuddy
+  E16 concept).
+  Options:
+    A.3.1  Confirm `1vid1ad` + `hosted`; both machines, same UID/GID.
+    A.3.2  Re-decide either.
+  Recommendation: A.3.1.
+  SETTLED: A.3.1.
+
+4. [0.5]-A.4 — Repo path  [ADAPTED — project name in path]
+  Teaching: Absolute path, identical on both machines.
+    /home/abeer/DevApps/1vid1ad — mirrors [0.2]-A.3.1 canonical home paths
+    (~/DevApps/1vid1ad); case-exact of the retired Windows D:\DevApps\
+    1vid1ad — same words, same case; zero mental translation; grouped with
+    other repos.
+    /home/abeer/DevApps/1vid1ad-repo — redundant suffix.
+    /home/abeer/1vid1ad — not grouped under DevApps/; breaks [0.2]-A.3.1.
+  Options:
+    A.4.1  /home/abeer/DevApps/1vid1ad.
+    A.4.2  /home/abeer/DevApps/1vid1ad-repo.
+    A.4.3  /home/abeer/1vid1ad.
+  Recommendation: A.4.1.
+  SETTLED: A.4.1.
+
+5. [0.5]-A.5 — Toolchain dir path  [SAME — /home/abeer/dev]
+  Teaching: Project-agnostic; shared across projects; USB-synced.
+    /home/abeer/dev — matches [0.2]-A.3.1 (~/dev/); login-user-keyed;
+    project-agnostic; identical path both machines.
+    /opt/dev — system-wide; root-owned; breaks ~-relative form.
+    <repo>/dev — per-project; contradicts [0.3] toolchain concept (one
+    shared dir).
+  Options:
+    A.5.1  /home/abeer/dev.
+    A.5.2  /opt/dev.
+    A.5.3  <repo>/dev.
+  Recommendation: A.5.1.
+  SETTLED: A.5.1.
+  NOTE — what the toolchain dir contains (why anything is there at all):
+    Per-project deps (venv, node_modules) are NOT in the toolchain dir —
+    they live with each project repo, recreated per machine from manifests,
+    hardlinked into the shared cache. dev/ holds only:
+      runtimes/binaries — uv-managed CPython 3.12, Node 22 LTS (adapted
+        from VoiceBuddy 20 per [0.2]-E.5.1), ffmpeg, uv, pnpm, ruff,
+        standalone CLI tools
+      caches            — uv wheel cache, pnpm store
+      configs           — uv.toml, pnpmrc, git config snippets
+    Nothing project-specific. Project-agnostic by construction; its sync
+    never depends on project UIDs.
+
+6. [0.5]-A.6 — Data, logs, creds placement  [SAME — Model 1 + D-a; repo
+   subdirs; git-ignored except creds/.gitkeep + README.md]
+  Teaching: Inside the repo tree (Model 1 + D-a), git-ignored.
+    <repo>/data/, <repo>/logs/, <repo>/creds/ as subdirs of
+    /home/abeer/DevApps/1vid1ad/ — data-in-repo honours [0.1]-D.1; deploy/
+    already at top-level [0.4]-D.7.1.
+    Data outside repo — two roots per project; contradicts Model 1+D-a.
+    /srv/1vid1ad/data/ — rejected per A.1.3.
+  Options:
+    A.6.1  <repo>/data/, <repo>/logs/, <repo>/creds/.
+    A.6.2  Data outside repo.
+    A.6.3  /srv/1vid1ad/data/.
+  Recommendation: A.6.1.
+  SETTLED: A.6.1.
+
+7. [0.5]-A.7 — Identity set on both machines  [SAME — VoiceBuddy A2 +
+   [0.3]-C.3.1]
+  Teaching: `abeer` + `1vid1ad` + `hosted` exist on both machines with the
+  same UID/GID; created identically before first USB sync. USB sync carries
+  ownership (UID/GID) verbatim across filesystems — a data/logs file written
+  by `1vid1ad` on T460s arrives on Y530 as that numeric UID — a `1vid1ad`
+  user with the same UID must exist there for the owner name to resolve and
+  for `hosted` 2775 group bits to keep working. Without this, USB-sync
+  ownership breaks; group bits fail on Y530.
+  Options:
+    A.7.1  Identity set on both machines, same UID/GID, created before
+           first USB sync.
+    A.7.2  Identity set only on T460s.
+  Recommendation: A.7.1.
+  SETTLED: A.7.1.
+  ROLE NOTE: Y530 remains dev-only (+ GPU-branch test, [0.3]-A.2/B.3.1) —
+  not target, not host — but carries the identity set for USB-sync
+  ownership continuity.
+
+8. [0.5]-A.8 — Ownership & permissions model  [SAME — model inherited;
+   only the service-user name differs]
+  Teaching:
+    - Repo tree: abeer (group hosted), umask 022 → 644/755; service user
+      reads via group hosted.
+    - data/ + logs/: 1vid1ad:hosted, mode 2775 → service writes; login user
+      reads/writes via group.
+    - creds/: abeer; git-ignored.
+    - /home/abeer: chmod 751 (group traverse).
+    - /home/abeer/dev: chmod g+rX (service reads caches).
+    - Setup: chown 1vid1ad:hosted + chmod 2775 on data/ + logs/.
+  Options:
+    A.8.1  The model above.
+    A.8.2  Repo owned by 1vid1ad — wrong owner (repo written daily by abeer).
+    A.8.3  All under abeer, group-only writes — no 2775; service writes
+           unreliable.
+  Recommendation: A.8.1.
+  SETTLED: A.8.1.
+
+--------------------------------------------------------------------------------
+PART B — DATA POLICY & STORAGE PATHS
+--------------------------------------------------------------------------------
+
+9. [0.5]-B.1 — data/ git policy  [ADAPTED — VoiceBuddy P3 (ignore except
+   data/samples/, own-voice clips) → 1vid1ad P3-adapted (ignore fully; only
+   data/README.md committed)]
+  Teaching: VoiceBuddy's P3 committed 2–3 own-voice clips (owner consenting
+  to publish own recordings; portfolio credibility). 1vid1ad has no
+  own-created media equivalent: a downloaded video is third-party
+  copyrighted content and cannot be committed to a public repo. Options
+  compared:
+    P1 — data/ fully ignored: max privacy; zero portfolio signal.
+    P2 — data/ fully committed: REJECTED — downloaded copyrighted media +
+         user data on a public repo is a hazard.
+    P3 — ignore except data/samples/: portfolio-friendly without leaking
+         users — but no legal own-created sample exists for 1vid1ad.
+    P3-adapted — data/ fully ignored except data/README.md (layout doc,
+         no data): privacy-safe; copyright-safe; keeps the map in-repo.
+  DECIDED: P3-adapted.
+    - .gitignore: data/ ignored + !data/README.md exception (layout doc
+      committed; no data).
+    - Real user data + downloaded media stay in the ignored part, local
+      only.
+    - No committed samples (no own-created media equivalent; downloaded
+      media copyrighted).
+    - Habit for the commercial phase: ignore everything, document layout —
+      governs how other users' media will be treated later.
+  Options:
+    B.1.1  P3-adapted (ignore fully except data/README.md).
+    B.1.2  P3 (VoiceBuddy) — ignore except data/samples/ (own-created
+           demo clip).
+    B.1.3  P1 — fully ignored, nothing committed.
+    B.1.4  P2 — data/ committed.
+  Recommendation: B.1.1.
+  SETTLED: B.1.1.
+
+10. [0.5]-B.2 — data/ layout inside the ignored dir  [ADAPTED — voice-flow
+    dirs + samples/ → DB + Redis + downloads + temp]
+  Teaching: One canonical map; README documents without leaking data.
+    data/{pg/, redis/, downloads/, tmp/} + data/README.md — note:
+    data/redis/ only if Redis persistence is ever enabled (B.6.1 makes
+    Redis ephemeral — dir not created by default).
+    Flat data/ — noise; ambiguous ownership.
+    No fixed layout — drift; ad-hoc dirs.
+  Options:
+    B.2.1  data/{pg/, downloads/, tmp/} + README (redis/ only if enabled).
+    B.2.2  Flat data/.
+    B.2.3  No fixed layout; decide at Phase 1.
+  Recommendation: B.2.1.
+  SETTLED: B.2.1.
+
+11. [0.5]-B.3 — Downloaded media path  [NEW — VoiceBuddy had no downloads
+    store; its voice flow produced audio at request-time]
+  Teaching: One canonical store; git-ignored; lifecycle (retention/delete
+  after delivery) → Phase 1.5.
+    <repo>/data/downloads/ — inside the data map; ignored.
+    /home/abeer/Downloads/1vid1ad/ — outside repo; breaks Model 1+D-a.
+    External D: disk — not for 1vid1ad (D.4).
+  Options:
+    B.3.1  <repo>/data/downloads/.
+    B.3.2  /home/abeer/Downloads/1vid1ad/.
+    B.3.3  External D: disk.
+  Recommendation: B.3.1.
+  SETTLED: B.3.1.
+
+12. [0.5]-B.4 — Per-user subdirs  [NEW — multi-user from day 1
+    ([0.1]-C.5.1); VoiceBuddy's voice flow had no per-user media dirs]
+  Teaching: Multi-user cleanliness; per-user deletion/isolation easy.
+    data/downloads/<user_id>/ per-user; profile data in DB only (no
+    per-user filesystem dirs for profile metadata).
+    Flat data/downloads/ — simple; per-user isolation needs DB lookup;
+    deletion of a user's files harder.
+    Per-user dirs at repo root — breaks layout coherence.
+  Options:
+    B.4.1  data/downloads/<user_id>/ per-user; profile data in DB only.
+    B.4.2  Flat data/downloads/.
+    B.4.3  Per-user dirs at repo root.
+  Recommendation: B.4.1.
+  SETTLED: B.4.1.
+
+13. [0.5]-B.5 — Postgres data path  [NEW — VoiceBuddy had no DB]
+  Teaching: Consistent dev/deploy; git-ignored; volume or bind-mount at
+  deploy time.
+    <repo>/data/pg/ bind mount — inside the data map; git-ignored.
+    Host default /var/lib/postgresql/ — host-service default; breaks
+    Model 1+D-a (data outside repo).
+    Defer to Phase 5 — premature; path needed when DB is first instantiated
+    (Phase 3).
+  Options:
+    B.5.1  <repo>/data/pg/ bind mount.
+    B.5.2  Host default /var/lib/postgresql/.
+    B.5.3  Defer to Phase 5.
+  Recommendation: B.5.1.
+  SETTLED: B.5.1.
+
+14. [0.5]-B.6 — Redis path  [NEW — VoiceBuddy had no Redis]
+  Teaching: Redis usage (sessions, queue, counters) is all reconstructible —
+  ephemeral default is simplest.
+    Ephemeral (no persistence dir; sessions/queue/counters regenerate) —
+    no state to manage.
+    <repo>/data/redis/ persistent — survives restarts; more state to
+    manage; unnecessary for v1.
+    Defer — prematurity; ephemeral is the default state.
+  Options:
+    B.6.1  Ephemeral (no persistence dir).
+    B.6.2  <repo>/data/redis/ persistent.
+    B.6.3  Defer.
+  Recommendation: B.6.1.
+  SETTLED: B.6.1.
+
+15. [0.5]-B.7 — Temp / transcode scratch  [NEW — VoiceBuddy had no ffmpeg
+    transcode step]
+  Teaching:
+    <repo>/data/tmp/ — git-ignored; ffmpeg temp writes; cleans on a policy
+    (Phase 1.5).
+    /tmp/ system — system-global; no repo locality; OS may clean
+    unpredictably.
+    Y530 D: disk — see D.4 (not used for 1vid1ad).
+  Options:
+    B.7.1  <repo>/data/tmp/.
+    B.7.2  /tmp/ system.
+    B.7.3  Y530 D: disk.
+  Recommendation: B.7.1.
+  SETTLED: B.7.1.
+
+--------------------------------------------------------------------------------
+PART C — SYNC MECHANISM & MAP
+--------------------------------------------------------------------------------
+
+16. [0.5]-C.1 — Repo sync  [SAME — GitHub; code, docs, trackers, manifests,
+    .env (config), data/README.md; [0.2]-E.10.1]
+  Teaching: Standard; code-only, no secrets/data (per [0.4]-D.1.1: .env =
+  config tracked; creds/ secrets git-ignored).
+    GitHub clone/pull/push — one canonical source; push from Y530; pull/
+    clone on T460s.
+    LAN rsync — no media; needs network setup.
+    USB copy — duplicates toolchain carrier; drift risk.
+  Options:
+    C.1.1  GitHub.
+    C.1.2  LAN rsync.
+    C.1.3  USB copy.
+  Recommendation: C.1.1.
+  SETTLED: C.1.1.
+
+17. [0.5]-C.2 — Toolchain sync  [SAME — dedicated USB drive (S1); verbatim
+    /home/abeer/dev/]
+  Teaching: The USB NVMe adapter is free (its drive became the T460s
+  Ubuntu NVMe) — no carrier exists right now. Options:
+    S1 dedicated USB drive — verbatim copy of /home/abeer/dev/ between
+      machines; matches "one toolchain dir synced via USB"; offline; no
+      network.
+    S2 10GB D: partition — drive must be pulled into the USB adapter to
+      read from Linux; 10GB tight for toolchains; awkward.
+    S3 LAN rsync — no media; network setup; doesn't match the USB
+      preference.
+    S4 manifests only — contradicts the stated preference; re-installs.
+  Options:
+    C.2.1  Dedicated USB drive (S1).
+    C.2.2  10GB D: partition.
+    C.2.3  LAN rsync.
+    C.2.4  Manifests only.
+  Recommendation: C.2.1.
+  SETTLED: C.2.1.
+
+18. [0.5]-C.3 — Creds sync  [SAME — manual USB copy on-demand (CS1)]
+  Teaching: Secrets identical across machines; project-specific → wrong
+  layer for toolchain sync.
+    CS1 manual USB — on-demand copy; creds live in <repo>/creds/ (git-
+    ignored); [0.4]-D.1.1: `.env` is config at repo root tracked (GitHub
+    handles it) — the manual USB path is for `creds/secrets.env` + infra
+    creds files only.
+    CS2 per-machine creds — retyping; drift.
+    CS3 inside toolchain sync — creds are project-specific; wrong layer.
+  Options:
+    C.3.1  CS1 manual USB.
+    C.3.2  Per-machine creds.
+    C.3.3  Inside toolchain sync.
+  Recommendation: C.3.1.
+  SETTLED: C.3.1.
+
+19. [0.5]-C.4 — Models cache  [DROPPED — no AI models in 1vid1ad ([0.1];
+    user note)]
+  Teaching: VoiceBuddy used /opt/models/ (root-owned, group-readable,
+  HF_HOME/TORCH_HOME). 1vid1ad has no AI models — no model cache; /opt/
+  models/ not created for 1vid1ad.
+  Options:
+    C.4.1  N/A — no model cache; confirm-only.
+    C.4.2  Create /opt/models/ anyway.
+  Recommendation: C.4.1.
+  SETTLED: C.4.1.
+
+20. [0.5]-C.5 — Data & logs sync  [SAME — local only; never synced]
+  Teaching: Data is runtime state; logs are per-machine.
+    Local only.
+    USB — unnecessary; ownership/consistency friction.
+    Cloud — contradicts no-cloud policy.
+  Options:
+    C.5.1  Local only.
+    C.5.2  USB.
+    C.5.3  Cloud.
+  Recommendation: C.5.1.
+  SETTLED: C.5.1.
+
+21. [0.5]-C.6 — Sync map + policy  [ADAPTED — VoiceBuddy map minus Models
+    line; data content differs per B.2]
+  Teaching: Table:
+    | Content                                                       | Sync path                    |
+    | Repo (code, docs, trackers, manifests, .env, data/README.md) | GitHub                       |
+    | Toolchain dir (/home/abeer/dev/)                              | USB (S1)                     |
+    | Data (<repo>/data/ except README)                             | none — local                 |
+    | Logs (<repo>/logs/)                                           | none — local                 |
+    | Creds (<repo>/creds/)                                         | manual USB (CS1)             |
+    Policy: no cloud / no network drive; LAN allowed later. (GitHub is the
+    only "cloud" — code + config only, no secrets/data.)
+  Options:
+    C.6.1  Table + policy above.
+    C.6.2  Include models line (N/A).
+    C.6.3  Per-machine policy (drift).
+  Recommendation: C.6.1.
+  SETTLED: C.6.1.
+
+--------------------------------------------------------------------------------
+PART D — NAMES, NUMBERS & DEFERRALS
+--------------------------------------------------------------------------------
+
+22. [0.5]-D.1 — Port  [ADAPTED — VoiceBuddy 8000 → 1vid1ad 8001]
+  Teaching: Uvicorn's default is 8000. Different port so both configs can
+  coexist on T460s (only one runs at a time per hardware note); high port
+  (no root); URL http://<t460s>:8001. Move behind a reverse proxy later if
+  https wanted (commercial phase). Port is a runtime concern — deploy time
+  wires it into the systemd unit or container; [0.5] pins the number.
+  Options:
+    D.1.1  8001.
+    D.1.2  8000 (collides with VoiceBuddy config).
+    D.1.3  8080 / 5000.
+  Recommendation: D.1.1.
+  SETTLED: D.1.1.
+
+23. [0.5]-D.2 — Logs structure  [SAME posture — flat logs/ now; structure
+    → [0.6]/Phase 1]
+  Teaching:
+    Flat logs/ now; per-service subdirs, rotation → [0.6]/Phase 1.
+    Pre-decide per-service subdirs now — premature.
+    Single file — insufficient for multi-service.
+  Options:
+    D.2.1  Flat now; structure → [0.6]/Phase 1.
+    D.2.2  Pre-decide per-service subdirs now.
+    D.2.3  Single file.
+  Recommendation: D.2.1.
+  SETTLED: D.2.1.
+
+24. [0.5]-D.3 — DB backup path  [NEW — VoiceBuddy had no DB]
+  Teaching: Not needed at Phase 0; backup design lands with DB phase.
+    Defer to Phase 3 / deployTracker.
+    <repo>/data/backups/ now — premature; no DB yet.
+    External disk now — premature.
+  Options:
+    D.3.1  Defer to Phase 3 / deployTracker.
+    D.3.2  <repo>/data/backups/ now.
+    D.3.3  External disk now.
+  Recommendation: D.3.1.
+  SETTLED: D.3.1.
+
+25. [0.5]-D.4 — Y530 D: 932GB scratch  [NEW — VoiceBuddy had no disk-scratch
+    decision need]
+  Teaching: Y530 D: SATA 932GB was designated general scratch at
+  [0.3]-B.4.1. For 1vid1ad specifically:
+    Not used for 1vid1ad; home NVMe suffices for dev-time downloads/temp —
+    D: stays general scratch per [0.3]-B.4.1.
+    Explicit /mnt/d/ mount for 1vid1ad data — breaks canonical home-path
+    form.
+    Move data dir to D: — contradicts Model 1+D-a.
+  Options:
+    D.4.1  Not used for 1vid1ad.
+    D.4.2  Explicit /mnt/d/ mount for 1vid1ad data.
+    D.4.3  Move data dir to D:.
+  Recommendation: D.4.1.
+  SETTLED: D.4.1.
+
+26. [0.5]-D.5 — Docker & ports/ownership  [ADAPTED framing — VoiceBuddy
+    deferred the Docker decision to its [1.2]; 1vid1ad already settled
+    Docker deploy-time only ([0.2]-A.4.2), so only mechanics remain]
+  Teaching: Host paths stand regardless; Docker volume/ownership specifics
+  → Phase 5 / deployTracker; port wired at deploy time.
+    D.5.1 Host paths stand; Docker volume/ownership → Phase 5 /
+      deployTracker; port wired at deploy time.
+    D.5.2 Settle Docker volume/ownership now — premature.
+  Options:
+    D.5.1  Defer mechanics.
+    D.5.2  Settle now.
+  Recommendation: D.5.1.
+  SETTLED: D.5.1.
+
+27. [0.5]-D.6 — Deferrals carried forward  [ADAPTED — own list; VoiceBuddy
+    list minus model-cache items plus 1vid1ad deferrals]
+  Teaching: Carry:
+    - naming conventions → [0.6]
+    - reverse proxy / https → commercial phase
+    - .github/ CI workflows → deferred
+    - Docker volume/ownership specifics → Phase 5 / deployTracker
+    - DB backup path → Phase 3
+    - logs structure → [0.6]/Phase 1
+    - download lifecycle (retention/delete after delivery) → Phase 1.5
+    - port wiring into systemd/container → deploy time
+  Options:
+    D.6.1  Carry the list above.
+    D.6.2  Decide some now — premature.
+    D.6.3  Defer beyond next subsec — violates deferral hygiene.
+  Recommendation: D.6.1.
+  SETTLED: D.6.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+SAME — inherited verbatim from VoiceBuddy [0.5] + A1/A2 (13 items)
+  A.1  Path model (Model 1 + D-a)            — same machine set; same
+                                               ownership logic; same
+                                               smallest-permission-lift
+  A.2  Login user `abeer`                    — same person, both machines
+  A.3  group `hosted`                        — same server-wide group;
+                                               [0.3]-C.2.1 settled
+  A.5  Toolchain dir /home/abeer/dev         — project-agnostic by design;
+                                               USB-synced
+  A.6  data/logs/creds as repo subdirs       — Model 1 + D-a; data-in-repo
+  A.7  Identity set on both machines         — USB-sync ownership
+                                               continuity
+  A.8  Ownership & permissions model         — same model; only service-
+                                               user name differs
+  C.1  Repo sync via GitHub                  — code-only, no secrets/data
+  C.2  Toolchain sync via USB (S1)           — same stated preference
+  C.3  Creds sync manual USB (CS1)           — secrets identical across
+                                               machines
+  C.5  Data & logs local only                — never synced
+  D.2  Logs structure — flat now, → [0.6]/   — same posture
+       Phase 1
+  D.5  Docker host paths stand regardless    — same principle
+
+ADAPTED — VoiceBuddy value → 1vid1ad value (9 items)
+  A.3  service user `voicebuddy` → `1vid1ad` — project-name match;
+                                               per-project isolation; [0.3]
+                                               C.1.1
+  A.4  repo path …/VoiceBuddy → …/1vid1ad    — project name in path
+  B.1  data/ policy: P3 (samples) → P3-adapted (ignore fully except
+       data/README.md)                      — downloaded media is third-
+                                               party copyrighted — cannot
+                                               commit to a public repo;
+                                               no own-created sample
+                                               equivalent
+  B.2  data/ layout: voice-flow dirs →       — different pipeline content:
+       data/{pg/, downloads/, tmp/} +        DB + downloads + temp
+       README (redis/ only if enabled)
+  C.6  Sync map: minus Models line;          — no models in 1vid1ad;
+       data content per B.2                    different data layout
+  D.1  port 8000 → 8001                      — different from VoiceBuddy so
+                                               both configs can coexist on
+                                               T460s (one runs at a time
+                                               per hardware note)
+  D.5  Docker framing: deferred decision     — 1vid1ad's Docker posture
+       → settled posture, mechanics remain     settled ([0.2]-A.4.2);
+                                               mechanics → Phase 5
+  D.6  Deferral list: minus model-cache      — different deferral items
+       items, plus 1vid1ad's own
+  (Toolchain content) Node 20 → Node 22 LTS  — [0.2]-E.5.1 chose current
+                                               LTS (same pattern, version
+                                               differs)
+
+NEW — VoiceBuddy had no equivalent; 1vid1ad decides (7 items)
+  B.3  downloaded media path                  — VoiceBuddy voice flow
+       <repo>/data/downloads/                    produced audio at request-
+                                                 time, not a downloads
+                                                 store
+  B.4  per-user subdirs                       — 1vid1ad multi-user from
+       data/downloads/<user_id>/                 day 1 ([0.1]-C.5.1)
+  B.5  Postgres path <repo>/data/pg/          — VoiceBuddy had no DB
+  B.6  Redis ephemeral                        — VoiceBuddy had no Redis
+  B.7  temp/transcode <repo>/data/tmp/        — VoiceBuddy had no ffmpeg
+                                                 transcode step
+  D.3  DB backup → Phase 3/deployTracker      — VoiceBuddy had no DB to
+                                                 back up
+  D.4  Y530 D: not used for 1vid1ad           — VoiceBuddy had no Y530
+                                                 scratch question
+
+DROPPED — VoiceBuddy had it; 1vid1ad does not (3 items)
+  C.4  models cache /opt/models/              — no AI models in 1vid1ad
+                                                 ([0.1]; user note)
+  —    models/ .gitignore category            — dropped at [0.4]-D.8.1;
+                                                 same reason
+  —    data/samples/ committed voice-clip     — no own-created media
+       concept                                   equivalent; downloaded
+                                                 media copyrighted
+
+NOTHING CONTRADICTS. Totals: 13 SAME, 9 ADAPTED, 7 NEW, 3 DROPPED.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — Collapse rationale ([0.2] appendium A1).
+  uv + deploy-only Docker collapse with VoiceBuddy makes the path/sync
+  model near-identical; [0.5] inherits the bulk and adapts names + storage
+  items.
+
+Note 2 — Identity set on both machines (VoiceBuddy A2; inherited via
+[0.3]-C.3.1).
+  Y530 remains dev-only (+ GPU-branch test) — not target, not host — but
+  carries the identity set for USB-sync ownership continuity.
+
+Note 3 — Windows paths retired.
+  VoiceBuddy A2 retired the brief-carried Windows paths (C:\dev,
+  D:\DevApps\…). 1vid1ad inherits via [0.3]-C.3.1; Linux-only paths.
+  Windows partitions still exist physically; physical media on them (e.g.
+  the 10GB D: partition) are valid as USB-mounted carriers — a media
+  question, not an OS-path question.
+
+Note 4 — Data copyright rationale (B.1).
+  Downloaded videos are third-party copyrighted content; committing them
+  to a public repo is legally unsafe. VoiceBuddy's own-voice sample is
+  biometric-adjacent but own-consented — no 1vid1ad equivalent.
+
+Note 5 — Reconciliation: B.2 lists data/redis/ in layout, B.6.1 makes
+Redis ephemeral.
+  Resolved: B.6.1 wins — data/redis/ is not created by default; the dir
+  is listed in the map only if Redis persistence is ever enabled.
+
+Note 6 — Port collision avoidance.
+  8001 (1vid1ad) vs 8000 (VoiceBuddy) so both configs can coexist on
+  T460s; only one runs at a time per hardware note ([0.2] engineer note 4).
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 0. Not a pipeline component. Cited by every later subsection that
+  touches a path, ownership, sync, cache, group, port, or username.
+
+POSITION
+  Phase 0, after [0.4] (repo layout); before [0.6] (conventions) and all
+  pipeline work (Phases 1–5).
+
+PREDECESSOR
+  [0.2] (canonical ~/DevApps/1vid1ad + ~/dev/; repo via GitHub; ~/dev/
+  via USB; DB/data per-machine); [0.3] (machines, identity model, hosted
+  group, unsynced models N/A, retired Windows paths inherited, Y530 D:
+  scratch); [0.4] (repo layout, data/ placeholder, creds/, deploy/,
+  gpt/); VoiceBuddy [0.5] + A1/A2 (shared path/sync model).
+
+SUCCESSOR
+  [0.6] (naming conventions — names the paths); Phases 1–5 (code lands at
+  these paths; download lifecycle at Phase 1.5; logs structure at Phase 1;
+  DB instantiation + backup at Phase 3; Docker volumes at Phase 5);
+  devTracker Section 0 (env setup against these paths); deployTracker
+  (clone + service setup on the target at these paths; port wiring).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1]–[0.4] decisions; VoiceBuddy [0.5] + A1/A2;
+                       machine list; user preference (one toolchain dir
+                       via USB); retirement of Windows paths; 1vid1ad's
+                       DB/Redis/media/temp/multi-user data shape.
+Processing           : choose the path model; settle absolute paths;
+                       decide data policy; place caches/storage; choose
+                       the sync carrier and map; name the group; pin the
+                       port; pick the login username; record same/adapted/
+                       new/dropped vs VoiceBuddy.
+Output               : a complete Linux-only path/location/sync
+                       specification, ready to be consumed by [0.6],
+                       devTracker Section 0, and deployTracker.
+Software / libraries : none — design decision record only.
+Pipeline position    : none — Phase 0 infrastructure.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  Two Linux machines (Y530 Kali dev + GPU test, T460s Ubuntu target) must
+  share identical paths. T460s is a multi-project host — paths must not
+  collide across future projects; per-project service users exist. A public
+  repo ([0.4]-A.3.1) must keep secrets and private data out of git.
+  Toolchain sync must use USB (stated preference; [0.2]-E.10.1). Model
+  weights are N/A (no AI models). Windows paths were retired (VoiceBuddy
+  A2; inherited via [0.3]-C.3.1). 1vid1ad's pipeline adds Postgres, Redis,
+  downloaded media, temp scratch, multi-user subdirs — none of which
+  VoiceBuddy had.
+
+Suggestions (if any)
+  Per part, small comparison set (teaching content in HOW above):
+    Path model    : Model 1 + D-a (chosen) / Model 2 / Model 3 / Model 4
+    Login user    : abeer (chosen) / admin / webapp
+    Service user  : 1vid1ad (chosen) / re-decide
+    Repo path     : /home/abeer/DevApps/1vid1ad (chosen) / -repo / home
+    Toolchain dir : /home/abeer/dev (chosen) / /opt/dev / <repo>/dev
+    Data/logs/creds placement : <repo>/{data,logs,creds} (chosen) /
+                    outside repo / /srv
+    Identity set  : both machines (chosen) / T460s only
+    Ownership     : model (chosen) / repo owned by service / group-only
+    data/ policy  : P3-adapted (chosen) / P3 / P1 / P2
+    data/ layout  : {pg/, downloads/, tmp/} + README (chosen) / flat /
+                    no fixed layout
+    downloads     : <repo>/data/downloads/ (chosen) / ~/Downloads /
+                    external disk
+    per-user      : data/downloads/<user_id>/ (chosen) / flat / repo-root
+    Postgres      : <repo>/data/pg/ (chosen) / host default / defer
+    Redis         : ephemeral (chosen) / <repo>/data/redis/ / defer
+    temp scratch  : <repo>/data/tmp/ (chosen) / /tmp/ / D: disk
+    Repo sync     : GitHub (chosen) / LAN rsync / USB
+    Toolchain sync: dedicated USB S1 (chosen) / 10GB D: / LAN / manifests
+    Creds sync    : manual USB CS1 (chosen) / per-machine / toolchain
+    Models cache  : N/A (chosen) / create anyway
+    Data/logs sync: local only (chosen) / USB / cloud
+    Sync map      : table + policy (chosen) / with models / per-machine
+    Port          : 8001 (chosen) / 8000 / 8080 / 5000
+    Logs structure: flat now; → [0.6]/Phase 1 (chosen) / pre-decide /
+                    single file
+    DB backup     : defer → Phase 3 (chosen) / <repo>/data/backups/ /
+                    external disk
+    Y530 D:       : not used for 1vid1ad (chosen) / /mnt/d/ / move data
+    Docker framing: host paths stand; mechanics → Phase 5 (chosen) /
+                    settle now
+    Deferrals     : list (chosen) / some now / beyond next subsec
+
+Recommendation
+  Adopt the chosen items. Model 1 + D-a gives the smallest permission lift
+  with natural ownership per path. P3-adapted keeps a public repo
+  copyright- and privacy-safe. Per-user downloads + DB + temp paths land
+  inside the ignored data tree. /home/abeer/dev stays project-agnostic.
+  Identity set exists on both machines for USB-sync ownership continuity.
+  Port 8001 avoids collision with VoiceBuddy's 8000. Host paths stand
+  regardless of Docker mechanics (deploy-time only).
+
+Decision + reason
+  ADOPTED — user confirmed all parts (A–D) after partwise consultation.
+  Settled content (cited by handle):
+    [0.5]-A.1  A.1.1  Model 1 + D-a
+    [0.5]-A.2  A.2.1  login user `abeer`
+    [0.5]-A.3  A.3.1  service user `1vid1ad` + group `hosted`; both
+                        machines, same UID/GID
+    [0.5]-A.4  A.4.1  repo path /home/abeer/DevApps/1vid1ad
+    [0.5]-A.5  A.5.1  toolchain dir /home/abeer/dev
+    [0.5]-A.6  A.6.1  <repo>/data/, <repo>/logs/, <repo>/creds/
+    [0.5]-A.7  A.7.1  identity set on both machines (created before first
+                        USB sync)
+    [0.5]-A.8  A.8.1  ownership & permissions (repo abeer:hosted umask
+                        022; data/ + logs/ 1vid1ad:hosted 2775; creds/
+                        abeer git-ignored; /home/abeer 751; /home/abeer/
+                        dev g+rX)
+    [0.5]-B.1  B.1.1  data/ ignored except data/README.md (P3-adapted)
+    [0.5]-B.2  B.2.1  data/{pg/, downloads/, tmp/} + data/README.md
+                        (redis/ only if persistence enabled)
+    [0.5]-B.3  B.3.1  <repo>/data/downloads/ (lifecycle → Phase 1.5)
+    [0.5]-B.4  B.4.1  data/downloads/<user_id>/ per-user; profile data
+                        in DB only
+    [0.5]-B.5  B.5.1  <repo>/data/pg/ bind mount
+    [0.5]-B.6  B.6.1  Redis ephemeral (no persistence dir)
+    [0.5]-B.7  B.7.1  <repo>/data/tmp/ (ffmpeg temp)
+    [0.5]-C.1  C.1.1  repo via GitHub
+    [0.5]-C.2  C.2.1  toolchain via dedicated USB drive (S1)
+    [0.5]-C.3  C.3.1  creds manual USB (CS1)
+    [0.5]-C.4  C.4.1  models cache N/A (no AI models)
+    [0.5]-C.5  C.5.1  data & logs local only
+    [0.5]-C.6  C.6.1  sync map + no-cloud/no-network-drive policy; LAN
+                        allowed later
+    [0.5]-D.1  D.1.1  port 8001
+    [0.5]-D.2  D.2.1  flat logs/ now; structure → [0.6]/Phase 1
+    [0.5]-D.3  D.3.1  DB backup path → Phase 3 / deployTracker
+    [0.5]-D.4  D.4.1  Y530 D: not used for 1vid1ad
+    [0.5]-D.5  D.5.1  Docker volumes/ownership → Phase 5 / deployTracker;
+                        host paths stand
+    [0.5]-D.6  D.6.1  deferrals carried: naming → [0.6]; reverse proxy/
+                        https → commercial; .github/ CI → deferred; Docker
+                        volumes → Phase 5; DB backup → Phase 3; logs
+                        structure → [0.6]/Phase 1; download lifecycle →
+                        Phase 1.5; port wiring → deploy time
+  Reason: the layout satisfies the filters (dev/target parity, secrets/
+  data safety, multi-project maintainability, least privilege, minimal
+  solo-dev friction, Linux-only, VoiceBuddy consistency where the shared
+  model applies, USB-sync ownership continuity). Windows paths explicitly
+  retired via [0.3]-C.3.1 (inherited VoiceBuddy A2).
+
+Contribution to pipeline
+  None — Phase 0 infrastructure. Index: none.
+
+Expected output
+  A complete Linux-only path/location/sync specification: concrete paths,
+  ownership model, gitignore split, data layout, sync map, group, port,
+  username, identity set. Consumed by [0.6], devTracker Section 0,
+  deployTracker.
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Machine-facing facts
+  - Dev machine : Y530, Kali Linux (login user abeer) — + GPU-branch test
+  - Target      : T460s, Ubuntu 24.04 (login user abeer) — + multi-project
+                  host
+  - Windows     : retired for 1vid1ad (inherited VoiceBuddy A2 via
+                  [0.3]-C.3.1) — Linux-only paths
+
+Paths (identical on Y530 Kali and T460s Ubuntu)
+  - Login user    : abeer
+  - Service user  : 1vid1ad (both machines, same UID)
+  - Group         : hosted (both machines, same GID)
+  - Repo path     : /home/abeer/DevApps/1vid1ad
+  - Toolchain dir : /home/abeer/dev
+  - Data dir      : /home/abeer/DevApps/1vid1ad/data/
+  - Logs dir      : /home/abeer/DevApps/1vid1ad/logs/
+  - Creds dir     : /home/abeer/DevApps/1vid1ad/creds/
+  - Deploy dir    : /home/abeer/DevApps/1vid1ad/deploy/  ([0.4]-D.7.1)
+  - Port          : 8001
+
+Ownership / permissions
+  - Repo tree        : abeer (group hosted), umask 022 → 644/755;
+                       service user reads via group hosted
+  - data/ + logs/    : 1vid1ad:hosted, mode 2775 → service writes;
+                       login user reads/writes via group
+  - creds/           : abeer; git-ignored (except .gitkeep + README.md)
+  - /home/abeer      : chmod 751 (group traverse)
+  - /home/abeer/dev  : chmod g+rX (service reads caches)
+  - Toolchain dir    : abeer (group hosted g+rX)
+  - Setup commands   : chmod 751 /home/abeer; chmod g+rX /home/abeer/dev;
+                       chown 1vid1ad:hosted + chmod 2775 on data/ + logs/
+  - Identity set on both machines, created identically before first USB
+    sync (abeer + 1vid1ad + hosted; same UID/GID)
+
+Toolchain sublayout (inside /home/abeer/dev/)
+  - .cache/uv/      uv wheel cache            (UV_CACHE_DIR)
+  - .cache/pnpm/    pnpm store                (PNPM_HOME / store-dir)
+  - python/         uv-managed CPython 3.12   (UV_PYTHON_INSTALL_DIR)
+  - node/           Node 22 LTS
+  - ffmpeg/         ffmpeg binary
+  - bin/            uv, pnpm, ruff, standalone CLI tools
+  PATH includes bin/ + runtime dirs.
+  Per-project deps (venv, node_modules) NOT here — live with each project
+  repo; recreated per machine from manifests; hardlinked into the shared
+  cache.
+
+Data policy (P3-adapted)
+  - .gitignore: data/ ignored + !data/README.md exception (layout doc
+    committed; no data)
+  - No committed samples (no own-created media equivalent; downloaded
+    media copyrighted)
+  - Everything else under data/ stays local, never in git
+  - logs/ fully ignored
+
+Data layout (inside ignored data/)
+  - data/README.md   — committed layout doc (no data)
+  - data/pg/         — Postgres data (bind mount)
+  - data/downloads/  — downloaded media
+  - data/downloads/<user_id>/ — per-user downloads
+  - data/tmp/        — ffmpeg temp / transcode scratch
+  - data/redis/      — NOT created by default (Redis ephemeral per B.6.1)
+  - data/backups/    — not created now (DB backup → Phase 3)
+
+Creds
+  - creds/ in repo, git-ignored; only .gitkeep + README.md committed
+    ([0.4]-D.1.1)
+  - `creds/` holds secrets only — app secrets in creds/secrets.env +
+    infrastructure creds as files
+  - `.env` at repo root tracked (config; non-secret values) — GitHub
+    carries it with the repo
+  - `.env.*` ignored (defensive: accidental .env.local, .env.prod, etc.)
+  - Sync: CS1 — manual copy via USB on-demand (for creds/ only)
+
+Sync map + policy
+  | Content                                                       | Sync path                    |
+  | Repo (code, docs, trackers, manifests, .env, data/README.md) | GitHub                       |
+  | Toolchain dir (/home/abeer/dev/)                              | USB (S1)                     |
+  | Data (<repo>/data/ except README)                             | none — local                 |
+  | Logs (<repo>/logs/)                                           | none — local                 |
+  | Creds (<repo>/creds/)                                         | manual USB (CS1)             |
+  Policy: no cloud / no network drive; LAN allowed later. GitHub is the
+  only "cloud" — code + config only, no secrets/data.
+
+Redis
+  - Ephemeral — no persistence dir; sessions/queue/counters regenerate.
+
+Docker
+  - Deploy-time only ([0.2]-A.4.2 after collapse)
+  - Host paths above stand regardless
+  - Volume/ownership mechanics → Phase 5 / deployTracker
+  - Port 8001 wired into the systemd unit or container at deploy time
+
+Y530 D: 932GB
+  - General scratch per [0.3]-B.4.1; NOT used for 1vid1ad
+  - Home NVMe suffices for dev-time downloads/temp
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Naming conventions (case/dash/underscore; file/dir names) → [0.6]
+  - Reverse proxy / https → commercial phase
+  - .github/ CI workflows → deferred (from [0.4])
+  - Docker volume/ownership specifics → Phase 5 / deployTracker
+  - DB backup path → Phase 3
+  - Logs structure (per-service subdirs, rotation) → [0.6]/Phase 1
+  - Download lifecycle (retention/delete after delivery) → Phase 1.5
+  - Temp cleanup policy → Phase 1.5
+  - Port wiring into systemd unit / container → deploy time
+  - Redis persistence revisited if a real need emerges (currently
+    ephemeral)
+  - Data ownership under Docker (if bind-mount UID/GID friction) →
+    Phase 5
+
+================================================================================
+END OF designTracker-0.5 WRITEUP
+================================================================================
