@@ -21,7 +21,7 @@ valid.
 now proceed to do its .txt writeup, make sure to include everything we've discussed and everything you taught me. be thorough
 
 
-
+[0.5]
 doesn't 'VoiceBuddy-...Tracker's [0.3] already provide all the decisions needed for '1vid1ad-...Tracker's [0.3]? 
 list out the ones that you can already deem as decided, then the ones that you need me to decide.
 
@@ -31,7 +31,7 @@ valid.
 now proceed to do its .txt writeup, make sure to include everything we've discussed and everything you taught me, and the list of, with reasons, the ones already deem consistent/same with VS that needed to alter/adapt from other.. be thorough
 
 
-
+[0.5]
 before i validate, 
 list out, with reasons, the ones that you can already deem as consistent/same with the other project, then the ones that you needed to alter/adapt from other.
 
