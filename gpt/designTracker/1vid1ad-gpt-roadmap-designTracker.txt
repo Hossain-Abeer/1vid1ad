@@ -364,6 +364,13 @@ Structure within a subsection [X.Y]:
   - Options        : A.1.1, A.1.2, A.1.3 … (each option taught)
   - Recommendation : mandatory for every decision point A.n — omitting it
                      is a violation.
+  - Emergent options : if a decision emerges mid-discussion that was NOT
+                       one of the pre-taught options, it is assigned a
+                       fresh option handle (continuing the option
+                       numbering, e.g. D.6.5) and is treated identically
+                       to a pre-taught option — taught, recommended,
+                       tracked. No decision — confirmed, rejected, or
+                       alternative — can exist without a handle.
   - Next part      : B.1, B.2 … with B.1.1, B.1.2 …
 
 Global handle form (used in decision lists, Settled Content, appendiums,
@@ -508,12 +515,15 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
     How   : TBD — settled at 0.4.
     Where : filesystem contract.
 
-[ ] 0.5  DATA LOCATIONS & SYNC
+[x] 0.5  DATA LOCATIONS & SYNC
     What  : Data root, read/write paths, cross-device sync; state data-in-repo
             policy explicitly.
     Why   : 1vid1ad data policy must be declared, not assumed.
-    How   : TBD — settled at 0.5.
+    How   : Settled at 0.5.
     Where : data flow contract.
+    Appendium A1: B.2/B.7 temp refined (per-user/per-job); D.2 logs
+                  structure closed ([0.6]-D.7.2); D.6 deferral updated.
+                  See [0.5] writeup, appendium A1.
 
 [ ] 0.6  CONVENTIONS
     What  : Naming, paths, numbering, encoding; declaration of inline tags.

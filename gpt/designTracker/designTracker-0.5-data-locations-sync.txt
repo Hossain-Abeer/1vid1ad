@@ -1011,3 +1011,59 @@ OPEN ITEMS / CARRIED FORWARD
 ================================================================================
 END OF designTracker-0.5 WRITEUP
 ================================================================================
+
+
+
+
+
+
+
+
+================================================================================
+APPENDIUM A1 — amends [0.5]
+================================================================================
+Appended : 2026-12-26
+Amends   : [0.5] — Data locations & sync
+Reason   : [0.6] decisions resolved/refined four items — per-service log
+           naming settled at [0.6]-D.7.2; temp/partial-download location
+           refined to per-user/per-job subdirs (yt-dlp --paths temp:);
+           cleanup semantics made explicit (per-job on completion, not
+           TTL); logs-structure deferral closed; deferral list updated.
+
+CHANGES
+
+  A1.1  B.2 — data/ layout: add tmp sublayout
+        data/tmp/ holds per-user/per-job temp dirs:
+          data/tmp/<user_id>/<job_id>/
+
+  A1.2  B.7 — temp/transcode scratch refined (cleanup semantics explicit)
+        - In-flight / partial downloads (yt-dlp .part) land in
+          data/tmp/<user_id>/<job_id>/ via --paths temp:<job_dir>.
+        - Transcode scratch lands in the same per-job dir.
+        - Final file moved to data/downloads/<user_id>/ on completion
+          (same filesystem).
+        - Per-job cleanup on completion: yt-dlp removes its own .part;
+          ffmpeg removes its own scratch; wrapper deletes the per-job dir.
+          downloads/ holds only completed artifacts.
+        - TTL/sweeper (Phase 1.5) handles orphans from crashes/kills/OOM
+          only — happy path leaves tmp empty.
+        - Resume-vs-discard for interrupted downloads → Phase 1.5
+          (lifecycle decision, not naming).
+
+  A1.3  D.2 — logs structure deferral CLOSED
+        Resolved by [0.6]-D.7.2: per-service log files
+        logs/<service>-YYYYMMDD.log (api, queue, download).
+        No further deferral.
+
+  A1.4  D.6 — deferral list updated
+        Remove "logs structure → [0.6]/Phase 1" (resolved — A1.3).
+        Add: temp cleanup/TTL + orphan sweeper → Phase 1.5;
+        resume-vs-discard for interrupted downloads → Phase 1.5.
+        Keep: naming conventions → [0.6] (settled there);
+        reverse proxy/https → commercial phase; .github/ CI → deferred;
+        Docker volume/ownership → Phase 5; DB backup path → Phase 3;
+        port wiring → deploy time.
+
+================================================================================
+END APPENDIUM A1
+================================================================================

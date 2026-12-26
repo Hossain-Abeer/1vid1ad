@@ -1,0 +1,1286 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[0.6] CONVENTIONS
+================================================================================
+File     : designTracker-0.6-conventions.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [0.6]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The naming, encoding, tracker, and git conventions that govern the 1vid1ad
+  repository — files, directories, code identifiers, line endings, tracker
+  internals, appendium format, tag declarations, commit messages, branch
+  workflow, and git settings. Bulk inherited from VoiceBuddy [0.6]; adapted
+  for project-prefixed tracker names and 1vid1ad paths; extended with
+  1vid1ad-specific new conventions (DB, Alembic, URL layer, JSON boundary,
+  download store, log naming) that VoiceBuddy had no equivalent for.
+
+SCOPE
+  Includes: naming rules for Python / TypeScript / frontend files /
+  directories / tracker writeups / env vars; encoding, line endings,
+  indentation, path hygiene; tracker numbering, inline tags, appendium
+  format, CHANGES APPLIED, correspondence declaration, Status block, tick
+  semantics, writeup location; Conventional Commits, no scopes, branch
+  posture, merge strategy, AI co-authorship, git settings; DB table/column
+  naming; Alembic migration naming; URL path casing + versioning; JSON key
+  casing at the Python↔TS boundary; download filename pattern; log filename
+  pattern.
+  Excludes: the paths themselves ([0.5]); the repo structure ([0.4]);
+  the toolchain ([0.2]); pipeline content (Phases 1–5); constants/config
+  policy ([0.7]); the appendium mechanism as a procedure ([0.8]); the exact
+  title-length cap (Phase 1.5); skip-vs-suffix policy (Phase 1.5); download
+  lifecycle (Phase 1.5).
+
+QUESTION
+  What conventions — naming, encoding, tracker, git, and 1vid1ad-specific
+  data/DB/URL conventions — keep a mixed-language (Python + TypeScript)
+  repo legible, portable across Y530 Kali and T460s Ubuntu, clean on a
+  public portfolio repo, and consistent across the three tracker types
+  (design / dev / deploy)?
+
+SETTLED FORM
+  Part A — PEP 8 for Python; camelCase / PascalCase / use-prefix for TS;
+  PascalCase .tsx components + camelCase .ts logic + kebab-case elsewhere;
+  kebab-case multi-word dirs, camelCase gpt/ subdirs; tracker files
+  1vid1ad-gpt-roadmap-<type>.txt; writeups designTracker-<X.Y>-<topic_title>.txt
+  (snake_case topic_title); env vars UPPER_SNAKE_CASE, no project prefix.
+  Part B — UTF-8 no BOM; LF everywhere; core.autocrlf=false + .gitattributes
+  "* text=auto eol=lf"; final newline, trim trailing whitespace; 4-space
+  Python / 2-space TS+JSON; forward slashes only, absolute paths from
+  config/env not source, no spaces, case-exact imports; core.quotepath=false,
+  core.safecrlf=warn; .editorconfig committed.
+  Part C — X.Y numbering, bullets; four inline tags declared; per-writeup
+  appendium A<n>; CHANGES APPLIED block; correspondence declared (devTracker
+  corresponds, not mirrors); Status + Key Decisions Summary; tick on writeup
+  acceptance; writeup location declared once at tracker level; tracker
+  files & naming (ruleset §10 C2); Conventional Commits via committed
+  settings instruction; types set; no scopes; no formal branch naming
+  (solo); sidebar-first with terminal fallback; squash-and-merge on GitHub
+  PR; no AI trailer by default; tags deferred; no branch protection/signing/
+  templates; git.rebaseWhenSync + commit-message instruction in
+  settings.json; per-machine terminal git config; tee'd git logs at
+  <repo>/logs/git-*.txt.
+  Part D — DB snake_case plural tables + snake_case columns + FK/PK/index
+  naming; Alembic default <rev>_<slug>.py; URL paths kebab-case; /api/v1/
+  prefix; JSON keys snake_case at the Python↔TS boundary; download filename
+  <youtube_title>-<vid_quality>.<ext> + collision → <youtube_title>-
+  <vid_quality>-[n].<ext>; per-service logs logs/<service>-YYYYMMDD.log
+  (api, queue, download).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  A mixed-language repo (Python backend, TypeScript frontend) needs
+  per-language conventions or the codebase fights itself. Two Linux
+  machines sharing identical paths ([0.5]) need identical file-handling
+  conventions or diffs churn. A public repo ([0.4]-A.3.1) whose git log is
+  portfolio material needs readable commits. Trackers living in a public
+  repo need self-describing internal conventions (numbering, tags,
+  appendium shape). Ruleset §3 requires inline tags be declared once, here.
+  The tick question — open since [0.1] — needed a settled rule (the old
+  "tick when devTracker Verify passes" wording was wrong: devTracker
+  corresponds, it does not mirror). And 1vid1ad's shape differs from
+  VoiceBuddy's: it has a DB, migrations, a URL layer, a download store,
+  per-user data subdirs — conventions VoiceBuddy never needed.
+
+OBJECTIVE TIE
+  [0.1]-D.2  public portfolio repo — readable history + legible naming
+  [0.1]-D.5  docs — naming conventions apply
+  [0.1]-C.1  minimum-surface UI — clean frontend conventions support it
+  [0.1]-C.4  auth + OAuth — auth endpoints + tokens
+  [0.1]-C.5  multi-user — DB tables + per-user subdirs
+  [0.1]-B.3  freemium — DB tables for tiers/subscriptions/ads
+  [0.2]-E.8  VS Code — settings.json committed
+  [0.4]-D.1  creds = secrets only; .env = config
+  [0.4]-B.4  pyproject.toml + uv.lock
+  [0.4]-D.4  gpt/ tracker location
+  [0.5]-B.2  data/ layout — data/README.md doc
+  [0.5]-D.2  logs structure — closed here via [0.6]-D.7.2
+
+IF UNDECIDED
+  Naming drifts per file; line endings churn across editors; the tracker's
+  internal vocabulary (tags, appendium, tick) stays ad hoc; commit history
+  becomes unsearchable; the tick rule stays wrong; DB tables and URL paths
+  get inconsistent naming as they are added; the JSON boundary silently
+  mixes snake_case and camelCase; download filenames collide or become
+  unparseable; log files accumulate without a naming pattern.
+
+FILTERS
+  F1  ecosystem-standard (no fighting language norms)
+  F2  portability across Linux machines
+  F3  portfolio-legibility (public repo, readable history)
+  F4  low per-commit friction (VS Code workflow)
+  F5  consistency with [0.4] structure and [0.5] paths
+  F6  ruleset compliance (§3 tags, §7 versioning, §8 closing blocks)
+  F7  consistency with VoiceBuddy [0.6] where the shared machine/stack
+      model applies
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): VoiceBuddy [0.6] settled naming,
+encoding, tracker and git conventions for the same machine set and the
+same two-language stack. 1vid1ad inherits the bulk (SAME); adapts project
+names and 1vid1ad-specific paths (ADAPTED); adds DB/Alembic/URL/JSON-
+boundary/download-filename/log-filename conventions VoiceBuddy had no
+equivalent for (NEW). Each item below is tagged SAME / ADAPTED / NEW with
+the reason inline.
+
+--------------------------------------------------------------------------------
+PART A — NAMING
+--------------------------------------------------------------------------------
+
+1. [0.6]-A.1 — Python identifiers  [SAME — inherit VoiceBuddy [0.6]-A1]
+  Teaching: PEP 8 fixes cases per role — modules/packages snake_case
+  (download_jobs.py, platform_utils.py); classes PascalCase (DownloadJob,
+  UserProfile); functions/variables snake_case (fetch_video, max_retries);
+  constants UPPER_SNAKE_CASE (DEFAULT_PORT, MAX_PARALLEL_PREMIUM); private
+  leading underscore (_internal_helper); tests test_*.py.
+  WHY: PEP 8 is the ecosystem default; deviating buys nothing and costs
+  tool friction (linters, import expectations, IDE inference).
+  Options:
+    A.1.1  PEP 8 as-is.
+    A.1.2  Custom style.
+  Recommendation: A.1.1.
+  SETTLED: A.1.1.
+
+2. [0.6]-A.2 — TypeScript identifiers  [SAME — inherit VoiceBuddy [0.6]-A2]
+  Teaching: variables/functions camelCase (loadProfile, downloadQueue);
+  types/classes/interfaces PascalCase (DownloadJob, ApiResponse); hooks
+  use-prefix (useProfile, useDownloadQueue); constants UPPER_SNAKE_CASE
+  (DEFAULT_PORT); tests *.test.ts.
+  WHY: ecosystem default; linters and IDEs assume it.
+  Options:
+    A.2.1  Ecosystem standard.
+    A.2.2  Custom.
+  Recommendation: A.2.1.
+  SETTLED: A.2.1.
+
+3. [0.6]-A.3 — Frontend file naming  [SAME — inherit VoiceBuddy [0.6]-A3]
+  Teaching: PascalCase .tsx for React components (UserProfile.tsx,
+  DownloadForm.tsx); camelCase .ts for logic files (apiClient.ts,
+  downloadStore.ts) and hooks (useProfile.ts); kebab-case for everything
+  else — config files, assets, non-code files (vite.config.ts is
+  ecosystem-fixed lowercase).
+  OPTIONS compared:
+    A — PascalCase components + camelCase logic: mirrors the identifier
+        inside; instant "is this a component?" recognition; two file
+        styles to remember.
+    B — kebab-case everywhere: uniform; React identifier differs from
+        file name (mild mental hop).
+    C — hybrid (chosen): the practical React middle.
+  WHY: PascalCase components makes the component↔file match obvious;
+  camelCase logic keeps parity with the identifiers inside; kebab-case
+  covers the rest. Three styles, each with a clear rule — no case drift
+  within a category.
+  Options:
+    A.3.1  Hybrid.
+    A.3.2  kebab-case everywhere.
+    A.3.3  PascalCase everywhere.
+  Recommendation: A.3.1.
+  SETTLED: A.3.1.
+
+4. [0.6]-A.4 — Directories  [SAME — inherit VoiceBuddy [0.6]-A4]
+  Teaching: repo-level dirs — single lowercase words (backend/, frontend/,
+  docs/, gpt/, src/, creds/, data/, deploy/ — settled in [0.4]); multi-
+  word code dirs — kebab-case (platform-adapters/, rate-limiting/);
+  Python packages — lowercase, snake_case if multi-word (database/,
+  services/); gpt/ subdirs — camelCase retained (designTracker/,
+  devTracker/, deployTracker/); no uppercase, no spaces anywhere.
+  WHY: lowercase single words avoid case-sensitivity surprises; kebab-case
+  for TS/JS dirs matches ecosystem norms; snake_case for Python packages
+  matches PEP 8; gpt/ camelCase retained because the names are already
+  established.
+  Options:
+    A.4.1  Rule above.
+    A.4.2  camelCase everywhere.
+    A.4.3  kebab-case everywhere.
+  Recommendation: A.4.1.
+  SETTLED: A.4.1.
+
+5. [0.6]-A.5 — Tracker filenames & writeup naming  [ADAPTED — VoiceBuddy
+   roadmap-<type>.txt → 1vid1ad 1vid1ad-gpt-roadmap-<type>.txt per ruleset
+   §10 C2]
+  Teaching: tracker files — 1vid1ad-gpt-roadmap-designTracker.txt,
+  1vid1ad-gpt-roadmap-devTracker.txt, 1vid1ad-gpt-roadmap-deployTracker.txt
+  (project-prefixed). Per-subsection writeups —
+  designTracker-<X.Y>-<topic_title>.txt with snake_case topic_title
+  (words joined with _): e.g. designTracker-0.1-project_objectives.txt,
+  designTracker-0.5-data_locations_sync.txt, designTracker-0.6-conventions.txt.
+  Same pattern for devTracker- and deployTracker- writeups when generated.
+  ENGINEER AMENDMENT during [0.6]-A: topic is `topic_title` (snake_case
+  words joined with _), not `topic`.
+  Options:
+    A.5.1  Amended: 1vid1ad-gpt-roadmap-<type>.txt; writeups
+           designTracker-<X.Y>-<topic_title>.txt.
+    A.5.2  VoiceBuddy plain roadmap-<type>.txt.
+    A.5.3  Other pattern.
+  Recommendation: A.5.1 (amended).
+  SETTLED: A.5.1 amended — topic_title (snake_case).
+
+6. [0.6]-A.6 — Environment variable names  [SAME rule — inherit VoiceBuddy
+   [0.6]-A6; values differ per 1vid1ad]
+  Teaching: UPPER_SNAKE_CASE (DATABASE_URL, REDIS_URL, JWT_SECRET,
+  STRIPE_API_KEY, STRIPE_WEBHOOK_SECRET) — Unix standard. No project
+  prefix. Tools already namespace their own vars by purpose; a VID1AD_
+  prefix adds noise without benefit.
+  Options:
+    A.6.1  UPPER_SNAKE_CASE, no prefix.
+    A.6.2  Project prefix (VID1AD_*).
+    A.6.3  lowercase.
+  Recommendation: A.6.1.
+  SETTLED: A.6.1.
+  NOTE: values adapted — VoiceBuddy's env vars (HF_HOME, TORCH_HOME,
+  UV_CACHE_DIR) are AI-model-oriented; 1vid1ad's are DB/auth/billing-
+  oriented. Same rule, different values.
+
+--------------------------------------------------------------------------------
+PART B — ENCODING, LINE ENDINGS, PATH HYGIENE
+--------------------------------------------------------------------------------
+
+7. [0.6]-B.1 — Character encoding  [SAME — VoiceBuddy [0.6]-B1]
+  Teaching: UTF-8 for all text files; never a BOM. Python 3 defaults to
+  UTF-8; Node/TS UTF-8; Linux UTF-8; .editorconfig declares charset =
+  utf-8. A BOM specifically breaks things — Python can raise SyntaxError
+  on an odd BOM import; JSON parsers choke; shebangs (#!/usr/bin/env)
+  fail. The IAI project had a BOM incident; explicit rule prevents a
+  repeat.
+  Options:
+    B.1.1  UTF-8 no BOM.
+    B.1.2  Other encoding.
+    B.1.3  BOM allowed.
+  Recommendation: B.1.1.
+  SETTLED: B.1.1.
+
+8. [0.6]-B.2 — Line endings  [SAME — VoiceBuddy [0.6]-B2]
+  Teaching: \n (LF) for every text file. No CRLF. Both 1vid1ad machines
+  are Linux (Windows retired per [0.3]-C.3.1 inheritance of VoiceBuddy
+  A2); no CRLF consumer exists.
+  Options:
+    B.2.1  LF everywhere.
+    B.2.2  CRLF.
+    B.2.3  Per-OS.
+  Recommendation: B.2.1.
+  SETTLED: B.2.1.
+
+9. [0.6]-B.3 — Git line-ending settings  [SAME — VoiceBuddy [0.6]-B3]
+  Teaching: core.autocrlf=false (Linux default already; explicit prevents
+  accidental conversion if a Windows editor is ever used); commit
+  .gitattributes with "* text=auto eol=lf" — forces git to store LF
+  regardless of client settings. Belt-and-braces — the .gitattributes rule
+  is authoritative; the config rule is a local double-guard.
+  Options:
+    B.3.1  core.autocrlf=false + .gitattributes.
+    B.3.2  core.autocrlf=true.
+    B.3.3  None.
+  Recommendation: B.3.1.
+  SETTLED: B.3.1.
+
+10. [0.6]-B.4 — Final newline + trailing whitespace  [SAME — VoiceBuddy
+    [0.6]-B4]
+  Teaching: every text file ends with \n (POSIX convention); trailing
+  whitespace trimmed. .editorconfig: insert_final_newline = true;
+  trim_trailing_whitespace = true.
+  WHY: avoids diff noise; some tools require a final newline.
+  Options:
+    B.4.1  Final newline + trimmed.
+    B.4.2  No rule.
+  Recommendation: B.4.1.
+  SETTLED: B.4.1.
+
+11. [0.6]-B.5 — Indentation  [SAME — VoiceBuddy [0.6]-B5]
+  Teaching: [*.py] indent_style=space, indent_size=4 (PEP 8); [*.{ts,tsx,
+  js,jsx,json,yml,yaml,md}] indent_style=space, indent_size=2 (ecosystem
+  default); [Makefile] indent_style=tab. .editorconfig carries the rule.
+  Options:
+    B.5.1  4 Py / 2 TS/JSON/etc.
+    B.5.2  2 spaces everywhere.
+    B.5.3  4 spaces everywhere.
+  Recommendation: B.5.1.
+  SETTLED: B.5.1.
+
+12. [0.6]-B.6 — Path hygiene  [SAME — VoiceBuddy [0.6]-B6]
+  Teaching: forward slashes only (Linux-native; Python pathlib uses /;
+  Node path.posix native on Linux); absolute paths live in config files /
+  env vars — never hard-coded in source (use Path(__file__).parent style
+  or config-loaded roots); no spaces in any new path; case-exact imports
+  — Linux is case-sensitive, a wrong-case reference that worked on Windows
+  would fail here; shallow nesting (rule of thumb ≤ 5 levels from repo
+  root); avoid symlinks unless needed.
+  WHY: [0.5] defined absolute paths — those belong in config/env, not
+  source. Case-exact discipline prevents Linux-only failures that Windows
+  would have hidden.
+  Options:
+    B.6.1  Rule above.
+    B.6.2  Relaxed.
+    B.6.3  Strict-with-exceptions.
+  Recommendation: B.6.1.
+  SETTLED: B.6.1.
+
+13. [0.6]-B.7 — Git config additions  [SAME — VoiceBuddy [0.6]-B7]
+  Teaching: core.quotepath=false (git status shows unicode filenames
+  correctly — harmless); core.safecrlf=warn (warns if a file would convert
+  line endings unexpectedly — a tripwire for accidental conversion).
+  Options:
+    B.7.1  quotepath=false + safecrlf=warn.
+    B.7.2  None.
+    B.7.3  More settings.
+  Recommendation: B.7.1.
+  SETTLED: B.7.1.
+
+14. [0.6]-B.8 — .editorconfig committed  [SAME — VoiceBuddy [0.6]-B8;
+    [0.4] listed it as committed but concrete content here]
+  Teaching: committed at repo root with:
+             root = true
+             [*] charset=utf-8, end_of_line=lf, insert_final_newline=true,
+                 trim_trailing_whitespace=true
+             [*.py] indent_style=space, indent_size=4
+             [*.{ts,tsx,js,jsx,json,yml,yaml,md}] indent_style=space,
+                 indent_size=2
+             [Makefile] indent_style=tab
+  WHY: single source of truth for formatting across editors; the
+  EditorConfig VS Code extension ([0.2]-E.8.1) applies it.
+  Options:
+    B.8.1  Committed .editorconfig.
+    B.8.2  Not committed.
+  Recommendation: B.8.1.
+  SETTLED: B.8.1.
+
+--------------------------------------------------------------------------------
+PART C — TRACKER & GIT CONVENTIONS
+--------------------------------------------------------------------------------
+
+15. [0.6]-C.1 — Numbering  [SAME — VoiceBuddy [0.6]-C1]
+  Teaching: X.Y — two levels only, no third-level; sub-items are bullet
+  text, never numbered children; strictly top-down, sequential (ruleset
+  §3).
+  Options:
+    C.1.1  X.Y two levels; bullets; top-down.
+    C.1.2  Other.
+  Recommendation: C.1.1.
+  SETTLED: C.1.1.
+
+16. [0.6]-C.2 — Inline tags — DECLARED HERE (ruleset §3 requirement)
+    [SAME — VoiceBuddy [0.6]-C2]
+  Teaching: inline, immediately after the subsection title:
+    (optional)       — may be skipped
+    (deferred)       — postponed; revisit trigger recorded
+    (self-standing)  — devTracker step with no designTracker counterpart
+    (decision-only)  — designTracker subsection with no devTracker
+                       counterpart
+  Tags declared once here; used inline thereafter. Ruleset §3 requires
+  this declaration. Prior Phase 0 subsections are decision-only by nature;
+  the tag vocabulary is now settled for future use.
+  Options:
+    C.2.1  Four tags as above, inline after title.
+    C.2.2  Other vocabulary.
+  Recommendation: C.2.1.
+  SETTLED: C.2.1.
+
+17. [0.6]-C.3 — Appendium format  [SAME — VoiceBuddy [0.6]-C3]
+  Teaching: established shape (used in [0.2] A1, [0.3] A2, [0.4] A1, [0.5]
+  A1):
+    ==============================================
+    APPENDIUM A<n> — amends <X.Y>
+    ==============================================
+    Appended : <date — ISO YYYY-MM-DD>
+    Amends   : <X.Y> — <title>
+    Reason   : <why>
+    CHANGES
+      A<n>.1  <what changed>
+            - <detail bullets>
+      A<n>.2  ...
+    ==============================================
+    END APPENDIUM A<n>
+    ==============================================
+  Per-writeup sequential numbering A1, A2, A3 within each subsection's
+  writeup. Tracker cross-reference line under the owning subsection:
+    Appendium A<n>: <one-line summary>. See <X.Y> writeup, appendium A<n>.
+  Options:
+    C.3.1  Established shape.
+    C.3.2  New shape.
+  Recommendation: C.3.1.
+  SETTLED: C.3.1.
+
+18. [0.6]-C.4 — CHANGES APPLIED block  [SAME — VoiceBuddy [0.6]-C4]
+  Teaching: tracker-level change log of versioned edits — top of
+  1vid1ad-gpt-roadmap-designTracker.txt:
+    CHANGES APPLIED
+    - v1.0 : <entry>
+    - v1.1 : <entry>
+  Distinct from per-writeup appendiums. Ruleset §7 — visible to any
+  reader of the file; git history alone is not relied on.
+  Options:
+    C.4.1  Tracker-level block.
+    C.4.2  Per-writeup only.
+  Recommendation: C.4.1.
+  SETTLED: C.4.1.
+
+19. [0.6]-C.5 — Correspondence declaration (ruleset §2)  [SAME — VoiceBuddy
+    [0.6]-C5; matches 1vid1ad ruleset §2]
+  Teaching: devTracker CORRESPONDS to designTracker — it does NOT mirror
+  it. devTracker is flexible: phases and subsections may differ; new
+  items may arise during development. Either tracker may lead; both may be
+  progressed in parallel. A devTracker step with no design counterpart is
+  tagged (self-standing); a designTracker subsection with no dev
+  counterpart is tagged (decision-only). No mapping table is kept —
+  flexibility is deliberate. A designTracker subsection ticks when its
+  companion writeup is accepted.
+  WHY: earlier wording ("phases correspond 1:1 … tick when devTracker
+  Verify passes") implied mirroring and made tick contingent on a
+  devTracker step that may never exist. The correction — correspondence
+  not mirror; tick on writeup acceptance — matches how designTracker
+  actually leads in Phase 0.
+  Options:
+    C.5.1  Corrected correspondence rule.
+    C.5.2  Old devTracker-verify tick wording.
+  Recommendation: C.5.1.
+  SETTLED: C.5.1.
+
+20. [0.6]-C.6 — Status + Key Decisions Summary  [SAME — VoiceBuddy
+    [0.6]-C6]
+  Teaching: closing blocks at tracker end. Key Decisions Summary — fast-
+  reference bullet list of settled decisions. Status — current state +
+  next step + deferred items visible. Ruleset §8.
+  Options:
+    C.6.1  Both blocks.
+    C.6.2  One block.
+  Recommendation: C.6.1.
+  SETTLED: C.6.1.
+
+21. [0.6]-C.7 — Tick semantics  [SAME — VoiceBuddy [0.6]-C7]
+  Teaching: designTracker leads — a subsection ticks when its companion
+  writeup is ACCEPTED (devTracker is flexible and may have no
+  counterpart). Prior Phase 0 subsections (0.1–0.5) ticked after writeup
+  acceptance. Resolves the open tick question (since [0.1]) and aligns
+  with C.5's corrected correspondence rule.
+  Options:
+    C.7.1  Tick on writeup acceptance.
+    C.7.2  Tick when devTracker Verify passes.
+  Recommendation: C.7.1.
+  SETTLED: C.7.1.
+
+22. [0.6]-C.8 — Writeup location  [ADAPTED — VoiceBuddy path
+    /home/abeer/DevApps/VoiceBuddy/gpt/designTracker/ → 1vid1ad
+    /home/abeer/DevApps/1vid1ad/gpt/designTracker/]
+  Teaching: declared once at tracker level (header block in
+  1vid1ad-gpt-roadmap-designTracker.txt):
+    WRITEUP LOCATION
+      - /home/abeer/DevApps/1vid1ad/gpt/designTracker/
+      - Named designTracker-<X.Y>-<topic_title>.txt
+      - Declared once here; per-subsection Writeup fields retired.
+  Per-subsection "Writeup: TBD" lines in 0.1–0.8 blocks are redundant (left
+  or removed at user's word). Editing every subsection's Writeup field
+  after each writeup is tedious; declaring the directory once is enough —
+  the filename pattern is fixed (A.5).
+  Options:
+    C.8.1  Declared once at tracker level; 1vid1ad path.
+    C.8.2  Per-subsection Writeup fields.
+    C.8.3  VoiceBuddy path.
+  Recommendation: C.8.1.
+  SETTLED: C.8.1.
+
+23. [0.6]-C.9 — Tracker files & naming (ruleset §10)  [ADAPTED — VoiceBuddy
+    roadmap-<type>.txt → 1vid1ad 1vid1ad-gpt-roadmap-<type>.txt; ruleset
+    §10 C2]
+  Teaching: subdirs gpt/designTracker/, gpt/devTracker/,
+  gpt/deployTracker/ (camelCase); tracker files
+  1vid1ad-gpt-roadmap-designTracker.txt, 1vid1ad-gpt-roadmap-devTracker.txt,
+  1vid1ad-gpt-roadmap-deployTracker.txt; per-subsection writeups
+  designTracker-<X.Y>-<topic_title>.txt (snake_case topic_title); tracker
+  file structure: PART A — AI-RULESET, PART B — 1vid1ad DESIGNTRACKER;
+  dates in appendiums: ISO YYYY-MM-DD.
+  Options:
+    C.9.1  1vid1ad-prefixed naming per ruleset §10 C2.
+    C.9.2  VoiceBuddy plain naming.
+  Recommendation: C.9.1.
+  SETTLED: C.9.1.
+
+24. [0.6]-C.10 — Commit message format  [SAME — VoiceBuddy [0.6]-D1]
+  Teaching: Conventional Commits — type: subject (no scope per C.12).
+  Types: feat, fix, docs, chore, refactor, test, style, perf, ci, build,
+  revert. Imperative mood; subject ≤ 72 chars; body optional (why-not-
+  what; wrap 72); footer optional (breaking change / issue refs).
+  TOOL REALITY: the user commits via VS Code's Source Control sidebar AI
+  button — it generates a free-form message. The VS Code commit-message
+  generator accepts custom instructions
+  (github.copilot.chat.commitMessageGeneration.instructions, committed
+  in settings.json per [0.2]-E.8.1) — set a one-line instruction: "Write
+  Conventional Commits: type: imperative subject ≤72 chars, no scope".
+  Terminal -m commits use the same format by hand.
+  Options:
+    C.10.1  Conventional Commits via settings instruction.
+    C.10.2  Manual prefix after AI output.
+    C.10.3  Free-form.
+  Recommendation: C.10.1.
+  SETTLED: C.10.1.
+
+25. [0.6]-C.11 — Types set  [SAME — VoiceBuddy [0.6]-D2]
+  Teaching: feat fix docs chore refactor test style perf ci build revert.
+  WHY: standard CC set; docs covers tracker writeups (per C.9); chore
+  covers scaffolding.
+  Options:
+    C.11.1  Standard CC set.
+    C.11.2  Smaller set.
+    C.11.3  Larger set.
+  Recommendation: C.11.1.
+  SETTLED: C.11.1.
+
+26. [0.6]-C.12 — Scopes — none  [SAME — VoiceBuddy [0.6]-D3]
+  Teaching: message form is type: subject (not type(scope): subject).
+  OPTIONS compared: 10-scope list mapping to [0.4] dirs (api, services,
+  database, core, frontend/core, frontend/web, docs, gpt, deps, ci) /
+  smaller set / no scopes (chosen) / free-form.
+  WHY: scopes are optional by design; enforcing them creates friction on
+  trivial commits; the AI button's scope choice is uneven. The type
+  segment alone still gives history greppability (C.10).
+  Options:
+    C.12.1  No scopes.
+    C.12.2  10-scope list.
+    C.12.3  Smaller set.
+  Recommendation: C.12.1.
+  SETTLED: C.12.1.
+
+27. [0.6]-C.13 — Branch naming  [SAME — VoiceBuddy [0.6]-D4]
+  Teaching: no convention — solo dev, no authorized co-dev; branches are
+  private/solo until someone requests a merge; GitHub auto-generated names
+  are fine. Revisit only if a PR / merge-request workflow arises with a
+  co-dev.
+  Options:
+    C.13.1  No formal pattern.
+    C.13.2  type/short-slug.
+    C.13.3  feature/x.
+  Recommendation: C.13.1.
+  SETTLED: C.13.1.
+
+28. [0.6]-C.14 — Branch workflow  [SAME — VoiceBuddy [0.6]-D5]
+  Teaching: primary = VS Code Source Control sidebar — create/switch
+  branch → commit (AI button) → Sync/Publish Branch → GitHub PR → Squash
+  and merge on GitHub web → delete branch. Small changes: commit straight
+  to main. Terminal fallback (when the sidebar stalls or behaves
+  unexpectedly): same conventions hold — branch name, Conventional Commit
+  message, git push, squash-merge via GitHub. Commands typed by hand;
+  output tee'd to a log file (`| tee logs/git-<date>.txt`) for analysis.
+  Options:
+    C.14.1  Sidebar-first, terminal fallback.
+    C.14.2  Terminal-only.
+    C.14.3  Sidebar-only.
+  Recommendation: C.14.1.
+  SETTLED: C.14.1.
+
+29. [0.6]-C.15 — Merge strategy  [SAME — VoiceBuddy [0.6]-D6]
+  Teaching: GitHub PR squash-and-merge — branch history collapses to one
+  commit on main; branch deleted. No local merge needed (the sidebar
+  pushes; GitHub merges).
+  OPTIONS compared: squash-and-merge (chosen) / rebase-and-merge (keeps
+  every WIP commit — noisy) / merge commit (topology noise on solo) /
+  local rebase only.
+  WHY: main stays linear — one commit per shipped change; fine WIP
+  history is noise at solo scale.
+  Options:
+    C.15.1  Squash-and-merge.
+    C.15.2  Rebase-and-merge.
+    C.15.3  Merge commit.
+  Recommendation: C.15.1.
+  SETTLED: C.15.1.
+
+30. [0.6]-C.16 — AI co-authorship  [SAME — VoiceBuddy [0.6]-D7]
+  Teaching: no trailer by default. Optionally add `Assisted-by: GPT` in
+  the message box for commits where substantive AI-generated code landed.
+  Never `Co-authored-by` — the code is the user's; AI was advisory.
+  AI-usage is logged in the writeups ([0.1] rule) — the tracker is the
+  durable record.
+  OPTIONS compared: no trailer (chosen default) / Assisted-by always /
+  Co-authored-by always.
+  WHY: trailer on every commit would be noise (AI helped on almost every
+  commit); the [0.1] rule already logs AI usage in the writeups; the
+  optional Assisted-by marker lets a reader know where to look without
+  turning every commit into a disclaimer.
+  Options:
+    C.16.1  No trailer default; optional Assisted-by.
+    C.16.2  Assisted-by always.
+    C.16.3  Co-authored-by always.
+  Recommendation: C.16.1.
+  SETTLED: C.16.1.
+
+31. [0.6]-C.17 — Release tags  [SAME — VoiceBuddy [0.6]-D8]
+  Teaching: SemVer tags (v0.1.0 etc.) — not used at self-consumption.
+  Deferred; when needed — VS Code command palette `Git: Create Tag`, or
+  `git tag v0.x.0 && git push --tags`. Revisit at commercial phase.
+  Options:
+    C.17.1  Deferred.
+    C.17.2  Tags now.
+    C.17.3  Tags + changelog.
+  Recommendation: C.17.1.
+  SETTLED: C.17.1.
+
+32. [0.6]-C.18 — Repo-side git settings  [SAME — VoiceBuddy [0.6]-D9]
+  Teaching: no branch protection, no commit signing, no PR/issue
+  templates at self-consumption. Solo, self-consumption; each of these
+  adds setup friction without proportionate benefit at this stage.
+  Options:
+    C.18.1  None of them.
+    C.18.2  One on.
+    C.18.3  All.
+  Recommendation: C.18.1.
+  SETTLED: C.18.1.
+
+33. [0.6]-C.19 — Committed settings.json git entries  [SAME — VoiceBuddy
+    [0.6]-D10; [0.2]-E.8.1 settings.json committed]
+  Teaching: git.rebaseWhenSync: true — the sidebar Sync rebases (linear
+  history); github.copilot.chat.commitMessageGeneration.instructions —
+  the Conventional Commits instruction (C.10). Nothing else git-related
+  recommended.
+  WHY: shared across both machines (settings.json committed per
+  [0.2]-E.8.1) so behaviour is identical.
+  Options:
+    C.19.1  Both entries.
+    C.19.2  Not committed.
+  Recommendation: C.19.1.
+  SETTLED: C.19.1.
+
+34. [0.6]-C.20 — Terminal git config  [SAME — VoiceBuddy [0.6]-D11]
+  Teaching: core.autocrlf=false, core.quotepath=false, core.safecrlf=warn
+  (Part B); pull.rebase=true — aligns terminal git pull with the sidebar's
+  rebase-on-sync.
+  WHY: same behaviour whether git runs via sidebar or terminal.
+  Options:
+    C.20.1  Four settings.
+    C.20.2  Default.
+  Recommendation: C.20.1.
+  SETTLED: C.20.1.
+
+35. [0.6]-C.21 — Tee'd git log location  [SAME rule; repo = 1vid1ad]
+  Teaching: <repo>/logs/git-*.txt — logs/ is already git-ignored ([0.5]-
+  B.1); one place for all logs; nothing committed; easy to find.
+  OPTIONS compared: <repo>/logs/git-*.txt (chosen) / outside repo
+  (/home/abeer/dev/git-logs/) / ad-hoc.
+  WHY: logs/ already git-ignored per [0.5]; consolidation.
+  Options:
+    C.21.1  <repo>/logs/git-*.txt.
+    C.21.2  /home/abeer/dev/git-logs/.
+    C.21.3  Ad-hoc.
+  Recommendation: C.21.1.
+  SETTLED: C.21.1.
+
+--------------------------------------------------------------------------------
+PART D — 1VID1AD-SPECIFIC NEW CONVENTIONS
+--------------------------------------------------------------------------------
+
+Context (inline): VoiceBuddy's voice flow had no DB, no migrations, no URL
+layer, no download store, no per-service log naming. These decisions are
+genuinely new — no inheritance to lean on.
+
+36. [0.6]-D.1 — DB table & column naming  [NEW — VoiceBuddy had no DB]
+  Teaching: Postgres folds unquoted identifiers to lowercase; snake_case
+  is universal; SQLAlchemy + Alembic default to snake_case plural tables
+  — deviating means overriding defaults in every model. FK naming follows
+  the singular of the referenced table.
+  DECIDED: snake_case plural tables (`users`, `downloads`, `sessions`,
+  `subscriptions`, `ad_impressions`); snake_case columns (`user_id`,
+  `created_at`, `tier`); FK `<singular>_id`; PK `id`; index
+  `ix_<table>_<col>`, unique `uq_<table>_<col>`, FK `fk_<from>_<to>`.
+  Options:
+    D.1.1  Rule above.
+    D.1.2  snake_case singular tables.
+    D.1.3  camelCase.
+  Recommendation: D.1.1.
+  SETTLED: D.1.1.
+
+37. [0.6]-D.2 — Alembic migration file naming  [NEW — VoiceBuddy had no
+    migrations]
+  Teaching: Alembic autogenerates `<rev>_<slug>.py` under `versions/`;
+  slug comes from `-m "message"`. Custom ordering prefixes require manual
+  discipline and fight Alembic's rev-based chain.
+  DECIDED: Alembic default `<rev>_<slug>.py`; slug snake_case
+  (`create_users_table`, `add_tier_to_users`).
+  Options:
+    D.2.1  Alembic default; slug snake_case.
+    D.2.2  Custom 0001_<slug>_<rev>.py ordering prefix.
+    D.2.3  Defer to Phase 3.
+  Recommendation: D.2.1.
+  SETTLED: D.2.1.
+
+38. [0.6]-D.3 — URL path casing  [NEW — VoiceBuddy didn't settle URLs]
+  Teaching: REST path convention. JSON key casing is separate (D.5).
+  kebab-case paths are the most common REST style; snake_case matches
+  Python identifier conventions; camelCase is uncommon in URLs.
+  DECIDED: kebab-case paths (`/api/v1/download-jobs`,
+  `/api/v1/user-profiles`).
+  Options:
+    D.3.1  kebab-case paths.
+    D.3.2  snake_case paths.
+    D.3.3  camelCase paths.
+  Recommendation: D.3.1.
+  SETTLED: D.3.1.
+
+39. [0.6]-D.4 — URL versioning  [NEW]
+  Teaching: version prefix on the API path; header-based versioning is
+  cleaner for some clients but less visible in logs/curl and harder to
+  debug.
+  DECIDED: `/api/v1/` prefix.
+  Options:
+    D.4.1  /api/v1/ prefix.
+    D.4.2  No prefix — /api/….
+    D.4.3  Header-based.
+  Recommendation: D.4.1.
+  SETTLED: D.4.1.
+
+40. [0.6]-D.5 — JSON key casing at the Python↔TS boundary  [NEW — genuine
+    new decision: backend Python snake_case, frontend TS camelCase]
+  Teaching: four realistic options — each has real cost. This is the most
+  consequential of the 7: it determines every API type in the frontend
+  and every Pydantic response model.
+    D.5.1 — Keep snake_case in JSON on the wire; TS models use
+            snake_case directly. One source of truth; no conversion code;
+            TS style slightly off-native but consistent.
+    D.5.2 — Pydantic aliases convert to camelCase on the wire
+            (Field(alias=…) per field). TS-native JSON; alias maintenance
+            on every field.
+    D.5.3 — Codegen (ts-rs or OpenAPI → TS). Types generated from
+            Pydantic models; camelCase via codegen; extra tool to
+            maintain.
+    D.5.4 — Custom bidirectional conversion layer. Flexible; extra code
+            path; bug surface.
+  DECIDED: D.5.1 — snake_case JSON, one boundary (frontend TS types mirror
+  snake_case). Simpler than per-field aliases; no codegen until a second
+  consumer (native app) appears. Revisit at [5.4] if native app layer
+  changes the boundary.
+  Options:
+    D.5.1  snake_case in JSON; TS mirrors snake_case.
+    D.5.2  Pydantic aliases to camelCase.
+    D.5.3  Codegen.
+    D.5.4  Custom conversion layer.
+  Recommendation: D.5.1.
+  SETTLED: D.5.1.
+
+41. [0.6]-D.6 — Download file naming  [NEW — VoiceBuddy voice flow
+    produced audio at request-time; no downloads store]
+  Teaching: Files live under `data/downloads/<user_id>/` ([0.5]-B.3/B.4).
+  Filename must be unique (re-downloads possible) and parseable (source
+  traceable). OS does not auto-rename — browsers append `(1)`, filesystems
+  never do; yt-dlp does not auto-number either (`[id]` is a template
+  field; default may overwrite) — the wrapper handles collision.
+  Quality comes from yt-dlp's height/resolution field; title sanitization
+  via `--restrict-filenames` or `--windows-filenames`; title length
+  capped (exact cap TBD at Phase 1.5).
+  COLLISION LOGIC (engineer discussion): the `-[n]` rule is ~10 lines of
+  wrapper code — check `exists()`, increment `n` until free, append
+  `-[n]` before extension. Timestamp alternative (`<title>-<quality>-<ts>.<ext>`)
+  is simpler (no check) but loses re-download semantics and readability.
+  `-[n]` chosen.
+  EMERGENT OPTION: D.6.5 was assigned during discussion (was not one of
+  the pre-taught options); ruleset §11 emergent-options amendment applied
+  — "no decision can be handle-less".
+  Options:
+    D.6.1  <video_id>_<ts>.mp4 — superseded.
+    D.6.2  <title_slug>-<short>.<ext> — human-readable; sanitization
+           needed.
+    D.6.3  <video_id>.<ext> — collides on re-download.
+    D.6.4  Defer to Phase 1.5.
+    D.6.5  <youtube_title>-<vid_quality>.<ext> + collision →
+           <youtube_title>-<vid_quality>-[n].<ext>.
+  Recommendation: D.6.5.
+  SETTLED: D.6.5 — title via yt-dlp title field; quality via yt-dlp
+  height/resolution; `-[n]` appended before extension on collision;
+  sanitization via yt-dlp `--restrict-filenames` or `--windows-filenames`;
+  title length capped (exact cap TBD at Phase 1.5). Same-video/quality
+  re-download suffix per rule; skip-vs-suffix policy → Phase 1.5.
+
+42. [0.6]-D.7 — Log file naming  [NEW — [0.5]-D.2.1 deferred logs
+    structure to [0.6]/Phase 1; naming settled here]
+  Teaching: [0.5]-D.2.1 deferred logs structure to [0.6]/Phase 1 — a
+  naming rule can be settled now while rotation/per-service details stay
+  deferred. Volume unknown yet; the engineer chose per-service over flat.
+  DECIDED (engineer): D.7.2 per-service log files under `<repo>/logs/` —
+  `logs/api-YYYYMMDD.log`, `logs/queue-YYYYMMDD.log`,
+  `logs/download-YYYYMMDD.log`; further services land as their services
+  land.
+  [0.5] appendium A1 recorded the closure — [0.5]-D.2 resolved by
+  [0.6]-D.7.2.
+  Options:
+    D.7.1  Flat: logs/app-YYYYMMDD.log, logs/error-YYYYMMDD.log.
+    D.7.2  Per-service: logs/<service>-YYYYMMDD.log (api, queue, download).
+    D.7.3  Defer entirely to Phase 1.
+  Recommendation: D.7.2.
+  SETTLED: D.7.2.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new)
+================================================================================
+
+SAME — inherited verbatim from VoiceBuddy [0.6] (31 items)
+  A.1  Python identifiers — PEP 8
+  A.2  TypeScript identifiers — ecosystem standard
+  A.3  Frontend file naming — hybrid
+  A.4  Directories — lowercase/kebab-case/camelCase-gpt rule
+  A.6  Env vars rule — UPPER_SNAKE_CASE, no prefix
+  B.1  UTF-8 no BOM
+  B.2  LF everywhere
+  B.3  core.autocrlf=false + .gitattributes
+  B.4  Final newline + trim
+  B.5  4 Py / 2 TS indentation
+  B.6  Path hygiene (forward slashes; config/env; case-exact; shallow)
+  B.7  quotepath=false + safecrlf=warn
+  B.8  .editorconfig committed
+  C.1  Numbering — X.Y two levels
+  C.2  Inline tags — four tags declared here
+  C.3  Appendium format
+  C.4  CHANGES APPLIED tracker-level
+  C.5  Correspondence — corresponds, not mirrors
+  C.6  Status + Key Decisions Summary
+  C.7  Tick semantics — writeup acceptance
+  C.10  Conventional Commits via settings instruction
+  C.11  Types set — CC standard
+  C.12  No scopes
+  C.13  Branch naming — no formal pattern
+  C.14  Sidebar-first + terminal fallback
+  C.15  Squash-and-merge on GitHub PR
+  C.16  No AI trailer default; optional Assisted-by
+  C.17  Release tags deferred
+  C.18  No repo-side branch protection/signing/templates
+  C.19  settings.json git entries (rebaseWhenSync + commit-message
+        instruction)
+  C.20  Terminal git config
+  C.21  Tee'd git log location — repo = 1vid1ad (same rule)
+
+ADAPTED — VoiceBuddy value → 1vid1ad value (5 items)
+  A.5  tracker filenames: roadmap-<type>.txt → 1vid1ad-gpt-roadmap-<type>.txt;
+       writeup topic_title (snake_case, words joined with _)
+       Reason: AI-ruleset §10 C2 project-prefixed; amended to topic_title
+       during [0.6]-A consultation.
+  C.8  writeup location: /home/abeer/DevApps/VoiceBuddy/gpt/designTracker/
+       → /home/abeer/DevApps/1vid1ad/gpt/designTracker/
+       Reason: 1vid1ad project path per [0.5].
+  C.9  tracker files & naming: project-prefixed; 1vid1ad DESIGNTRACKER
+       header
+       Reason: ruleset §10 C2.
+  C.21 tee'd git logs: <repo>/logs/git-*.txt — repo = 1vid1ad
+       Reason: same rule, different repo.
+  A.6  env var values: HF_HOME/TORCH_HOME/UV_CACHE_DIR → DATABASE_URL/
+       REDIS_URL/JWT_SECRET/STRIPE_*
+       Reason: 1vid1ad's env vars are DB/auth/billing-oriented; VoiceBuddy's
+       were AI-model-oriented. Same naming rule, different values.
+
+NEW — VoiceBuddy had no equivalent; 1vid1ad decides (7 items)
+  D.1  DB table & column naming — snake_case plural tables; FK/PK/index
+       naming
+       Reason: VoiceBuddy had no DB.
+  D.2  Alembic migration file naming — default <rev>_<slug>.py
+       Reason: VoiceBuddy had no migrations.
+  D.3  URL path casing — kebab-case
+       Reason: VoiceBuddy didn't settle URLs.
+  D.4  URL versioning — /api/v1/ prefix
+       Reason: VoiceBuddy didn't settle URLs.
+  D.5  JSON key casing at the Python↔TS boundary — snake_case on the wire
+       Reason: VoiceBuddy had no equivalent multi-language data boundary
+       (its API was minimal).
+  D.6  Download file naming — <youtube_title>-<vid_quality>.<ext> +
+       collision → -[n] (settled via D.6.5)
+       Reason: VoiceBuddy voice flow produced audio at request-time; no
+       downloads store.
+  D.7  Log file naming — per-service logs/<service>-YYYYMMDD.log (settled
+       via D.7.2)
+       Reason: [0.5]-D.2.1 deferred logs structure to [0.6]/Phase 1;
+       engineer chose per-service over flat.
+
+DROPPED — VoiceBuddy had it; 1vid1ad does not (none)
+  No VoiceBuddy [0.6] items dropped — 1vid1ad's stack is a superset
+  (DB + URL + download store) plus the same naming/encoding/tracker/git
+  conventions.
+
+RULESET AMENDMENT during [0.6] (applied, find & replace)
+  §11 emergent-options rule inserted after the Recommendation bullet:
+    "Emergent options : if a decision emerges mid-discussion that was NOT
+    one of the pre-taught options, it is assigned a fresh option handle
+    (continuing the option numbering, e.g. D.6.5) and is treated
+    identically to a pre-taught option — taught, recommended, tracked. No
+    decision — confirmed, rejected, or alternative — can exist without a
+    handle."
+  Reason: engineer correction — "no decision can be handle-less"; D.6.5
+  emergent during [0.6]-D.6 consultation exposed the gap.
+
+NOTHING CONTRADICTS. Totals: 31 SAME, 5 ADAPTED, 7 NEW, 0 DROPPED.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — A.5 amendment during [0.6]-A consultation.
+  Topic in writeup filenames is `topic_title` (snake_case words joined
+  with _), not `topic`. Examples: designTracker-0.1-project_objectives.txt,
+  designTracker-0.5-data_locations_sync.txt, designTracker-0.6-conventions.txt.
+
+Note 2 — D.6.5 emergent option.
+  During [0.6]-D.6 consultation, the engineer proposed
+  <youtube_title>-<vid_quality>.<ext> + collision →
+  <youtube_title>-<vid_quality>-[n].<ext>, which was not one of the
+  pre-taught options. Per the emergent-options ruleset amendment (§11,
+  applied during this subsection): a fresh handle D.6.5 was assigned; the
+  option was taught, recommended, and settled identically to a pre-taught
+  option.
+
+Note 3 — D.7.2 chosen by engineer.
+  Per-service log naming chosen over flat. [0.5] appendium A1 recorded the
+  closure of [0.5]-D.2 via this decision.
+
+Note 4 — D.6 collision rule discussion.
+  - OS does not auto-rename (browsers append `(1)` themselves; filesystems
+    never do).
+  - yt-dlp does not auto-number (`[id]` is a template field; default may
+    overwrite). Wrapper handles collision.
+  - `-[n]` is ~10 lines of wrapper code (check exists(); increment n until
+    free; append `-[n]` before extension). Not effort-heavy.
+  - Timestamp alternative (`<title>-<quality>-<ts>.<ext>`) is simpler (no
+    check) but loses re-download semantics (every download gets a new
+    name; users can't tell re-download from new content).
+  - Sanitization still needed either way (yt-dlp --restrict-filenames or
+    --windows-filenames; title length capped — exact cap TBD at Phase 1.5).
+
+Note 5 — D.5 JSON boundary — most consequential.
+  This determines every API type in the frontend and every Pydantic
+  response model. snake_case on the wire (D.5.1) is the simplest option;
+  revisit at [5.4] if native app layer changes the boundary.
+
+Note 6 — D.7 log naming closure.
+  [0.5]-D.2.1 deferred logs structure to [0.6]/Phase 1. Naming settled
+  here (D.7.2) closes the deferral; [0.5] appendium A1 records it.
+
+Note 7 — Ruleset amendment (emergent options).
+  Engineer principle: "no decision can be handle-less — we should be able
+  to track it." Applied to §11 during [0.6]-D.6 consultation.
+
+Note 8 — VoiceBuddy [0.6] inheritance.
+  Bulk inherited (31 items SAME). 1vid1ad's stack is a superset
+  (DB + URL + download store) plus the same conventions. No VoiceBuddy
+  [0.6] items dropped.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 0. Not a pipeline component. Cited by every later subsection
+  that names a file, writes a commit, edits the tracker, or runs git.
+
+POSITION
+  Phase 0, after [0.4] (repo layout) and [0.5] (paths); before [0.7]
+  (constants & config policy) and [0.8] (appendium mechanism).
+
+PREDECESSOR
+  [0.4] (repo layout — directory tree these conventions name);
+  [0.5] (paths — absolute paths the writeup-location reference);
+  [0.2] (toolchain — VS Code as editor; settings.json committed);
+  VoiceBuddy [0.6] + ruleset (shared naming/encoding/tracker/git
+  conventions).
+
+SUCCESSOR
+  [0.7] (constants & config policy — naming of config modules);
+  [0.8] (appendium mechanism — procedure for appendiums);
+  Phases 1–5 (code lands under these conventions); devTracker (mirrors
+  the conventions in its own naming); deployTracker (clone, git config on
+  target).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.4] repo layout; [0.5] paths; [0.2] toolchain (VS
+                       Code); user's actual workflow (VS Code sidebar git,
+                       AI button, terminal fallback, tee'd logs); ruleset
+                       §3 tag declaration requirement; ruleset §7
+                       versioning; ruleset §8 closing blocks; VoiceBuddy
+                       [0.6] (shared naming/encoding/tracker/git);
+                       1vid1ad's DB/URL/download/log shape.
+Processing           : adopt language-native naming; fix frontend file
+                       naming; declare directories, tracker writeup
+                       naming, env vars; settle encoding, line endings,
+                       indentation, path hygiene; codify tracker
+                       conventions (numbering, tags, appendium,
+                       correspondence, tick, writeup location); adopt
+                       Conventional Commits (no scope), branch posture,
+                       merge strategy, AI attribution, git settings, tee'd
+                       log location; decide DB/Alembic/URL/JSON-boundary/
+                       download-filename/log-filename; apply emergent-options
+                       ruleset amendment.
+Output               : a complete conventions specification covering
+                       naming, encoding, tracker internals, git, and
+                       1vid1ad-specific data/DB/URL conventions.
+Software / libraries : none — design decision record only.
+Pipeline position    : none — Phase 0 infrastructure.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  1vid1ad is a mixed Python + TypeScript repo on two Linux machines with
+  identical paths ([0.5]), public on GitHub ([0.4]), whose git log and
+  tracker files are portfolio material. The user drives git through the
+  VS Code Source Control sidebar (commit via AI button), falls back to
+  terminal git when the sidebar stalls, and tees terminal output to logs
+  for analysis. Ruleset §3 requires inline tags be declared in [0.6].
+  Ruleset §7 needs a versioning convention. Ruleset §8 needs closing
+  blocks. The tick question — open since [0.1] — needed a settled rule.
+  1vid1ad has a DB, migrations, a URL layer, a download store, per-user
+  data subdirs — VoiceBuddy had none of those, so conventions had to be
+  added (D).
+
+Suggestions (if any)
+  Per part, small comparison set (teaching content in HOW above):
+    Part A — naming: PEP 8 / TS standard / hybrid frontend / dirs /
+      tracker filenames / env vars — all recommended as inherited
+      (A.5 amended to topic_title).
+    Part B — encoding: UTF-8 no BOM / LF / .gitattributes / newline-trim
+      / 4-2 indent / path hygiene / quotepath+safecrlf / .editorconfig —
+      all recommended as inherited.
+    Part C — tracker: X.Y numbering / four tags / appendium / CHANGES
+      APPLIED / correspondence / closing blocks / tick on writeup
+      acceptance / writeup location (1vid1ad path) / tracker files
+      (1vid1ad-prefixed) / CC via settings / types / no scopes / no branch
+      pattern / sidebar-first / squash-merge / no AI trailer / tags
+      deferred / no repo-side settings / settings.json git entries /
+      terminal git config / tee'd logs — all recommended as inherited,
+      adapted where project names differ.
+    Part D — new: DB snake_case plural / Alembic default / URL kebab /
+      /api/v1/ / JSON snake_case / download <title>-<quality> + -[n] /
+      logs per-service — engineer chose D.7.2 (per-service); D.6.5
+      emergent (assigned per §11 amendment); D.1–D.5 recommended.
+
+Recommendation
+  Adopt the chosen items. Language-native naming; hybrid frontend;
+  LF/UTF-8; path hygiene; a self-describing tracker (tags + appendium +
+  tick rule + writeup location); Conventional Commits without scopes
+  driven by the committed AI-button instruction; squash-and-merge on
+  GitHub; no AI trailer by default; tee'd git logs in <repo>/logs/;
+  snake_case DB + Alembic default + kebab URL + /api/v1/ + snake_case JSON
+  + <title>-<quality>-[n] download + per-service logs. Everything matches
+  the ecosystem defaults and the user's actual workflow.
+
+Decision + reason
+  ADOPTED — user confirmed all parts after consultation.
+  Settled content (cited by handle):
+    [0.6]-A.1  A.1.1  Python PEP 8
+    [0.6]-A.2  A.2.1  TypeScript ecosystem standard
+    [0.6]-A.3  A.3.1  Frontend hybrid
+    [0.6]-A.4  A.4.1  Directories (lowercase / kebab-case / gpt camelCase)
+    [0.6]-A.5  A.5.1 (amended)  1vid1ad-gpt-roadmap-<type>.txt;
+                        writeups designTracker-<X.Y>-<topic_title>.txt
+    [0.6]-A.6  A.6.1  env vars UPPER_SNAKE_CASE, no prefix
+    [0.6]-B.1  B.1.1  UTF-8 no BOM
+    [0.6]-B.2  B.2.1  LF
+    [0.6]-B.3  B.3.1  core.autocrlf=false + .gitattributes
+    [0.6]-B.4  B.4.1  final newline + trim
+    [0.6]-B.5  B.5.1  4 Py / 2 TS indent
+    [0.6]-B.6  B.6.1  path hygiene
+    [0.6]-B.7  B.7.1  quotepath=false + safecrlf=warn
+    [0.6]-B.8  B.8.1  .editorconfig committed
+    [0.6]-C.1  C.1.1  X.Y numbering
+    [0.6]-C.2  C.2.1  four inline tags declared here
+    [0.6]-C.3  C.3.1  appendium format
+    [0.6]-C.4  C.4.1  CHANGES APPLIED tracker-level
+    [0.6]-C.5  C.5.1  correspondence — corresponds, not mirrors
+    [0.6]-C.6  C.6.1  Status + Key Decisions Summary
+    [0.6]-C.7  C.7.1  tick on writeup acceptance
+    [0.6]-C.8  C.8.1  writeup location — 1vid1ad path
+    [0.6]-C.9  C.9.1  tracker files — 1vid1ad-prefixed
+    [0.6]-C.10 C.10.1  Conventional Commits via settings instruction
+    [0.6]-C.11 C.11.1  types — CC standard
+    [0.6]-C.12 C.12.1  no scopes
+    [0.6]-C.13 C.13.1  no formal branch pattern
+    [0.6]-C.14 C.14.1  sidebar-first + terminal fallback
+    [0.6]-C.15 C.15.1  squash-and-merge on GitHub PR
+    [0.6]-C.16 C.16.1  no AI trailer default; optional Assisted-by
+    [0.6]-C.17 C.17.1  release tags deferred
+    [0.6]-C.18 C.18.1  no repo-side settings
+    [0.6]-C.19 C.19.1  settings.json git entries
+    [0.6]-C.20 C.20.1  terminal git config
+    [0.6]-C.21 C.21.1  tee'd git logs at <repo>/logs/git-*.txt
+    [0.6]-D.1  D.1.1  DB — snake_case plural tables; snake_case columns;
+                        FK/PK/index naming
+    [0.6]-D.2  D.2.1  Alembic default <rev>_<slug>.py; slug snake_case
+    [0.6]-D.3  D.3.1  URL paths kebab-case
+    [0.6]-D.4  D.4.1  /api/v1/ prefix
+    [0.6]-D.5  D.5.1  JSON snake_case at the Python↔TS boundary
+    [0.6]-D.6  D.6.5  <youtube_title>-<vid_quality>.<ext> + collision →
+                        -[n]; sanitization via yt-dlp --restrict-filenames
+                        or --windows-filenames; title length capped (exact
+                        cap TBD at Phase 1.5)
+    [0.6]-D.7  D.7.2  per-service logs logs/<service>-YYYYMMDD.log
+                        (api, queue, download)
+  Reason: filters — ecosystem-standard, Linux-portable, portfolio-
+  legible, low per-commit friction, consistent with [0.4]/[0.5],
+  ruleset-compliant, consistent with VoiceBuddy [0.6]. The tick correction
+  and the appendium/writeup-location codification close the open items
+  from [0.1] and [0.5]. The emergent-options amendment covers the D.6.5
+  emergent decision; [0.5] appendium A1 records the D.7.2 closure.
+
+Contribution to pipeline
+  None — Phase 0 infrastructure. Index: none.
+
+Expected output
+  A conventions specification covering naming, encoding, tracker
+  internals, git workflow and settings, and 1vid1ad-specific DB/URL/
+  download/log naming — consumed by [0.7], [0.8], devTracker,
+  deployTracker, and every future code commit.
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Naming
+  Python          : PEP 8 — snake_case modules/functions/variables;
+                    PascalCase classes; UPPER_SNAKE_CASE constants;
+                    _leading private; test_*.py.
+  TypeScript      : camelCase vars/functions; PascalCase types/classes/
+                    interfaces; use-prefix hooks; UPPER_SNAKE_CASE
+                    constants; *.test.ts.
+  Frontend files  : PascalCase .tsx components (UserProfile.tsx);
+                    camelCase .ts logic + hooks (apiClient.ts,
+                    useProfile.ts); kebab-case everything else
+                    (vite.config.ts ecosystem-fixed).
+  Directories     : repo-level single lowercase words; multi-word code
+                    dirs kebab-case; Python packages snake_case if
+                    multi-word; gpt/ subdirs camelCase; no uppercase, no
+                    spaces.
+  Tracker files   : 1vid1ad-gpt-roadmap-designTracker.txt,
+                    1vid1ad-gpt-roadmap-devTracker.txt,
+                    1vid1ad-gpt-roadmap-deployTracker.txt.
+  Tracker writeups: designTracker-<X.Y>-<topic_title>.txt (snake_case
+                    topic_title — words joined with _).
+  Env vars        : UPPER_SNAKE_CASE, no project prefix (values per
+                    1vid1ad: DATABASE_URL, REDIS_URL, JWT_SECRET,
+                    STRIPE_*, etc.).
+
+Part B — Encoding / line endings / path hygiene
+  Encoding        : UTF-8, no BOM, everywhere.
+  Line endings    : LF everywhere.
+  Git enforcement : core.autocrlf=false; .gitattributes
+                    "* text=auto eol=lf".
+  Final newline   : yes; trailing whitespace trimmed.
+  Indentation     : 4 spaces Python; 2 spaces TS/JSON/YAML/MD; tab for
+                    Makefile.
+  Path hygiene    : forward slashes only; absolute paths from config/env
+                    not source; no spaces; case-exact imports; shallow
+                    nesting; avoid symlinks.
+  Extra git config: core.quotepath=false; core.safecrlf=warn.
+  .editorconfig   : committed (charset/end_of_line/final-newline/trim;
+                    [*.py] 4-space; [*.{ts,tsx,js,jsx,json,yml,yaml,md}]
+                    2-space; [Makefile] tab).
+
+Part C — Tracker & git conventions
+  Numbering       : X.Y two levels; sub-items bullets; top-down.
+  Inline tags     : (optional), (deferred), (self-standing),
+                    (decision-only) — inline, after title; declared here
+                    per ruleset §3.
+  Appendium format: per-writeup sequential A<n>; established shape;
+                    tracker cross-ref line.
+  CHANGES APPLIED : tracker-level change log.
+  Correspondence  : devTracker corresponds to designTracker — NOT
+                    mirrors; flexible; declared in both headers; tick
+                    when writeup is accepted.
+  Closing blocks  : Key Decisions Summary + Status.
+  Tick semantics  : designTracker subsection ticks when its writeup is
+                    accepted; prior Phase 0 subsections (0.1–0.5) ticked
+                    after writeup acceptance.
+  Writeup location: declared once at tracker level (header);
+                    /home/abeer/DevApps/1vid1ad/gpt/designTracker/;
+                    designTracker-<X.Y>-<topic_title>.txt.
+  Tracker files   : gpt/{designTracker,devTracker,deployTracker}/ camelCase;
+                    1vid1ad-gpt-roadmap-<type>.txt; writeups
+                    designTracker-X.Y-topic_title.txt; PART A (AI-RULESET)
+                    / PART B (1vid1ad DESIGNTRACKER); appendium dates ISO
+                    YYYY-MM-DD.
+  Commit format   : Conventional Commits — type: subject (no scope);
+                    types feat fix docs chore refactor test style perf
+                    ci build revert; imperative ≤72; optional body/footer.
+  AI button       : instruction in committed .vscode/settings.json
+                    (github.copilot.chat.commitMessageGeneration.
+                    instructions) — "Write Conventional Commits:
+                    type: imperative subject ≤72 chars, no scope".
+  Scopes          : none.
+  Branch naming   : no formal pattern (solo; auto-generated acceptable;
+                    revisit if co-dev/PR workflow arises).
+  Workflow        : sidebar-first (branch → commit → Sync/Publish →
+                    GitHub PR → Squash and merge → delete branch); small
+                    changes straight to main; terminal fallback with
+                    same conventions; tee'd logs.
+  Merge strategy  : squash-and-merge (GitHub PR); main stays linear.
+  AI co-authorship: no trailer default; optional Assisted-by: GPT for
+                    substantive AI code; never Co-authored-by; AI use
+                    logged in writeups ([0.1]).
+  Release tags    : deferred to commercial phase.
+  Repo-side       : no branch protection, no signing, no PR/issue
+                    templates at self-consumption.
+  settings.json   : git.rebaseWhenSync: true + commit-message-generation
+                    instruction.
+  Terminal config : core.autocrlf=false, core.quotepath=false,
+                    core.safecrlf=warn, pull.rebase=true.
+  Tee'd log path  : <repo>/logs/git-*.txt (logs/ git-ignored per [0.5]).
+
+Part D — 1vid1ad-specific new conventions
+  DB              : snake_case plural tables (users, downloads, sessions,
+                    subscriptions, ad_impressions); snake_case columns
+                    (user_id, created_at, tier); FK <singular>_id; PK id;
+                    index ix_<table>_<col>, unique uq_<table>_<col>,
+                    FK fk_<from>_<to>.
+  Alembic         : default <rev>_<slug>.py under versions/; slug
+                    snake_case (create_users_table, add_tier_to_users).
+  URL casing      : kebab-case paths (/api/v1/download-jobs,
+                    /api/v1/user-profiles).
+  URL versioning  : /api/v1/ prefix.
+  JSON boundary   : snake_case keys on the wire; TS models mirror
+                    snake_case; one boundary (revisit at [5.4] if native
+                    app layer changes it).
+  Download file   : <youtube_title>-<vid_quality>.<ext> + collision →
+                    <youtube_title>-<vid_quality>-[n].<ext>; sanitization
+                    via yt-dlp --restrict-filenames or --windows-filenames;
+                    title length capped (exact cap TBD at Phase 1.5);
+                    skip-vs-suffix policy for same-video/quality
+                    re-download → Phase 1.5.
+  Log file        : per-service logs/<service>-YYYYMMDD.log (api, queue,
+                    download); further services land as services land.
+
+Ruleset amendment
+  §11 emergent-options rule inserted after the Recommendation bullet —
+  "if a decision emerges mid-discussion that was NOT one of the pre-taught
+  options, it is assigned a fresh option handle (continuing the option
+  numbering, e.g. D.6.5) and is treated identically to a pre-taught option
+  — taught, recommended, tracked. No decision — confirmed, rejected, or
+  alternative — can exist without a handle."
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Constants & config policy → [0.7]
+  - Appendium mechanism (procedure) → [0.8]
+  - Per-subsection "Writeup: TBD" lines in 0.1–0.8 blocks: now redundant
+    given writeup location declared once (C.8) — leave or delete at
+    user's word.
+  - Tick [0.1]–[0.5] to [x] (writeups accepted under C.7) — pending user's
+    confirm.
+  - Title length cap for download filenames — exact number TBD at Phase 1.5.
+  - Skip-vs-suffix policy for same-video/quality re-download — Phase 1.5.
+  - Resume-vs-discard for interrupted downloads — Phase 1.5 (per [0.5]
+    appendium A1).
+  - JSON boundary revisited at [5.4] if native app layer changes it.
+  - Co-dev / PR branch-name convention — revisit if that workflow arises.
+  - Release tags — commercial phase.
+  - .github/ CI — deferred ([0.4]).
+  - Further log services — land as their services land (per D.7.2).
+
+================================================================================
+END OF designTracker-0.6 WRITEUP
+================================================================================
