@@ -523,7 +523,11 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
             anchor every downstream build decision.
     How   : TBD — settled at 0.2.
     Where : development infrastructure.
-    Appendium A1: A.4.1 -> A.4.2 (Docker deploy-time only); B.6/E.4.3 ->
+      Appendium A1: A.4.1 -> A.4.2 (Docker deploy-time only); B.6/E.4.3 ->
+                    E.4.1 (uv + pyproject + uv.lock). Collapse with
+                    VoiceBuddy on both aspects. See [0.2] writeup,
+                    appendium A1.
+      Appendium A1: A.4.1 -> A.4.2 (Docker deploy-time only); B.6/E.4.3 ->
                   E.4.1 (uv + pyproject + uv.lock). Collapse with
                   VoiceBuddy on both aspects. See [0.2] writeup,
                   appendium A1.

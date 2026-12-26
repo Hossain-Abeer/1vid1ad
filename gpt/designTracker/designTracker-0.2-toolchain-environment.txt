@@ -939,3 +939,46 @@ END APPENDIUM A1
 ================================================================================
 END OF designTracker-0.2 WRITEUP
 ================================================================================
+
+
+
+
+
+
+
+
+
+================================================================================
+APPENDIUM A2 — amends [0.2]
+================================================================================
+Appended : 2026-12-26
+Amends   : [0.2] — Toolchain, environment, language & stack (B.2 yt-dlp
+           integration mode)
+Reason   : [1.1]-C.1.1 settled --print-json as the flag-level metadata
+           capture mechanism — --dump-json implies --simulate (prints
+           JSON and does not download unless --no-simulate is also
+           given); the download invocation uses --print-json.
+           [0.2]-B.2.1's "--dump-json" was shorthand for "JSON-based
+           metadata extraction"; the flag-level resolution lives at
+           [1.1]-C.1.1.
+
+CHANGES
+
+  A2.1  B.2.1 wording — "--dump-json" → "--print-json"
+        Was : "CLI subprocess; --dump-json + progress template parsing"
+        Now : "CLI subprocess; --print-json + progress template parsing
+               (--print-json prints JSON after download; --dump-json
+               implies --simulate and would not download unless
+               --no-simulate is also given)"
+        The appendium records the flag-level resolution; the settled
+        content above is not rewritten ([0.7]-D.7). The flag-level
+        resolution is detailed at [1.1]-C.1.1.
+
+================================================================================
+END APPENDIUM A2
+================================================================================
+
+
+================================================================================
+END OF designTracker-0.2 WRITEUP
+================================================================================
