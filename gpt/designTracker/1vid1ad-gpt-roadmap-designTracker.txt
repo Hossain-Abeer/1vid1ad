@@ -483,7 +483,7 @@ TRACKER FILES
 PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
 ================================================================================
 
-[ ] 0.1  PROJECT OBJECTIVES (RE-CLARIFIED)
+[x] 0.1  PROJECT OBJECTIVES (RE-CLARIFIED)
     What  : Re-state 1vid1ad identity, objectives, deliverables,
             commercialization plan, AI-usage rules.
     Why   : Anchor for every downstream decision.
@@ -502,14 +502,14 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
                   VoiceBuddy on both aspects. See [0.2] writeup,
                   appendium A1.
 
-[ ] 0.3  MACHINES INVOLVED
+[x] 0.3  MACHINES INVOLVED
     What  : Roles and relevant specs of the devices involved (dev machines,
             eventual host / target server).
     Why   : Portability & deployment topology.
     How   : TBD — settled at 0.3.
     Where : deployment topology.
 
-[ ] 0.4  REPO LAYOUT
+[x] 0.4  REPO LAYOUT
     What  : Directory/file structure, .gitignore, portfolio-mirror note.
     Why   : Consistent structure across machines; repo doubles as portfolio.
     How   : TBD — settled at 0.4.
@@ -525,19 +525,19 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
                   structure closed ([0.6]-D.7.2); D.6 deferral updated.
                   See [0.5] writeup, appendium A1.
 
-[ ] 0.6  CONVENTIONS
+[x] 0.6  CONVENTIONS
     What  : Naming, paths, numbering, encoding; declaration of inline tags.
     Why   : Consistent readability, tooling, and review.
     How   : TBD — settled at 0.6.
     Where : meta-conventions.
 
-[ ] 0.7  CONSTANTS & CONFIG POLICY
+[x] 0.7  CONSTANTS & CONFIG POLICY
     What  : Centralization of constants; no magic numbers; amendment evidence.
     Why   : Reproducibility and traceability.
     How   : TBD — settled at 0.7.
     Where : configuration layer.
 
-[ ] 0.8  APPENDIUM MECHANISM
+[x] 0.8  APPENDIUM MECHANISM
     What  : Where later decision-changes are logged and back-referenced.
     Why   : Trackers must stay synchronized as decisions evolve.
     How   : TBD — settled at 0.8.

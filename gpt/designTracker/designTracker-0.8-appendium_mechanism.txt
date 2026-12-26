@@ -1,0 +1,766 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[0.8] APPENDIUM MECHANISM
+================================================================================
+File     : designTracker-0.8-appendium_mechanism.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [0.8]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The procedure and rules of the appendium mechanism — how later decision-
+  changes are logged, where, by whom, when, and how they are back-referenced
+  to their origin subsection. Fully inherited from VoiceBuddy [0.8] — the
+  mechanism is project-agnostic by nature (governed by the same ruleset
+  §2/§4/§10, the same format [0.6]-C.3, the same amendment rule [0.7]-D.6,
+  the same boundary with CHANGES APPLIED). Only worked examples and practice
+  history adapt to 1vid1ad's actual record.
+
+SCOPE
+  Includes: triggers (and non-triggers); sequence and placement; ownership;
+  initiation; cross-tracker mirroring; retirement procedure; deferral
+  hygiene; machine-fact vs project-applicability; version-bump rule; the
+  boundary between appendium and CHANGES APPLIED; what an appendium does
+  NOT do; practice history.
+  Excludes: the appendium FORMAT and field set ([0.6]-C.3); numbering
+  scheme A<n> ([0.6]-C.3); tracker cross-ref line shape ([0.6]-C.3);
+  writeup location ([0.6]-C.8); date format ([0.6]-C.9); constants
+  amendment rule specifics ([0.7]-D.6). [0.8] settles the PROCEDURE, not
+  the format — the format was already in use and codified at [0.6]-C.3.
+
+QUESTION
+  When a decision recorded in a writeup changes later — value changed,
+  superseded, retired, corrected — how is that change logged, by whom,
+  where does the appendium go, and how is the origin subsection
+  back-referenced?
+
+SETTLED FORM
+  Appendiums are per-writeup, sequential A<n>, appended at the bottom of
+  the owning subsection's writeup after the END block. Triggers: decision
+  change · correction · retirement · constant value-change/rename/removal ·
+  structural insertion of a subsection. Non-triggers: new constant · new
+  writeup · clarity-only text edits · new subsection appended (not
+  inserted). Initiation follows the standard writeup protocol (teach →
+  prompt → summary → wait → write). Cross-tracker mirror: an update in
+  one tracker is mirrored in the other as an appendium under the relevant
+  subsection (ruleset §2) — deferred until devTracker exists. Retirement:
+  superseded items are retired via appendium under the subsection that
+  OWNED them (or, for a brief-only item, the one that made it irrelevant).
+  Version bump (CHANGES APPLIED) on structural change only — appendiums
+  do not bump the version. Appendium and CHANGES APPLIED are distinct
+  mechanisms: writeup-level vs tracker-level. Appendiums do not rewrite
+  Settled Content, do not create a subsection, do not touch the Key
+  Decisions Summary, and do not duplicate (multiple CHANGES items allowed
+  as A<n>.1, A<n>.2). 1vid1ad practice history at [0.8] time: 2 appendiums
+  ([0.2] A1, [0.5] A1).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  The appendium mechanism is already in use — [0.2] A1 and [0.5] A1 have
+  been appended through the project. Ruleset §4 requires [0.8] to cover
+  "how and where later decision-changes are logged and back-referenced".
+  Without the PROCEDURE settled, each new appendium would improvise: when
+  it is warranted, whose writeup it lands in, what counts as a trigger,
+  whether it bumps the version, how the cross-tracker mirror works. The
+  mechanism has been applied consistently by practice — [0.8] formalises
+  the practice so future subsections (Phases 1–5) continue in the same
+  shape. VoiceBuddy [0.8] settled the same procedure for the same
+  ruleset; 1vid1ad inherits verbatim.
+
+OBJECTIVE TIE
+  [0.1]-D.2  public portfolio repo — an audit trail over design decisions
+             is what makes a durable, reviewable design record
+  [0.1]-D.3  trackers = AI-usage record — the appendium trail is part of
+             that record
+  [0.1]-D.1  v1 deliverable set — design record underpins the deliverable
+  [0.6]-C.3  appendium format — the format this procedure uses
+  [0.6]-C.4  CHANGES APPLIED — the other record mechanism
+  [0.7]-D.6  constant amendment rule — a specific trigger (T4)
+
+IF UNDECIDED
+  Appendiums might be over- or under-used; ownership ambiguous when a
+  later decision supersedes an earlier one; version bumps applied to the
+  wrong layer; the mirror rule unexercised and unclarified.
+
+FILTERS
+  F1  auditability — every change traceable to a record
+  F2  low friction — the mechanism is lightweight for a solo project
+  F3  clarity — owning subsection unambiguous
+  F4  consistency with what has already been practiced
+  F5  consistency with VoiceBuddy [0.8] where the shared ruleset applies
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): VoiceBuddy [0.8] settled the
+appendium procedure for the same ruleset §2/§4/§10 and the same writeup
+format ([0.6]-C.3, itself inherited). 1vid1ad inherits the procedure
+verbatim (SAME); adapts only worked examples and practice history
+(ADAPTED); no procedural item is new; no procedural item is dropped. Each
+item below is tagged SAME / ADAPTED with the reason inline.
+
+--------------------------------------------------------------------------------
+PART A — TRIGGERS & NON-TRIGGERS
+--------------------------------------------------------------------------------
+
+1. [0.8]-A.1 — Triggers T1–T5  [SAME — inherit VoiceBuddy [0.8]]
+  Teaching: an appendium is warranted when a RECORDED DECISION changes or
+  an earlier item is retired:
+    T1 — DECISION CHANGE: a settled decision in a subsection is reversed,
+         replaced, or materially altered.
+    T2 — CORRECTION: a factual or wording error in an earlier writeup is
+         corrected.
+    T3 — RETIREMENT: an item from the brief or from a previous subsection
+         is superseded by a later decision (ruleset §2 retirement rule).
+    T4 — CONSTANT AMENDMENT: a constant's value changes, is renamed, or
+         is removed ([0.7]-D.6).
+    T5 — STRUCTURAL INSERTION: a new subsection is inserted into the
+         tracker, or a subsection's position/number changes, affecting
+         the affected writeup's record.
+  WHY: five categories cover every case where a recorded decision has
+  moved; the mechanism exists so those movements leave an audit trail.
+  Options:
+    A.1.1  T1–T5 as above.
+    A.1.2  Fewer triggers (merge correction into decision change).
+    A.1.3  More triggers.
+  Recommendation: A.1.1.
+  SETTLED: A.1.1.
+  ADAPTED WORKED EXAMPLES (1vid1ad):
+    T1 — [0.2] A1 (Docker posture A.4.1→A.4.2; B.6/E.4.3→E.4.1 — uv
+         collapse)
+    T1 — [0.5] A1 (temp refined; D.2 closed; D.6 deferral updated)
+    T3 — Windows paths retired via [0.3]-C.3.1 (inherited from VoiceBuddy
+         A2) — NOT via a 1vid1ad appendium (see Part C, adapted)
+
+2. [0.8]-A.2 — Non-triggers N1–N4  [SAME — inherit VoiceBuddy [0.8]]
+  Teaching: no appendium required:
+    N1 — A NEW CONSTANT is introduced — recorded in the subsection's own
+         writeup Settled Content ([0.7]-D.6).
+    N2 — A NEW WRITEUP is created — normal subsection production.
+    N3 — CLARITY-ONLY edits to prose that do not change a decision
+         (typo fixes, rewording) — git history captures them.
+    N4 — A new subsection is APPENDED to a tracker (not inserted) — no
+         existing writeup is affected.
+  WHY: the mechanism must not be over-used — a new constant is not a
+  change to an earlier decision; a new writeup is not an amendment.
+  Options:
+    A.2.1  N1–N4 as above.
+    A.2.2  Fewer non-triggers (appendium on every constant).
+    A.2.3  More non-triggers.
+  Recommendation: A.2.1.
+  SETTLED: A.2.1.
+
+--------------------------------------------------------------------------------
+PART B — SEQUENCE, PLACEMENT, OWNERSHIP, INITIATION
+--------------------------------------------------------------------------------
+
+3. [0.8]-B.1 — Sequence & placement  [SAME — inherit VoiceBuddy [0.8]]
+  Teaching:
+    - Numbered sequentially per writeup: A1, A2, A3 … — never renumbered
+      once assigned ([0.6]-C.3).
+    - Appended at the BOTTOM of the owning writeup, after the END block
+      of that writeup — never inserted in the middle ([0.6]-C.3).
+    - Never edited after the fact — a later change to an appendium itself
+      creates a new appendium that amends the earlier one (rare).
+    - Order of appendiums in a writeup = chronological order of creation.
+  WHY: chronology is the audit trail; bottom-append is the natural
+  reading order; never-edited keeps the record honest.
+  Options:
+    B.1.1  As above.
+    B.1.2  Renumber on edit.
+    B.1.3  Insert in place.
+  Recommendation: B.1.1.
+  SETTLED: B.1.1.
+
+4. [0.8]-B.2 — Ownership  [SAME — inherit VoiceBuddy [0.8]]
+  Teaching: the owning subsection is the one that ORIGINALLY recorded the
+  decision being changed.
+    - If subsection X settled value V, and subsection Y later changes it
+      — the appendium goes in writeup X (its owner), with Reason naming
+      Y as the superseding decision. The tracker cross-ref line sits
+      under subsection X.
+    - A constant's owning subsection = the subsection that introduced it
+      ([0.7]-D.6). A later value change goes there.
+    - A retired brief-only item (never owned by a subsection) — the
+      appendium lands under the subsection that MADE it irrelevant
+      (ruleset §2 retirement rule).
+  WHY: ownership clarity — a later reader finds the change record where
+  the original decision lives, not scattered.
+  Options:
+    B.2.1  As above.
+    B.2.2  Appendium in the superseding subsection.
+    B.2.3  Appendium in both.
+  Recommendation: B.2.1.
+  SETTLED: B.2.1.
+
+5. [0.8]-B.3 — Initiation  [SAME — inherit VoiceBuddy [0.8]]
+  Teaching: an appendium follows the same writeup protocol as a normal
+  subsection:
+    1. The engineer surfaces a change (or the AI proposes one when a
+       later decision has invalidated an earlier one — consultation).
+    2. TEACH / PROMPT — if the change needs discussion, the same teach
+       → prompt → decisions-list flow applies (in miniature — a
+       one-line prompt is often enough).
+    3. WAIT — the AI does not write the appendium without the engineer's
+       explicit instruction.
+    4. WRITE — the appendium is written per [0.6]-C.3 format into the
+       owning writeup; the tracker cross-ref line is added.
+    5. The change becomes part of the design record.
+  WHY: same protocol as normal subsections — the AI never writes without
+  consent; the engineer retains ownership.
+  Options:
+    B.3.1  Same writeup protocol.
+    B.3.2  AI writes at its discretion.
+    B.3.3  Engineer writes all appendiums by hand.
+  Recommendation: B.3.1.
+  SETTLED: B.3.1.
+
+--------------------------------------------------------------------------------
+PART C — CROSS-TRACKER MIRROR, RETIREMENT, DEFERRAL HYGIENE, MACHINE-FACT
+--------------------------------------------------------------------------------
+
+6. [0.8]-C.1 — Cross-tracker mirroring  [SAME — inherit VoiceBuddy [0.8];
+    ruleset §2]
+  Teaching: ruleset §2 — any update in either tracker (new subsection,
+  decision change, correction) is mirrored in the other tracker as an
+  appendium under the relevant subsection. Both trackers stay updated in
+  correspondence.
+    - In practice: devTracker does not yet exist. The mirror rule applies
+      once devTracker exists and a designTracker change affects a
+      devTracker step, or vice versa.
+    - The mirror is an appendium in the OTHER tracker's corresponding
+      subsection — not a rewrite of its settled content.
+    - No mapping table is kept ([0.6]-C.5 — correspondence, not mirror);
+      the relevant subsection is identified by title/topic — flexibility
+      is deliberate.
+  WHY: the two trackers stay in correspondence; neither silently drifts.
+  Options:
+    C.1.1  As above; deferred until devTracker exists.
+    C.1.2  Mirror now (no devTracker yet).
+    C.1.3  No mirror.
+  Recommendation: C.1.1.
+  SETTLED: C.1.1.
+  STATE (1vid1ad): devTracker not yet generated; mirror rule deferred
+  until then — same state as VoiceBuddy at [0.8].
+
+7. [0.8]-C.2 — Retirement procedure  [SAME — inherit VoiceBuddy [0.8];
+    ruleset §2 retirement rule]
+  Teaching: a superseded item is retired, not silently dropped (ruleset
+  §2):
+    - The retirement is recorded as an appendium under the subsection
+      that owned it (or, for a brief-only item, under the subsection that
+      made it irrelevant).
+    - Fields: Appended (date), Amends (subsection), Reason ("superseded
+      by <subsection/title>"), CHANGES (what is retired + effect).
+    - The superseded item stays in place — commented or noted as retired
+      — never deleted from the record.
+  WHY: the audit trail must not lose the fact that something was once
+  decided and later retired.
+  Options:
+    C.2.1  Retirement via appendium; item stays.
+    C.2.2  Silent deletion.
+    C.2.3  Commented-out item without appendium.
+  Recommendation: C.2.1.
+  SETTLED: C.2.1.
+  ADAPTED WORKED EXAMPLE (1vid1ad): the retirement of the brief-carried
+  Windows paths (VoiceBuddy's 0.3 A2) is INHERITED via [0.3]-C.3.1
+  (which inherited VoiceBuddy's 0.3 + appendiums A2–A5 verbatim) — NOT
+  via a 1vid1ad appendium. 1vid1ad had no brief-carried Windows-path
+  requirement to retire; the inheritance already carries the retired
+  state. The retirement procedure still applies to any 1vid1ad brief
+  item (or prior-subsection item) that a later decision supersedes.
+
+8. [0.8]-C.3 — Deferral hygiene  [SAME — inherit VoiceBuddy [0.8];
+    ruleset §2]
+  Teaching: ruleset §2 — a deferred item carried to another subsection is
+  RE-EVALUATED at the receiving subsection against decisions made since
+  the deferral — retired if superseded, otherwise decided. Verbatim
+  carry-forward is a violation.
+    - If a deferred item is found superseded at the receiving subsection
+      → retirement via appendium at the receiving subsection's writeup
+      (or the owning one — per Ownership rule B.2).
+  WHY: prevents stale deferrals from leaking forward.
+  Options:
+    C.3.1  Re-evaluate at receiving subsection.
+    C.3.2  Verbatim carry-forward.
+    C.3.3  Re-decide at the end only.
+  Recommendation: C.3.1.
+  SETTLED: C.3.1.
+
+9. [0.8]-C.4 — Machine-fact vs project-applicability  [SAME — inherit
+    VoiceBuddy [0.8]; ruleset §2]
+  Teaching: ruleset §2 — the machines' OS inventory is a spec fact
+  ([0.3]); whether an OS participates in the project is a
+  project-applicability question ([0.2]/[0.3]). Do not let spec facts
+  pull non-applicable paths into a decision.
+  APPLIED IN PRACTICE (1vid1ad): Windows exists on both machines (spec
+  fact — [0.3]-A.6.1) but is not used for 1vid1ad (project applicability
+  — [0.3]-C.3.1 inherits VoiceBuddy's retired-Windows posture; Linux-only
+  paths per [0.2]-A.3.1).
+  WHY: spec facts and project applicability are different questions —
+  keeping them separate avoids pulling non-applicable paths into a
+  decision.
+  Options:
+    C.4.1  As above.
+    C.4.2  Spec facts force decisions.
+  Recommendation: C.4.1.
+  SETTLED: C.4.1.
+
+--------------------------------------------------------------------------------
+PART D — VERSION BUMP, WHAT APPENDIUM DOES NOT DO, PRACTICE HISTORY
+--------------------------------------------------------------------------------
+
+10. [0.8]-D.1 — Version bump boundary — CHANGES APPLIED vs appendium
+    [SAME — inherit VoiceBuddy [0.8]; [0.6]-C.4 / C.3]
+  Teaching: two distinct mechanisms:
+    CHANGES APPLIED — tracker-level, versioned (v1.0, v1.1 …) — records
+      structural changes to the TRACKER: new subsection inserted, phase
+      renumbering, tracker filename change, retitling.
+    Appendium — writeup-level, per-subsection, numbered A<n> — records
+      changes to a SUBSECTION'S DECISION.
+  Rules:
+    - An appendium does NOT bump the tracker version. The version
+      changes only on structural change.
+    - A structural change (e.g. a new subsection inserted, phase
+      restructure) bumps CHANGES APPLIED; appendiums may be added to
+      affected writeups if their decisions were affected.
+    - Never conflate: appendium is a design-change record; CHANGES
+      APPLIED is a tracker-shape record.
+  Options:
+    D.1.1  As above.
+    D.1.2  Appendium bumps version.
+    D.1.3  CHANGES APPLIED on every decision change.
+  Recommendation: D.1.1.
+  SETTLED: D.1.1.
+  ADAPTED RECORD (1vid1ad): ruleset amendments (terminology re-issue-vs-
+  amendment; §11 emergent options; §12 file-update method; §4 C1/C2/C3;
+  §10 C2) are tracked via CHANGES APPLIED (v1.1) — NOT via appendiums.
+  This follows the boundary correctly: ruleset changes are tracker-level
+  structural changes; design changes within subsections are appendiums.
+
+11. [0.8]-D.2 — What an appendium does NOT do  [SAME — inherit VoiceBuddy
+    [0.8]; [0.7]-D.7]
+  Teaching:
+    - Does NOT rewrite the writeup's Settled Content — that remains the
+      record as originally written ([0.7]-D.7). The appendium is an
+      audit trail layered on top.
+    - Does NOT create a new subsection — it amends an existing one.
+    - Does NOT touch the tracker's Key Decisions Summary — the summary
+      is a fast reference; a superseded item there would be updated only
+      if the summary itself is wrong (a rare clarity edit).
+    - Does NOT duplicate itself — one appendium per change event; if two
+      changes are made in one event, they can be one appendium with
+      multiple CHANGES items (A<n>.1, A<n>.2).
+  WHY: keeps the record stable + honest; the appendium is layered, not
+  transformative.
+  Options:
+    D.2.1  As above.
+    D.2.2  Appendium rewrites Settled Content.
+    D.2.3  Appendium creates a subsection.
+  Recommendation: D.2.1.
+  SETTLED: D.2.1.
+
+12. [0.8]-D.3 — Practice history  [ADAPTED — 1vid1ad practice at [0.8]
+    time]
+  Teaching: what has actually been appended in 1vid1ad so far:
+    [0.2] A1 — amends [0.2] — Docker posture A.4.1→A.4.2 (deploy-time
+      only); B.6/E.4.3→E.4.1 (uv collapse with VoiceBuddy)
+    [0.5] A1 — amends [0.5] — B.2/B.7 temp refined (per-user/per-job);
+      D.2 logs structure closed ([0.6]-D.7.2); D.6 deferral updated
+  vs VoiceBuddy's 6 at its [0.8] time (0.2 A1/A2, 0.3 A2, 0.4 A1/A2,
+  0.5 A1). 1vid1ad's subsections required fewer amendments because the
+  bulk was inherited via [0.3]-C.3.1 (VoiceBuddy [0.3] + A2–A5 verbatim)
+  and the collapse to VoiceBuddy on two aspects ([0.2] A1).
+  Options:
+    D.3.1  Record 1vid1ad's actual practice (2 appendiums).
+    D.3.2  Copy VoiceBuddy's practice history verbatim.
+  Recommendation: D.3.1.
+  SETTLED: D.3.1.
+  ALSO NOTED:
+    - Inherited-retirement posture: Windows paths retired via [0.3]-C.3.1
+      inheritance, not via a 1vid1ad appendium (see C.2 adapted example).
+    - Ruleset amendment trail: v1.1 CHANGES APPLIED entries (R1–R5) —
+      tracked via CHANGES APPLIED, not appendiums (see D.1 adapted
+      record).
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+SAME — inherited verbatim from VoiceBuddy [0.8] (~14 procedure items)
+  A.1   Triggers T1–T5 (decision change, correction, retirement,
+        constant amendment, structural insertion)
+  A.2   Non-triggers N1–N4 (new constant, new writeup, clarity-only
+        edit, new subsection appended)
+  B.1   Sequence & placement (per-writeup sequential A<n>; bottom after
+        END block; never edited; chronological)
+  B.2   Ownership (the subsection that originally recorded the decision;
+        constants → the one that introduced them; brief-only retired
+        item → the one that made it irrelevant)
+  B.3   Initiation (same writeup protocol — teach → prompt → wait →
+        write; AI never writes on its own initiative)
+  C.1   Cross-tracker mirror (ruleset §2; appendium under relevant
+        subsection; no mapping table; deferred until devTracker exists)
+  C.2   Retirement procedure (appendium under owning subsection; item
+        stays, noted as retired, never deleted)
+  C.3   Deferral hygiene (re-evaluation at receiving subsection;
+        verbatim carry-forward is a violation)
+  C.4   Machine-fact vs project-applicability (ruleset §2)
+  D.1   Version bump boundary (CHANGES APPLIED tracker-level;
+        appendium writeup-level; appendium does NOT bump version)
+  D.2   What an appendium does NOT do (no rewrite of Settled Content;
+        no new subsection; no Key Decisions Summary touch; no
+        duplication)
+  —     Format reference ([0.6]-C.3, already codified)
+  —     Constant amendment rule reference ([0.7]-D.6, already codified)
+  —     Mirror deferred state (devTracker not yet generated in either)
+
+ADAPTED — same rule, different value/example (~6 items)
+  D.3   Practice history count — 6 appendiums (VoiceBuddy) → 2
+        appendiums ([0.2] A1, [0.5] A1 — 1vid1ad)
+        Reason: 1vid1ad subsections required fewer amendments — bulk
+        inherited via [0.3]-C.3.1 and collapse at [0.2] A1.
+  C.2   Retirement worked example — VoiceBuddy 0.3 A2 (Windows paths
+        retired via appendium) → 1vid1ad Windows paths retired via
+        inheritance ([0.3]-C.3.1 inherits VoiceBuddy A2 verbatim) —
+        no 1vid1ad appendium
+        Reason: 1vid1ad inherited the retired state; had no brief-
+        carried Windows-path requirement to retire.
+  D.1   Ruleset amendment trail — VoiceBuddy (ruleset stable pre-[0.8])
+        → 1vid1ad v1.1 CHANGES APPLIED entries (R1–R5: terminology,
+        §11 emergent options, §12 file-update method, §4 C1/C2/C3,
+        §10 C2) — tracked via CHANGES APPLIED, not appendiums
+        Reason: 1vid1ad's ruleset needed those fixes; the boundary
+        (appendium = design change; CHANGES APPLIED = tracker shape) is
+        inherited verbatim and applied.
+  (—)   Presentation method — VoiceBuddy (practice) → 1vid1ad ruleset
+        §12 codified (writeup updates as appendium block; tracker
+        updates as find & replace in two separate fenced blocks)
+        Reason: 1vid1ad ruleset codified presentation; procedure
+        unchanged.
+  (—)   Appendium count baseline for "practice history" section
+        Reason: same procedure codifies fewer instances.
+  (—)   T4 example — none yet applied in either project
+        Reason: no constant amendment has happened yet.
+
+NEW — 1vid1ad-specific worked examples (~3 items; none procedural)
+  —     Actual 2 appendium instances ([0.2] A1, [0.5] A1)
+  —     Actual v1.1 CHANGES APPLIED entries (R1–R5)
+  —     Inheritance-as-retirement posture (Windows, uv, deploy-only
+        Docker — all inherited retired via [0.3]-C.3.1 / [0.2] A1,
+        not via 1vid1ad appendiums)
+
+DROPPED — none
+  No [0.8] procedure item is dropped. Every procedural element
+  inherits.
+
+NOTHING CONTRADICTS. Totals: ~14 SAME (procedure), ~6 ADAPTED
+(values/examples), ~3 NEW (worked examples), 0 DROPPED.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — Full inheritance of the procedure.
+  The appendium procedure is project-agnostic — governed by the same
+  ruleset §2/§4/§10, the same format ([0.6]-C.3, inherited), the same
+  amendment rule ([0.7]-D.6, inherited), the same boundary with CHANGES
+  APPLIED. 1vid1ad inherits verbatim; only worked examples and practice
+  history adapt.
+
+Note 2 — Practice history at [0.8] time: 2 appendiums.
+  [0.2] A1 — Docker posture A.4.1→A.4.2; B.6/E.4.3→E.4.1 (uv collapse
+    with VoiceBuddy).
+  [0.5] A1 — temp refined (per-user/per-job); D.2 closed ([0.6]-D.7.2);
+    D.6 deferral updated.
+  VoiceBuddy had 6 at its [0.8] time — 1vid1ad's subsections required
+  fewer amendments because the bulk was inherited via [0.3]-C.3.1 and
+  the collapse at [0.2] A1.
+
+Note 3 — Retirement worked example: inheritance, not appendium.
+  Windows paths (VoiceBuddy's 0.3 A2) — inherited retired via [0.3]-
+  C.3.1. 1vid1ad had no brief-carried Windows-path requirement; the
+  inheritance already carries the retired state. The retirement
+  procedure still applies to any future 1vid1ad brief/prior-subsection
+  item superseded by a later decision.
+
+Note 4 — Ruleset amendments via CHANGES APPLIED (not appendiums).
+  Ruleset changes (terminology; §11 emergent options; §12 file-update
+  method; §4 C1/C2/C3; §10 C2) tracked via CHANGES APPLIED v1.1.
+  Follows the boundary correctly — ruleset changes are tracker-level
+  structural changes; design changes within subsections are appendiums.
+
+Note 5 — Presentation method (§12) is presentation, not procedure.
+  1vid1ad's ruleset §12 codifies how updates are presented (writeup
+  appendium block; tracker find & replace in two separate fenced
+  blocks). This is presentation-layer — the appendium procedure itself
+  is unchanged.
+
+Note 6 — New appendiums so far: [0.6] ruleset amendment (emergent
+options rule) — tracked via CHANGES APPLIED, not a new appendium.
+Per [0.8]-D.1 boundary.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 0. Not a pipeline component. This subsection governs the
+  maintenance mechanism for the entire designTracker.
+
+POSITION
+  Phase 0, after [0.6] (conventions — appendium format) and [0.7]
+  (constants — amendment evidence references the appendium); last
+  fixed Phase 0 subsection per ruleset §4.
+
+PREDECESSOR
+  [0.6]-C.3 (appendium format), C.4 (CHANGES APPLIED), C.8 (writeup
+  location), C.9 (date format); [0.7]-D.6 (constant amendment rule);
+  ruleset §2 (retirement rule, deferral hygiene, mirror rule, machine-
+  fact vs project-applicability); VoiceBuddy [0.8] (shared procedure).
+
+SUCCESSOR
+  Every future subsection — any later decision change uses this
+  mechanism. devTracker — mirroring once it exists. Phases 1–5 design —
+  amendments happen via appendiums. deployTracker — amendments if a
+  deployment decision contradicts a design decision.
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : the appendium practice so far ([0.2] A1, [0.5] A1);
+                       ruleset §2 (mirror, retirement, deferral hygiene,
+                       machine-fact); [0.6]-C.3/C.4 (format and CHANGES
+                       APPLIED); [0.7]-D.6 (constant amendment rule);
+                       VoiceBuddy [0.8] (shared procedure).
+Processing           : formalise triggers and non-triggers; sequence and
+                       placement; ownership; initiation protocol; cross-
+                       tracker mirroring; retirement procedure; deferral
+                       hygiene; version-bump rule; the boundary between
+                       appendium and CHANGES APPLIED; practice history.
+Output               : the appendium PROCEDURE — a complete specification
+                       of when, where, how, and by whom appendiums are
+                       produced.
+Software / libraries : none — design decision record only.
+Pipeline position    : none — Phase 0 maintenance mechanism.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  The appendium mechanism is already in active use ([0.2] A1, [0.5] A1).
+  Ruleset §4 requires [0.8] to cover "how and where later decision-
+  changes are logged and back-referenced". What exists: the appendium
+  FORMAT ([0.6]-C.3), numbering (A<n>), tracker cross-ref shape, date
+  format (C.9), and specific amendment rules for constants ([0.7]-D.6).
+  What does not exist as codified procedure: triggers, non-triggers,
+  ownership resolution, initiation protocol, cross-tracker mirror
+  specifics, retirement procedure, deferral hygiene, version-bump
+  boundary. VoiceBuddy [0.8] settled the same procedure for the same
+  ruleset; 1vid1ad inherits verbatim.
+
+Suggestions (if any)
+  Part A — triggers:
+    T1–T5 (chosen); alternative fewer/more.
+  Part A — non-triggers:
+    N1–N4 (chosen); alternative fewer/more.
+  Part B — sequence:
+    per-writeup sequential A<n>, bottom-append, never-edited (chosen).
+  Part B — ownership:
+    the subsection that originally recorded the decision (chosen).
+  Part B — initiation:
+    same writeup protocol (chosen).
+  Part C — mirror:
+    ruleset §2 (chosen); deferred until devTracker exists.
+  Part C — retirement:
+    appendium under owning subsection; item stays (chosen).
+  Part C — deferral hygiene:
+    re-evaluation at receiving subsection (chosen).
+  Part C — machine-fact vs project-applicability:
+    ruleset §2 (chosen).
+  Part D — version bump boundary:
+    appendium does NOT bump version; CHANGES APPLIED only on
+    structural change (chosen).
+  Part D — what appendium does NOT do:
+    no rewrite; no new subsection; no summary touch; no duplication
+    (chosen).
+  Part D — practice history:
+    record 1vid1ad's 2 appendiums (chosen).
+
+Recommendation
+  Adopt the chosen items. The procedure formalises what has been the
+  practice: appendiums are lightweight, sequential, owned by the
+  original subsection, and appended (never edited in place); they are
+  the design-change record layered over the writeup, not a rewrite of
+  it; CHANGES APPLIED remains the separate tracker-level version log.
+  Cross-tracker mirror is deferred until devTracker exists; retirement
+  and deferral hygiene follow ruleset §2.
+
+Decision + reason
+  ADOPTED — user confirmed Parts A–D after consultation. The procedure
+  is fully inherited from VoiceBuddy [0.8]; only worked examples and
+  practice history adapt to 1vid1ad's actual record.
+  Settled content (cited by handle):
+    [0.8]-A.1  A.1.1  triggers T1–T5
+    [0.8]-A.2  A.2.1  non-triggers N1–N4
+    [0.8]-B.1  B.1.1  sequence & placement
+    [0.8]-B.2  B.2.1  ownership
+    [0.8]-B.3  B.3.1  initiation
+    [0.8]-C.1  C.1.1  cross-tracker mirror (deferred until devTracker)
+    [0.8]-C.2  C.2.1  retirement procedure (worked example adapted:
+                        Windows paths via inheritance)
+    [0.8]-C.3  C.3.1  deferral hygiene
+    [0.8]-C.4  C.4.1  machine-fact vs project-applicability
+    [0.8]-D.1  D.1.1  version bump boundary
+    [0.8]-D.2  D.2.1  what appendium does NOT do
+    [0.8]-D.3  D.3.1  practice history — 1vid1ad's 2 appendiums
+  Reason: filters — auditability, low friction, ownership clarity,
+  consistency with practice, consistency with VoiceBuddy [0.8] where
+  the shared ruleset applies.
+
+Contribution to pipeline
+  None — Phase 0 maintenance mechanism. Index: none.
+
+Expected output
+  The appendium procedure — five triggers, four non-triggers, sequence
+  and placement, ownership resolution, initiation protocol, mirror
+  rule, retirement procedure, deferral hygiene, machine-fact rule,
+  version-bump boundary, what-appendium-doesn't-do, 1vid1ad practice
+  history. Consumed by every future subsection and by devTracker once
+  it exists.
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Triggers (appendium warranted)
+  T1 — Decision change in a subsection (reversed, replaced, materially
+       altered).
+  T2 — Correction to a prior writeup (factual or wording error that
+       affects a recorded decision).
+  T3 — Retirement of a superseded item (from the brief or a previous
+       subsection) — ruleset §2 retirement rule.
+  T4 — Constant amendment — value change, rename, removal ([0.7]-D.6).
+  T5 — Structural insertion — new subsection inserted, or existing
+       subsection's position/number changed.
+
+Non-triggers (no appendium)
+  N1 — New constant introduced (recorded in the subsection's own
+       Settled Content, per [0.7]-D.6).
+  N2 — New writeup created (normal subsection production).
+  N3 — Clarity-only prose edits that do not change a decision (git
+       history captures them).
+  N4 — New subsection appended to a tracker (not inserted) — no
+       existing writeup affected.
+
+Sequence & placement
+  - Per-writeup sequential A1, A2, A3 … — never renumbered.
+  - Appended at the BOTTOM of the owning writeup, after END block —
+    never inserted in the middle.
+  - Never edited after the fact — a change to an appendium is a new
+    appendium that amends the earlier one.
+  - Appendiums ordered chronologically.
+
+Ownership
+  - The subsection that ORIGINALLY recorded the decision owns the
+    appendium.
+  - If subsection X settles V and subsection Y changes it → appendium
+    in writeup X; Reason names Y; tracker cross-ref under X.
+  - Constants — the subsection that introduced the constant owns it.
+  - Brief-only retired item — the appendium lands under the subsection
+    that made it irrelevant (ruleset §2 retirement rule).
+
+Initiation
+  - Same writeup protocol — teach → prompt → wait → write.
+  - AI does not write an appendium on its own initiative.
+  - Engineer's explicit instruction is required.
+
+Cross-tracker mirror
+  - Ruleset §2: any update in one tracker is mirrored in the other as
+    an appendium under the relevant subsection.
+  - Once devTracker exists — mirrored appendium in the corresponding
+    devTracker subsection; no mapping table ([0.6]-C.5).
+  - Mirror = an appendium in the OTHER tracker — not a rewrite of its
+    settled content.
+  - Current state: devTracker not yet generated; mirror rule deferred
+    until then.
+
+Retirement procedure (ruleset §2)
+  - Appendium under the owning subsection (or the one making it
+    irrelevant).
+  - Fields: Appended (date), Amends (subsection), Reason ("superseded
+    by <subsection/title>"), CHANGES (what is retired + effect).
+  - The superseded item stays in place — noted as retired, never
+    deleted.
+
+Deferral hygiene (ruleset §2)
+  - A deferred item carried to another subsection is RE-EVALUATED at
+    the receiving subsection — retired if superseded, otherwise
+    decided.
+  - Verbatim carry-forward is a violation.
+
+Machine-fact vs project-applicability (ruleset §2)
+  - OS inventory is a spec fact ([0.3]); whether an OS participates in
+    the project is project-applicability ([0.2]/[0.3]).
+  - Spec facts do not pull non-applicable paths into a decision.
+
+Version bump boundary
+  - CHANGES APPLIED — tracker-level, versioned (v1.0, v1.1 …) — records
+    STRUCTURAL tracker changes (new subsection inserted, phase
+    renumbering, filename change, retitling).
+  - Appendium — writeup-level, per-subsection A<n> — records DECISION
+    changes within a subsection.
+  - An appendium does NOT bump the tracker version.
+  - A structural change bumps CHANGES APPLIED; appendiums may also be
+    added if affected decisions changed.
+  - Never conflated.
+
+What an appendium does NOT do
+  - Does not rewrite the writeup's Settled Content ([0.7]-D.7 — Settled
+    Content is the original record; appendium is the audit trail).
+  - Does not create a new subsection.
+  - Does not touch the Key Decisions Summary (unless the summary
+    itself is wrong — rare clarity edit).
+  - Does not duplicate — one appendium per change event; multiple
+    CHANGES items allowed as A<n>.1, A<n>.2.
+
+Practice history (1vid1ad at [0.8] time)
+  - [0.2] A1 — amends [0.2] — Docker posture A.4.1→A.4.2 (deploy-time
+    only); B.6/E.4.3→E.4.1 (uv collapse with VoiceBuddy)
+  - [0.5] A1 — amends [0.5] — B.2/B.7 temp refined (per-user/per-job);
+    D.2 logs structure closed ([0.6]-D.7.2); D.6 deferral updated
+  - 2 appendiums total (vs VoiceBuddy's 6 at its [0.8] time)
+
+Inheritance posture
+  - Windows paths retired via [0.3]-C.3.1 (inherited from VoiceBuddy
+    A2) — NOT via a 1vid1ad appendium.
+  - Ruleset amendments (v1.1 CHANGES APPLIED: terminology; §11
+    emergent options; §12 file-update method; §4 C1/C2/C3; §10 C2) —
+    tracked via CHANGES APPLIED, not appendiums.
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Cross-tracker mirror — exercised once devTracker exists
+  - Tick [0.1]–[0.7] (writeups accepted under [0.6]-C.7) — pending
+    user's confirm
+  - Phase 0 complete → next: Phase 1.1 of designTracker (download engine
+    core) or devTracker generation
+
+================================================================================
+END OF designTracker-0.8 WRITEUP
+================================================================================

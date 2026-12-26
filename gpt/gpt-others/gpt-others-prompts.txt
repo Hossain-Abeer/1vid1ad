@@ -13,7 +13,8 @@ next
 confirm all your recommendations. 
 next 
 
-
+[0.8] 
+confirm all your recommendations. if nothing needed to alter/adapt from other, next 
 
 
 [0.5]
@@ -39,6 +40,9 @@ list out, with reasons, the ones that you can already deem as consistent/same wi
 
 [0.5] 
 propose part split
+
+[0.8]
+print all split parts
 
 
 
