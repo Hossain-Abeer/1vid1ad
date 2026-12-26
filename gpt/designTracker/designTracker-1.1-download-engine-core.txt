@@ -1,0 +1,1189 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[1.1] DOWNLOAD ENGINE CORE
+================================================================================
+File     : designTracker-1.1-download-engine-core.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [1.1]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The download engine core — how yt-dlp is integrated and invoked as a code
+  unit. The engine is the first pipeline component (Phase 1 = backend:
+  download engine & platform layer). This subsection settles the engine's
+  invocation mechanics and interface (Part A), its yt-dlp option set,
+  quality tiers, and scope boundary (Part B), its metadata and progress
+  parsing (Part C), and its failure modes, retry policy, and version
+  management (Part D).
+
+SCOPE
+  Includes: subprocess API + coupled queue-worker choice; engine function
+  shape; DownloadResult shape; process lifecycle (timeout, cancel, cwd,
+  env); stdout/stderr capture; progress emission mechanism; ProgressEvent
+  shape; args-list construction + binary lookup; format selection & quality
+  tiers; default quality; playlist policy; subtitles/thumbnails/metadata
+  sidecars; cookie handling (registered + anonymous); retry/network flags;
+  output path & filename flags; scope boundary; metadata capture mechanism;
+  metadata fields; metadata container; progress parsing mechanism; emission
+  destinations; exit-code interpretation; error classification; retry
+  policy; user-facing vs log-only errors; timeout/failure/cancel status
+  mapping; yt-dlp version pinning; upgrade procedure.
+  Explicitly excludes: platform abstraction layer / adapters ([1.2]);
+  parallel download orchestration & worker count ([1.3]); download state &
+  progress reporting transport / SSE payload ([1.4]); storage/naming
+  lifecycle ([1.5]); tier enforcement at FastAPI ([3.7]); per-user cookie
+  storage schema ([3.3]/[3.4]); Turnstile provider specifics beyond the
+  settled choice ([3.1]); rate-limit specifics ([3.10]); Dockerization
+  (deployTracker); monetization components (dollarTracker).
+
+QUESTION
+  How is yt-dlp invoked — subprocess API, function shape, timeouts,
+  capture, progress, args, binary lookup? Which yt-dlp flags, what quality
+  tiers (with premium gating), and what is in/out of scope? How are
+  metadata and progress read back? What happens on failure, how does retry
+  work, and how is the engine version managed?
+
+SETTLED FORM
+  Part A — sync `Popen` + RQ workers; systemd template launcher on both
+  Y530 and T460s; single sync function returns `DownloadResult`; hard
+  timeout 3600s default; SIGTERM → 10s → SIGKILL cancel; stdout/stderr
+  separated; `on_progress(ProgressEvent)` callback; `list[str]` args with
+  `"yt-dlp"` from PATH, `shell=False`.
+  Part B — 5 quality tiers (480p / 720p / 1080p / audio-only for all; 4K
+  premium-only); default 720p; tier-based playlists (noob single video;
+  premium up to 5 videos → 5 jobs, >5 truncated); no sidecars; per-user
+  cookies for registered + anonymous public access via Cloudflare
+  Turnstile; yt-dlp default retries; `-o` template `<downloads>/<user_id>/
+  %(title)s-%(height)sp.%(ext)s` with `--no-overwrites` + wrapper `-[n]`
+  collision; no explicit scope-boundary list.
+  Part C — `--print-json` in the download invocation; 9 metadata fields
+  into a `VideoMetadata` dataclass; `--newline` + `--progress-template`
+  with `|` delimiter; engine never touches Redis/DB/SSE.
+  Part D — exit-code interpretation (0 / negative / non-zero); fixed
+  `error_code` set classified by stderr; transient-only retry (3 attempts,
+  backoff 5s, 15s); friendly user message + raw stderr to logs; distinct
+  timeout/cancelled/failed statuses; yt-dlp pinned via `pyproject.toml` +
+  `uv.lock`; on-demand bump (trigger: extractor failure or periodic
+  check).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [1.1] is the first pipeline component. The download engine is the
+  product's core capability — everything downstream (media processing,
+  WebApp logic, frontend) depends on its interface. Anchors already
+  settled: yt-dlp CLI subprocess ([0.2]-B.2.1); ffmpeg pinned ([0.2]-E.6.1);
+  yt-dlp pinned ([0.2]-E.7.1); `--paths temp:` + per-job tmp ([0.5] A1);
+  `--restrict-filenames`/`--windows-filenames` + filename pattern ([0.6]-
+  D.6.5); `services/download/` ([0.4]-E.1.1); per-service logs ([0.6]-
+  D.7.2); modularity obligation ([0.1]-C.10); anonymous public access
+  ([0.1] A1); commercialization-ready foundation. [1.1] resolves the
+  remaining integration details.
+
+OBJECTIVE TIE
+  [0.1]-A.3   core flow — "Submit a URL, choose quality, monitor
+              progress, receive the file" → B.1 quality tiers, C.4
+              progress, C.1 metadata
+  [0.1]-B.1/B.2  YouTube first; yt-dlp engine; wrapper monetization
+  [0.1]-B.3   two-tier freemium → B.1 4K premium gating, B.3 tier-based
+              playlists
+  [0.1]-B.5   parallel caps 2/5 → A.1 concurrency model, B.3 5-video
+              playlist
+  [0.1]-C.4/C.5  auth + OAuth, multi-user + anonymous (A1) → B.5
+              registered cookies + anonymous Turnstile
+  [0.1]-C.10  ABSOLUTE MODULARITY → engine stays transport-agnostic
+              (C.5)
+  [0.1]-D.2/D.6  public repo; commercial docs before charging → version
+              pinning (D.6/D.7)
+  [0.2]-B.2   yt-dlp CLI subprocess
+  [0.2]-C.7   Redis + RQ (or ARQ) → A.1 pins RQ
+  [0.2]-E.7   yt-dlp pinned; explicit upgrade → D.6/D.7
+  [0.5]-B.7   temp/transcode scratch
+  [0.6]-D.6.5 download filename pattern
+  [0.6]-D.7.2 per-service logs
+  [0.7]-D.6   constant amendment rule → D.2/D.3 values live in constants
+
+IF UNDECIDED
+  Every downstream phase would invent its own yt-dlp invocation, flags,
+  quality map, error classification; the worker/queue pairing would drift;
+  progress streaming would be improvised per caller; failure modes would
+  surface inconsistently; the 4K premium gate would have no flag-level home;
+  anonymous access would have no engine-level answer; version pinning would
+  be duplicated or unpinned.
+
+FILTERS
+  F1  commercial-ready at foundation (multi-user; tier-aware; anonymous
+      path; no rework)
+  F2  modularity ([0.1]-C.10) — engine is a pure module; transport-agnostic
+  F3  consistency with [0.2] stack (Python 3.12; uv; yt-dlp CLI; ffmpeg)
+  F4  two-machine parity ([0.2]-A.3.1)
+  F5  honest failure handling (status taxonomy; error codes; friendly
+      messages)
+  F6  reproducibility (pinned version; deliberate upgrades)
+  F7  low per-call friction
+  F8  VoiceBuddy comparison: [1.1] is all-NEW — VoiceBuddy's [1.1] was AI
+      model selection; no inheritance to lean on
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [1.1] is the first pipeline
+subsection. VoiceBuddy had no download engine ([1.1] there was AI model
+selection & hardware fit) — so 1vid1ad [1.1] is all-NEW, no SAME/ADAPTED/
+DROPPED inheritance. The anchors come from earlier 1vid1ad subsections
+([0.2], [0.5], [0.6], [0.7], [0.1] appendiums). Each part below is settled
+with a handle and full teaching.
+
+--------------------------------------------------------------------------------
+PART A — INVOCATION MECHANICS & ENGINE INTERFACE
+--------------------------------------------------------------------------------
+
+1. [1.1]-A.1 — Subprocess API (and coupled queue-worker choice)
+  Context (inline): [0.2]-B.2.1 settled yt-dlp CLI subprocess; [0.2]-C.7.1
+  settled "Redis + RQ (or ARQ)" — neither pinned. The subprocess API pins
+  the worker type: sync Popen → RQ; async `create_subprocess_exec` → ARQ.
+  Downloads are long-running — the caller is a worker, never the request
+  handler. Must be commercial-ready at foundation, not just self-
+  consumption-ready.
+
+  CONCURRENCY MODEL (why sync Popen is multi-user-safe):
+  the "webapp instance" is a process topology, not one process.
+    - FastAPI + uvicorn — async; handles many concurrent requests; only
+      calls queue.enqueue(...) (~sub-ms) and returns a job ID. Never runs
+      yt-dlp.
+    - Redis — holds the job queue (FIFO). 12 submissions → 12 jobs; 10
+      workers run 10, the rest sit queued and start as workers free.
+      Enqueue always succeeds unless a bounded-queue policy ([3.10])
+      rejects it.
+    - N RQ workers — independent OS processes, pre-started by the launcher
+      (systemd template rq-worker@.service — same unit file, same command,
+      same User=1vid1ad, same EnvironmentFile=, same worker count on Y530
+      and T460s; enabled-at-boot is runtime state, not a launcher
+      difference). Each worker BLPOPs on Redis (blocks in the kernel until
+      a job appears), forks a work-horse child, runs Popen(["yt-dlp", ...]),
+      returns the result, loops. Blocking Popen blocks only its own worker
+      — never FastAPI, never other workers. N workers = N concurrent
+      downloads.
+    - Tier caps ([0.1]-B.5.1: 2 noob / 5 premium, per user) — enforced at
+      FastAPI before enqueue (Redis/DB counter of that user's active jobs).
+      Independent of worker count. Shared capacity = worker count; per-
+      user cap = per-user.
+    - Scale — more concurrency = more workers (systemd template N / another
+      machine on the same Redis). RQ is production-grade (~14 yrs, retries,
+      timeouts, job results, rq-dashboard). ARQ is more memory-efficient
+      per concurrent download (shared event loop) but adds asyncio
+      complexity and weaker crash isolation. Neither is "not commercial-
+      ready".
+    - Worker count is [1.3]'s decision; illustrative 10 above.
+    - Docker is deployTracker's concern (Docker at deployment only per
+      [0.2]-A.4.2) — not part of this decision; dev launcher is systemd on
+      both machines.
+
+  Options:
+    A.1.1  Sync Popen + line iteration; RQ workers; systemd launcher on
+           both machines.
+    A.1.2  Async asyncio.create_subprocess_exec; ARQ.
+    A.1.3  Sync subprocess.run (capture at end).
+    A.1.4  Python library import — OUT, [0.2]-B.2.1 settled CLI.
+    A.1.5  FastAPI BackgroundTask — loses restart-safety; contradicts
+           [0.2]-C.7.1.
+  Recommendation: A.1.1 — commercial-ready at foundation (N workers = N
+  concurrent downloads; RQ production-grade; tier caps at FastAPI layer);
+  simplest reasoning model; crash isolation; matches [0.2]-B.2.1.
+  SETTLED: A.1.1.
+
+  --------------------------------------------------------------------------
+  MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+  --------------------------------------------------------------------------
+  Who starts workers (per phase):
+    - Dev (Y530): systemd template unit — systemctl start rq-worker@{1..10}
+    - Self-consumption (T460s): same systemd template unit — same command
+    - Commercial server: Docker Compose (deployTracker/dollarTracker)
+  The launcher is identical on both Y530 and T460s — same unit file
+  (GitHub-synced), same command, same User=, same EnvironmentFile=,
+  same worker count; only the enabled-at-boot state is per-machine runtime
+  state. No "manual vs systemd" difference (parity breach corrected).
+
+  Worker loop: connect to Redis → BLPOP on the queue (blocks in the kernel
+  until a job appears) → job arrives → fork a "work horse" child (RQ's
+  design — a crash in one job cannot take down the worker) → work horse
+  calls run_download(...) → Popen(["yt-dlp", ...]) → OS fork+exec → kernel
+  creates the process → scheduler → CPU (yt-dlp is network I/O-bound;
+  ffmpeg post-processing is CPU, or GPU via NVENC/NVDEC on the GPU branch)
+  → job finishes → result written back to Redis/Postgres → work horse exits
+  → worker loops back to BLPOP.
+
+  GPU path: yt-dlp itself does not use GPU — downloading is network I/O.
+  GPU enters at ffmpeg post-processing (services/media/, Phase 2) via
+  NVENC/NVDEC. Same process chain: worker → Popen ffmpeg → kernel → GPU.
+
+  Queue absorption (12 jobs, 10 workers): Redis holds a FIFO list; enqueue
+  always succeeds (sub-ms; returns job_id). 12 submits → 12 jobs in Redis.
+  10 workers each BLPOP one → 10 jobs running. The remaining 2 sit queued
+  and drain as workers free. No error, no rejection — unless a bounded-
+  queue policy exists ([3.10]). Per-user tier caps apply independently
+  (before enqueue, at FastAPI): noob 2 concurrent / premium 5 concurrent
+  per user. "12 jobs from one noob user" → 2 run, 10 rejected/queued;
+  "12 different users" → 10 run, 2 queued, all 12 accepted. Worker count
+  = shared server capacity; per-user cap = per-user. Two different limits.
+  Job count is not a worker count trigger. User-facing: POST /downloads →
+  {job_id, status: "queued"} in ~1 ms regardless of worker availability;
+  SSE stream for that job_id emits state transitions queued → running →
+  completed|failed.
+
+  Y530 & T460s parity: identical launcher artefact, command, User=,
+  EnvironmentFile, worker count, Redis URL, .env, all config. Only
+  enabled-at-boot is per-machine runtime state. Hardware fit: 10 workers ×
+  ~30–50 MB ≈ 300–500 MB per machine — trivial; the real limit is
+  download bandwidth + ffmpeg CPU/GPU time ([1.3]).
+  --------------------------------------------------------------------------
+
+2. [1.1]-A.2 — Engine function shape
+  Context (inline): the engine is one operation (download a video). Its
+  code shape — function vs class, args convention, return carrier —
+  determines the interface workers and tests program against. Leanest
+  shape for a one-shot operation; stateful shapes add complexity for no
+  benefit.
+  Options:
+    A.2.1  Single sync function; keyword-only config args; returns
+           DownloadResult; callback for progress.
+    A.2.2  DownloadEngine class with methods.
+    A.2.3  Two functions (start / poll) — stateful.
+    A.2.4  Async function (only valid if A.1.2).
+  Recommendation: A.2.1 — matches A.1.1 (sync); simplest callable shape for
+  one operation; state would add nothing.
+  SETTLED: A.2.1. Signature: run_download(url, *, quality, output_dir,
+  tmp_dir, on_progress) -> DownloadResult.
+
+3. [1.1]-A.3 — DownloadResult shape
+  Context (inline): what the function returns. Must carry enough for the
+  job record (Postgres), the SSE final event, and error reporting. Typed
+  dataclass → serializable, testable, self-documenting; status as a closed
+  enum → every exit path explicit.
+  Options:
+    A.3.1  @dataclass: job_id, success, status, output_path, metadata,
+           error_code, error_message, started_at, finished_at,
+           elapsed_seconds; status: Literal["completed","failed",
+           "cancelled","timeout"].
+    A.3.2  Plain dict — flexible; no type safety.
+    A.3.3  tuple — compact; illegible.
+  Recommendation: A.3.1 — typed return for typed consumption; closed status
+  enum covers every exit path; fields map cleanly to the job record.
+  SETTLED: A.3.1.
+
+4. [1.1]-A.4 — Process lifecycle (timeout, cancel, cwd, env)
+  Context (inline): downloads can hang (dead peer, slow mirror, infinite
+  retries). Cancellation must kill the child. --paths handles output
+  location so cwd doesn't affect where files land. env inherits PATH so
+  yt-dlp resolves from the venv. Timeout = a hard per-download wall-clock
+  cap to avoid orphan processes; idle timeout (no progress for N seconds)
+  catches hung peers but adds tuning complexity.
+  Options:
+    A.4.1  Hard timeout (config default 3600 s); no idle timeout; cancel =
+           SIGTERM → 10 s grace → SIGKILL; cwd unset; env inherit.
+    A.4.2  Add idle timeout — catches hung peers; extra tuning.
+    A.4.3  No timeout; user-cancel only — hang risk.
+    A.4.4  RQ-level cancel only — ties cancel to RQ.
+  Recommendation: A.4.1 — hard timeout is the safety net; idle timeout can
+  be added later if real hangs appear; SIGTERM→KILL is the standard Unix
+  idiom.
+  SETTLED: A.4.1.
+
+5. [1.1]-A.5 — stdout/stderr capture
+  Context (inline): progress lines come via stdout; fatal errors via
+  stderr. Reading stdout line-by-line (text mode, line-buffered) is what
+  makes streaming progress work. stderr must be bounded — a runaway error
+  log shouldn't blow memory. Merging stderr into stdout (stderr=STDOUT) is
+  simpler but loses the error/fatal separation Part D (failure
+  classification) needs.
+  Options:
+    A.5.1  stdout=PIPE, stderr=PIPE; iterate stdout line-by-line; stderr
+           buffered (bounded); text=True, bufsize=1.
+    A.5.2  stderr=STDOUT (merge) — loses error/fatal separation.
+    A.5.3  communicate() (blocking) — no streaming.
+    A.5.4  Capture stderr to file — extra file; harder to parse.
+  Recommendation: A.5.1 — streaming progress + bounded memory + preserves
+  the error/fatal separation Part D needs.
+  SETTLED: A.5.1.
+
+6. [1.1]-A.6 — Progress emission mechanism
+  Context (inline): decoupling the engine from infrastructure — the engine
+  should not know about Redis. A callback lets the caller (worker) wire to
+  Redis pub/sub for SSE relay; testing trivial (pass a lambda). A
+  generator is Pythonic but conflicts with returning DownloadResult.
+  Direct Redis writes couple engine to Redis.
+  Options:
+    A.6.1  Callback on_progress(event: ProgressEvent) -> None per line.
+    A.6.2  Generator yield ProgressEvent — conflicts with return.
+    A.6.3  Direct Redis pub/sub in engine — coupled; harder to test.
+    A.6.4  Write to file; caller polls — extra I/O.
+  Recommendation: A.6.1 — engine stays infrastructure-agnostic; testing
+  trivial; caller (worker) owns the Redis wiring.
+  SETTLED: A.6.1.
+
+7. [1.1]-A.7 — ProgressEvent shape
+  Context (inline): what the callback receives. Full set useful (percent,
+  speed, ETA, bytes); raw_line aids debugging. Parsing rules are Part C;
+  here the container shape only.
+  Options:
+    A.7.1  @dataclass: percent, speed, eta_seconds, downloaded_bytes,
+           total_bytes, raw_line (raw_line required, rest optional).
+    A.7.2  Plain dict — no type safety.
+    A.7.3  percent only (float) — loses speed/ETA.
+  Recommendation: A.7.1 — typed event with full useful payload; raw_line
+  preserved for debug; optional fields allow the parser to leave fields
+  unset when a line doesn't carry them.
+  SETTLED: A.7.1.
+
+8. [1.1]-A.8 — Args list construction + binary lookup
+  Context (inline): how the command is built. list[str] to Popen(cmd,
+  shell=False) — never a shell string (injection risk; standard practice).
+  Binary: "yt-dlp" from PATH — resolves to the venv-installed yt-dlp in
+  dev and the container-installed yt-dlp at deploy. Absolute path breaks
+  portability. Optional startup guard: shutil.which("yt-dlp") check at
+  engine import — fail fast if the binary is missing.
+  Options:
+    A.8.1  list[str], "yt-dlp" from PATH, shell=False; startup
+           shutil.which guard.
+    A.8.2  Absolute path to yt-dlp — breaks container/dev; brittle.
+    A.8.3  Shell string with shell=True — injection risk.
+  Recommendation: A.8.1 — list-form args eliminate injection; PATH lookup
+  works in both dev and container; startup guard makes missing-binary
+  failures loud at boot.
+  SETTLED: A.8.1.
+
+--------------------------------------------------------------------------------
+PART B — OPTION SET, QUALITY & SCOPE
+--------------------------------------------------------------------------------
+
+9. [1.1]-B.1 — Format selection & quality mapping (emergent B.1.5)
+  Context (inline): [0.1]-A.3.3 settles "choose quality". Direction: 480p /
+  720p / 1080p / audio-only for all users; 4K premium-only. Emergent —
+  pre-taught options were 3-tier / free-form / fixed / many-tier. Per
+  ruleset §11 emergent-options → fresh handle B.1.5. yt-dlp's -f selector
+  is a mini-language (bv*[height<=N]+ba/b[height<=N]); height ceiling
+  falls back to best-available under it; --merge-output-format mp4 gives a
+  play-anywhere deliverable; audio-only via --extract-audio --audio-format
+  mp3.
+  Options:
+    B.1.1  Three tiers (best / 1080p / 720p).
+    B.1.2  Free-form -f string from user — unsafe; confusing.
+    B.1.3  Single fixed quality — contradicts "choose quality".
+    B.1.4  Many tiers (144p…2160p).
+    B.1.5  Five tiers — 480p (bv*[height<=480]+ba/b[height<=480]), 720p
+           (≤720), 1080p (≤1080), audio-only (bestaudio --extract-audio
+           --audio-format mp3), 4K (≤2160, premium-only); --merge-output-
+           format mp4; height ceiling with fallback.
+  Recommendation: B.1.5 — covers real use cases; audio-only useful for
+  music/podcasts; 4K gated as premium perk; height-ceiling selector handles
+  absence.
+  SETTLED: B.1.5. Sub-decisions: audio format mp3 (max compatibility);
+  4K gating at FastAPI before enqueue ([3.7]) — non-premium user selecting
+  4K → error. Note: 4K typically ships VP9/AV1 — some players can't decode;
+  users choosing 4K accept it.
+
+10. [1.1]-B.2 — Default quality when user doesn't choose
+   Context (inline): the flow has a quality choice; the API may be called
+   without one (or the UI may pre-select). A default keeps the engine
+   callable with minimal args.
+   Options:
+     B.2.1  Default 1080p — good balance.
+     B.2.2  Default best — largest files; slower.
+     B.2.3  Default 720p.
+     B.2.4  Require explicit choice — extra UI friction.
+   Recommendation: B.2.3 — 720p is the pragmatic default under the new
+   5-tier scheme; smaller files; plays everywhere; 1080p/4K chosen
+   explicitly.
+   SETTLED: B.2.3.
+
+11. [1.1]-B.3 — Playlist policy (emergent B.3.5)
+   Context (inline): yt-dlp by default downloads an entire playlist when
+   given a playlist URL. [0.1]-A.3.3 describes a single-video flow.
+   Direction: noob = single video; premium = playlist batch up to 5 videos
+   at a time. Emergent — pre-taught B.3.4 was "reject playlist URLs with
+   an error" (different). Fresh handle B.3.5.
+   Options:
+     B.3.1  --no-playlist always.
+     B.3.2  Allow playlists — one job per video, auto-expanded.
+     B.3.3  Playlist → single job with N outputs.
+     B.3.4  Reject playlist URLs with an error.
+     B.3.5  Tier-based — noob: --no-playlist (playlist URL yields first/
+            single video); premium: playlist URL → up to 5 videos → 5 jobs
+            enqueued (one per video); each job gets its own worker slot.
+   Recommendation: B.3.5 — 5-video playlist = 5 parallel jobs = exactly at
+   premium cap ([0.1]-B.5.1: max 5 parallel) — coherent semantics; clean
+   per-job tier accounting; noob keeps single-video flow. Sub-decision:
+   >5 videos → truncate to first 5 with warning. Tier check at FastAPI
+   before enqueue.
+   SETTLED: B.3.5.
+
+12. [1.1]-B.4 — Subtitles, thumbnails, metadata sidecars
+   Context (inline): yt-dlp can write subtitles (--write-subs), thumbnails
+   (--write-thumbnail), info JSON (--write-info-json) alongside the video.
+   Each adds files to the job's output dir. [0.1]-A.3.3 says "receive the
+   file" (singular). Info JSON is captured via stdout JSON (Part C) —
+   writing it to disk too would duplicate.
+   Options:
+     B.4.1  None — video file only (--no-write-subs --no-write-thumbnail
+            --no-write-info-json); metadata via stdout JSON.
+     B.4.2  + subtitles — more files; language decisions; UI to pick.
+     B.4.3  + thumbnail — extra file; UI to handle.
+     B.4.4  + info JSON on disk — duplicates stdout capture.
+   Recommendation: B.4.1 — keeps the deliverable single-file; metadata
+   comes via stdout JSON (Part C); subtitles/thumbnails are (deferred)
+   features if users ask.
+   SETTLED: B.4.1.
+
+13. [1.1]-B.5 — Cookie / auth handling (emergent B.5.5 + B.5.6)
+   Context (inline): some videos need a logged-in session (age-restricted,
+   private, members-only). yt-dlp accepts cookies via --cookies FILE
+   (Netscape format) or --cookies-from-browser. A cookie file is a SECRET
+   ([0.7] taxonomy) — lives in creds/ for app-level, or per-user. Engineer
+   direction: some users won't register; anonymous (non-registered) users
+   can download public content, gated by human verification (Cloudflare
+   Turnstile). Age verification is delegated to YouTube — we do not verify
+   age; if YouTube returns the content, it is allowed; if YouTube refuses,
+   we surface the refusal with a clear message. Turnstile is a per-request
+   token (5-min TTL, single-use), not a cookie — no cookie is set or stored
+   by us for Turnstile. Session cookies (for registered login) are
+   separate and already settled ([0.2]-C.5.1).
+
+   Options:
+     B.5.1  No cookies ever.
+     B.5.2  Server-side shared cookie from creds/ — one shared identity.
+     B.5.3  Per-user cookie upload (registered users).
+     B.5.4  --cookies-from-browser — not meaningful on a headless server.
+     B.5.5  Per-user cookies for registered users — encrypted at rest,
+            per-user isolated, never logged, rotatable, deleted with
+            account.
+     B.5.6  Anonymous access — non-registered users download public
+            content, gated by Cloudflare Turnstile at submission; no
+            cookies; age-restricted fails with clear message; rate-limited
+            per IP.
+   Recommendation: B.5.5 + B.5.6 together — matches engineer framing
+   (per-user cookies for registered; anonymous via Turnstile); encrypted
+   per-user isolation; Turnstile provides bot protection without login.
+   SETTLED: B.5.5 + B.5.6.
+
+   B.5.5 details: per-user cookie upload (registered); encrypted per-user
+   blob in DB or data/users/<user_id>/cookies.enc (encrypted with
+   SECRET_KEY from creds/secrets.env per [0.7]); decrypt at job start →
+   temp file → --cookies → delete temp; rotatable/replaceable by user;
+   never logged; deleted with account; expiry → clear error; re-upload.
+   B.5.6 details: Cloudflare Turnstile — widget → token → backend
+   siteverify with secret; valid → enqueue, invalid/missing → 403.
+   Turnstile secret = TURNSTILE_SECRET_KEY (secret class); site key =
+   VITE_TURNSTILE_SITE_KEY (config class). Age-restricted/private for
+   anonymous → clear message: "requires sign-in cookies; register and
+   upload cookies". Rate limit per IP (no account to cap against) →
+   specifics at [3.10]. Turnstile for logged-in users — open item →
+   Phase 3.3.
+
+14. [1.1]-B.6 — Retry / network-fault flags
+   Context (inline): yt-dlp has built-in retry flags — --retries N,
+   --fragment-retries N, --socket-timeout SECONDS. YouTube DASH streams are
+   many fragments; flaky network aborts mid-way. These are yt-dlp's own
+   retries — distinct from the wrapper-level retry policy (Part D.3).
+   Options:
+     B.6.1  --retries 10 --fragment-retries 10 --socket-timeout 30.
+     B.6.2  yt-dlp defaults (no explicit flags).
+     B.6.3  Aggressive (--retries 50) — longer stalls on dead URLs.
+     B.6.4  No retries (--retries 0) — fast fail.
+   Recommendation: B.6.2 — yt-dlp's own defaults absorb common blips; the
+   wrapper-level retry (D.3) handles whole-run transient failures; no
+   explicit flags keeps the invocation lean.
+   SETTLED: B.6.2.
+
+15. [1.1]-B.7 — Output path & filename flags
+   Context (inline): already settled — --paths temp:<job_dir> ([0.5] A1),
+   --restrict-filenames / --windows-filenames + <youtube_title>-<vid_
+   quality>.<ext> + collision -[n] ([0.6]-D.6.5). Remaining: how yt-dlp is
+   told the final output template and downloads dir; whether the wrapper
+   post-renames. yt-dlp -o supports %(title)s, %(height)s, --no-overwrites;
+   collision -[n] is wrapper-handled ([0.6]-D.6.5) — so yt-dlp should not
+   overwrite and the wrapper renames on collision.
+   Options:
+     B.7.1  -o "<downloads_dir>/<user_id>/%(title)s-%(height)sp.%(ext)s";
+            --no-overwrites; wrapper handles -[n] collision after yt-dlp
+            reports the path.
+     B.7.2  --auto-number — different scheme than [0.6]-D.6.5.
+     B.7.3  Wrapper downloads to tmp then renames — duplicates naming.
+     B.7.4  -o with %(id)s — contradicts [0.6]-D.6.5 title-based naming.
+   Recommendation: B.7.1 — yt-dlp's -o template produces the settled
+   <title>-<quality> base; --no-overwrites + wrapper-side -[n] collision
+   implements [0.6]-D.6.5 exactly; no duplicate naming logic.
+   SETTLED: B.7.1.
+
+16. [1.1]-B.8 — Scope boundary: what yt-dlp features are explicitly OUT
+   Context (inline): yt-dlp is feature-rich (live streams, --recode-video,
+   --embed-subs, sponsorblock, chapters, split-by-chapter, etc.). Without
+   an explicit out-of-scope list, each feature becomes ad-hoc. Engineer
+   direction: no explicit scope-boundary list — features decided at
+   encounter against the commercialization-ready standard (no v1/v2
+   boundary framing). B.8.2 chosen. (My B.8.2 trade-off wording "every
+   feature is ad-hoc" was misleading — the meaning is: no pre-declared
+   IN/OUT scope list; each feature request is decided at the point it is
+   encountered, against commercialization-readiness.)
+   Options:
+     B.8.1  Fixed OUT list — IN: single video, 3 quality tiers, mp4 merge,
+            retries, filename rule.
+     B.8.2  No explicit scope boundary — decided at encounter.
+     B.8.3  Broader IN (subtitles + thumbnails) — scope creep.
+   Recommendation: B.8.2 — no scope-boundary list needed; features decided
+   as they come; the standard is commercialization-readiness.
+   SETTLED: B.8.2.
+
+--------------------------------------------------------------------------------
+PART C — METADATA & PROGRESS PARSING
+--------------------------------------------------------------------------------
+
+17. [1.1]-C.1 — Metadata capture mechanism
+   Context (inline): yt-dlp's --dump-json (alias -j) implies --simulate —
+   it prints JSON to stdout and does not download unless --no-simulate is
+   also given. --print-json prints JSON after the download completes.
+   --write-info-json writes a sidecar file (rejected — B.4.1). So the
+   settled "--dump-json" ([0.2]-B.2.1) needs flag-level resolution: JSON
+   capture and download must both happen. For audio-only post-processing,
+   --print-json still prints JSON after the audio extraction completes.
+   Options:
+     C.1.1  --print-json in the download invocation — JSON after download.
+     C.1.2  --dump-json --no-simulate in the download invocation —
+            equivalent; the pairing is easy to forget.
+     C.1.3  --dump-json (simulate, fast) then a second download invocation
+            — two round-trips; two failures.
+     C.1.4  --write-info-json sidecar — rejected (B.4.1).
+   Recommendation: C.1.1 — single invocation; JSON after download is
+   sufficient for the job record and final SSE event; clearer than the
+   --no-simulate pairing; no sidecar.
+   SETTLED: C.1.1.
+   RECONCILE: [0.2]-B.2.1 says --dump-json — that is shorthand for "JSON-
+   based metadata extraction". The flag-level resolution is this decision.
+   Propose [0.2] appendium A2 retiring "--dump-json" → "--print-json" in
+   B.2.1 wording.
+
+18. [1.1]-C.2 — Metadata fields extracted
+   Context (inline): yt-dlp's JSON carries dozens of fields. Only a subset
+   is needed: filename construction (title, height, ext — already consumed
+   by the -o template, B.7.1), display fields for the UI, source
+   traceability (video id), DB job record. Extracting the whole JSON
+   bloats storage; too minimal loses UI data.
+   Options:
+     C.2.1  Fields: video_id, title, height, ext, duration_seconds,
+            uploader, webpage_url, thumbnail_url, filesize_approx.
+     C.2.2  Minimal: video_id, title, height, ext.
+     C.2.3  Whole JSON dumped.
+     C.2.4  Field set per requested form.
+   Recommendation: C.2.1 — covers filename, display, traceability; ~9
+   scalars per download; small enough for DB and SSE.
+   SETTLED: C.2.1.
+
+19. [1.1]-C.3 — Metadata container shape
+   Context (inline): DownloadResult.metadata (A.3.1) needs a type. A
+   dataclass (typed, serializable) matches the engine's typed-return style
+   (A.3.1, A.7.1); a dict is flexible but untyped; a Pydantic model adds
+   dependency weight in the engine layer.
+   Options:
+     C.3.1  @dataclass VideoMetadata with C.2.1 fields; metadata:
+            VideoMetadata | None on DownloadResult.
+     C.3.2  dict[str, Any] — untyped; parse errors surface late.
+     C.3.3  Pydantic BaseModel — extra dependency in engine layer.
+   Recommendation: C.3.1 — typed dataclass consistent with the rest of the
+   engine's return types.
+   SETTLED: C.3.1.
+
+20. [1.1]-C.4 — Progress parsing mechanism
+   Context (inline): yt-dlp prints progress on stdout; without --newline
+   it overwrites the same line with \r. With --newline, each progress
+   update is its own line. The default progress format is human-friendly
+   but fragile to regex (format can change between yt-dlp versions).
+   --progress-template lets the wrapper define a stable, machine-readable
+   line format with a prefix sentinel — the parser detects the prefix and
+   splits fields. Non-prefixed lines (Destination, Merger, post-processing,
+   warnings) are ignored by the progress parser but captured in the raw
+   line stream.
+   Options:
+     C.4.1  --newline + --progress-template with a prefix sentinel, e.g.
+            PROGRESS|%(progress.percent)s|%(progress.downloaded_bytes)s|
+            %(progress.total_bytes)s|%(progress.speed)s|%(progress.eta)s;
+            parser splits on |.
+     C.4.2  --newline + regex on default [download] … format — brittle
+            across yt-dlp versions.
+     C.4.3  --newline only — no structured progress.
+     C.4.4  --progress-template JSON format — heavier than | split.
+   Recommendation: C.4.1 — stable; no regex; raw_line (A.7.1) preserves
+   the full line for debugging; non-prefixed lines pass through to the raw
+   stream.
+   SETTLED: C.4.1.
+
+21. [1.1]-C.5 — Emission destinations (reaffirm)
+   Context (inline): A.3.1 put metadata on DownloadResult; A.6.1 made
+   progress a callback. This confirms the destinations and states the
+   engine does not touch Redis, DB, or SSE directly — routing is downstream
+   ([1.4] state & progress reporting / [3.6] queue / [0.2]-C.8.1 SSE
+   transport). Modularity ([0.1]-C.10) requires the engine stay transport-
+   agnostic.
+   Options:
+     C.5.1  metadata → DownloadResult.metadata; progress → on_progress
+            (ProgressEvent); engine never touches Redis/DB/SSE.
+     C.5.2  Engine writes to Redis directly — coupled.
+     C.5.3  Engine writes to file; caller polls — extra I/O.
+   Recommendation: C.5.1 — reaffirms A.3.1/A.6.1; keeps the engine a pure
+   module (C.10 modularity).
+   SETTLED: C.5.1.
+
+--------------------------------------------------------------------------------
+PART D — FAILURE MODES, RETRY & VERSION
+--------------------------------------------------------------------------------
+
+22. [1.1]-D.1 — Exit-code interpretation
+   Context (inline): Popen.returncode is the first signal. yt-dlp exits 0
+   on success, non-zero on error; specific non-zero codes are not
+   contractually stable across yt-dlp versions. So exit code = success/
+   failure classification only; the type of failure comes from stderr
+   parsing (D.2). Kill-by-signal returns a negative code (-SIGTERM,
+   -SIGKILL) — must be distinguished from a yt-dlp failure so cancellation/
+   timeout is not misread as an error.
+   Options:
+     D.1.1  0 → success; negative → signal (SIGTERM/SIGKILL → cancelled/
+            timeout per A.4.1); positive non-zero → failure, classified via
+            stderr (D.2); other → unknown failure.
+     D.1.2  Map specific yt-dlp exit codes — brittle across versions.
+     D.1.3  Any non-zero → failure — misreads signal-killed child.
+   Recommendation: D.1.1 — code gives success vs failure vs signal; stderr
+   gives the reason; version-stable.
+   SETTLED: D.1.1.
+
+23. [1.1]-D.2 — Error classification from stderr
+   Context (inline): yt-dlp writes human-readable ERROR: lines to stderr
+   (e.g. ERROR: Video unavailable, ERROR: Private video. Sign in if
+   you've been granted access, ERROR: Sign in to confirm your age). These
+   messages are the only practical failure taxonomy. A fixed error_code
+   enum lets the UI show friendly messages, lets the job record be
+   queryable, and lets the retry policy (D.3) act per class.
+   Options:
+     D.2.1  Fixed error_code set: unavailable, private, age_restricted,
+            geo_blocked, members_only, network, format_unavailable,
+            rate_limited, unknown; classify by matching stderr; unknown
+            fallback.
+     D.2.2  Free-text error_message only — no stable taxonomy.
+     D.2.3  Large exhaustive taxonomy — many unused; maintenance.
+   Recommendation: D.2.1 — small fixed set covering the common real
+   failures; error_message keeps the raw stderr excerpt alongside for
+   debugging; patterns live in constants ([0.7]).
+   SETTLED: D.2.1.
+
+24. [1.1]-D.3 — Retry policy (wrapper-level vs yt-dlp-level)
+   Context (inline): [1.1]-B.6.2 settled yt-dlp's own retries at defaults
+   (per-request network resilience inside yt-dlp). The wrapper-level
+   policy is the second layer — what the wrapper does after yt-dlp exits
+   non-zero. Retrying a transient failure (network) is worthwhile;
+   retrying a permanent one (unavailable, private, age-restricted) burns
+   time and worker slots and fails again.
+   Options:
+     D.3.1  Retry only transient classes (network, rate_limited) — up to 3
+            attempts total, exponential backoff (5s, 15s) between;
+            permanent classes fail immediately.
+     D.3.2  Retry everything up to 3 attempts — burns slots on permanent.
+     D.3.3  No wrapper-level retry — whole-run failure is final.
+     D.3.4  Unlimited retries on transient — can occupy a worker
+            indefinitely; conflicts with A.4.1 timeout.
+   Recommendation: D.3.1 — transient-only, bounded attempts, backoff; the
+   A.4.1 hard timeout remains the outer ceiling; retry counts/backoff live
+   in constants ([0.7]).
+   SETTLED: D.3.1.
+
+25. [1.1]-D.4 — User-facing vs log-only errors
+   Context (inline): the UI should show the user a short, friendly
+   message; the raw stderr is for the operator log. Every failure is
+   logged; only a curated message reaches the user. Mature-product
+   posture: never leak raw stderr (paths, internals) to the UI.
+   Options:
+     D.4.1  error_code → friendly user message (mapped in one place); raw
+            stderr excerpt → logs/download-YYYYMMDD.log and the job
+            record; UI sees error_code + friendly message only.
+     D.4.2  Show raw stderr to the user — leaks internals.
+     D.4.3  Log-only; UI shows generic "failed" — poor UX.
+   Recommendation: D.4.1 — friendly message mapped from the code; raw
+   detail in logs + job record; never raw stderr in the UI.
+   SETTLED: D.4.1.
+
+26. [1.1]-D.5 — Timeout vs failure vs cancel — final status
+   Context (inline): three distinct non-success paths must map cleanly
+   onto the A.3.1 status enum. The A.4.1 timeout fires → SIGTERM → grace
+   → SIGKILL; that must land as timeout, not failed. User/RQ cancel →
+   cancelled. Real yt-dlp error → failed. Distinguishing them makes the
+   job record honest and the UI message correct.
+   Options:
+     D.5.1  Timeout → status="timeout"; cancel → status="cancelled";
+            yt-dlp error → status="failed" (with error_code from D.2.1);
+            all three recorded distinctly.
+     D.5.2  All non-success = failed.
+     D.5.3  Collapse timeout into cancelled.
+   Recommendation: D.5.1 — aligns exactly with the A.3.1 enum; distinct
+   statuses → distinct UI messages.
+   SETTLED: D.5.1.
+
+27. [1.1]-D.6 — yt-dlp version pinning — where declared
+   Context (inline): [0.2]-E.7.1 settled "pinned in container; explicit
+   upgrade step". The concrete home: yt-dlp is a Python package in the
+   backend environment — pyproject.toml + uv.lock ([0.4]-B.4.1) is the
+   natural pin for the pip/uv-installed yt-dlp; the container inherits it
+   from the lock. A separate pin file would duplicate the lock.
+   Options:
+     D.6.1  Pinned in pyproject.toml + uv.lock (single source of truth);
+            container installs from the lock.
+     D.6.2  Separate yt-dlp pin file — duplicates the lock.
+     D.6.3  Unpinned / latest — not reproducible; contradicts [0.2]-E.7.1.
+   Recommendation: D.6.1 — the uv lock is already the Python dependency
+   source of truth; yt-dlp is a Python dependency; pin lives there.
+   SETTLED: D.6.1.
+
+28. [1.1]-D.7 — Upgrade procedure & extractor-freshness cadence
+   Context (inline): YouTube changes its site; yt-dlp ships extractor
+   fixes frequently. A pinned yt-dlp eventually breaks until bumped. The
+   upgrade is a deliberate, recorded step ([0.2]-E.7.1) — bump the pin,
+   re-lock, redeploy. Cadence: not automatic (auto-update breaks
+   reproducibility — [0.2]-E.7.1 rejected it); instead a periodic check +
+   an on-failure trigger.
+   Options:
+     D.7.1  On-demand bump: a chore(deps)/fix(deps) commit bumps the yt-
+            dlp pin, uv lock, redeploy; trigger = extractor failure
+            observed OR a periodic check (monthly); no auto-update.
+     D.7.2  Auto-update on every worker start — breaks reproducibility.
+     D.7.3  Never upgrade — breaks on YouTube changes.
+     D.7.4  Fixed weekly bump regardless — churn.
+   Recommendation: D.7.1 — deliberate bump via the lock; trigger is real
+   extractor failure or a periodic check; the commit is the record; no
+   auto-update (matches [0.2]-E.7.1).
+   SETTLED: D.7.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[1.1] is ALL-NEW for 1vid1ad — VoiceBuddy had no download engine ([1.1]
+in VoiceBuddy was AI model selection & hardware fit; its "download" was
+not a pipeline component). No SAME / ADAPTED / DROPPED inheritance.
+
+NEW — 1vid1ad-specific (28 settled decision points):
+  A.1–A.8   invocation mechanics & engine interface
+  B.1–B.8   option set, quality, scope
+  C.1–C.5   metadata & progress parsing
+  D.1–D.7   failure modes, retry, version
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [1.1]): yt-dlp CLI subprocess ([0.2]-B.2.1), ffmpeg pinned
+([0.2]-E.6.1), yt-dlp pinned ([0.2]-E.7.1), temp paths ([0.5] A1),
+filename pattern ([0.6]-D.6.5), per-service logs ([0.6]-D.7.2),
+modularity ([0.1] A2/C.10), anonymous access ([0.1] A1).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — Commercialization-ready foundation framing.
+  The webapp is v1, but v1 is built with all features that make it
+  commercial-ready; some may stay dormant during self-consumption. Updates
+  are additive; minimal rework. "No v1/v2" means no scope-boundary list;
+  features decided at encounter against the commercialization-ready
+  standard. Not "drop v1 terminology" — prior writeups keep v1 framing.
+
+Note 2 — Concurrency model.
+  The "webapp instance" is a process topology (FastAPI async + Redis +
+  N RQ workers), not one process. N workers = N concurrent downloads.
+  Queue absorbs surplus (12 jobs, 10 workers → 10 run, 2 queued; drain as
+  workers free; no rejection unless bounded-queue policy [3.10]). Tier
+  caps enforced at FastAPI before enqueue; independent of worker count.
+  Worker count is [1.3]'s decision; illustrative 10.
+
+Note 3 — Launcher parity.
+  Launcher artefact (systemd template unit), command, User=, EnvironmentFile,
+  worker count, Redis URL, .env — identical on Y530 and T460s. Only
+  enabled-at-boot is per-machine runtime state. Docker is deployTracker's
+  concern (Docker at deployment only per [0.2]-A.4.2) — not part of dev.
+
+Note 4 — Turnstile mechanics.
+  Turnstile is a per-request token (5-min TTL, single-use), not a cookie.
+  No cookie is set or stored by us for Turnstile. Session cookies (for
+  registered login) are separate and already settled ([0.2]-C.5.1). Age
+  verification is delegated to YouTube — we do not verify age; if YouTube
+  returns the content, it is allowed; if YouTube refuses, we surface the
+  refusal.
+
+Note 5 — Anonymous vs registered.
+  Anonymous (non-registered) users download public content, gated by
+  Cloudflare Turnstile at submission; no cookies; age-restricted/private
+  fails with clear message. Registered users get per-user cookies (encrypted
+  at rest, per-user isolated, never logged, rotatable, deleted with
+  account), profile, tier, download history. [0.1] appendium A1 revised
+  C.5.1 to allow anonymous public access.
+
+Note 6 — yt-dlp flag nuance.
+  --dump-json implies --simulate (prints JSON, does not download unless
+  --no-simulate). --print-json prints JSON after download. [1.1]-C.1.1
+  settles --print-json (single invocation; JSON after download). [0.2]-
+  B.2.1's "--dump-json" is shorthand for JSON-based metadata extraction;
+  flag-level resolution is [1.1]-C.1.1. Propose [0.2] appendium A2 retiring
+  "--dump-json" → "--print-json" in B.2.1 wording.
+
+Note 7 — Emergent options.
+  B.1.5 (5 quality tiers, 4K premium-only) and B.3.5 (tier-based
+  playlists) are emergent — not pre-taught options. Per ruleset §11
+  emergent-options rule: fresh handles assigned (B.1.5, B.3.5); taught,
+  recommended, settled identically to pre-taught options. B.5.5/B.5.6 also
+  emergent (from engineer direction on anonymous + per-user cookies).
+
+Note 8 — B.8.2 clarification.
+  "No explicit scope boundary" means: no pre-declared IN/OUT scope list;
+  each feature request decided at encounter against the commercialization-
+  ready standard. My B.8.2 trade-off wording "every feature is ad-hoc" was
+  misleading.
+
+Note 9 — Audio format & playlist truncation.
+  Audio-only tier uses mp3 (max compatibility). >5-video playlist →
+  truncate to first 5 with warning. 4K gating at FastAPI before enqueue
+  ([3.7]) — non-premium selecting 4K → error. 4K typically ships VP9/AV1
+  — some players can't decode; users choosing 4K accept it.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 1 — Backend: download engine & platform layer. Pipeline stage 1 —
+  download core. The engine is the first pipeline component: URL in,
+  downloaded media file + metadata out.
+
+POSITION
+  Phase 1, first subsection. Follows Phase 0 complete (0.1–0.8); precedes
+  [1.2] (platform abstraction layer), [1.3] (parallel download
+  orchestration), [1.4] (download state & progress reporting), [1.5]
+  (storage/naming/output management).
+
+PREDECESSOR
+  [0.1] objectives (core flow, two-tier freemium, parallel caps, multi-user
+  + anonymous, modularity); [0.2] stack (yt-dlp CLI subprocess; Python 3.12;
+  uv; ffmpeg; Redis + RQ; yt-dlp pinned); [0.5] paths (temp per-job;
+  downloads per-user; logs); [0.6] conventions (filename pattern; per-
+  service logs; Naming; Conventional Commits); [0.7] constants/config
+  policy (error patterns, retry values in constants; secrets in creds/).
+
+SUCCESSOR
+  [1.2] platform abstraction layer (engine interface is the anchor);
+  [1.3] parallel download orchestration (worker count; per-tier caps);
+  [1.4] state & progress reporting (SSE payload from DownloadResult +
+  ProgressEvent); [1.5] lifecycle (resume-vs-discard; retention; title-
+  length cap); [2.2] media processing (consumes the engine's output file);
+  [3.6] job queue (RQ worker; enqueue); [3.7] tier enforcement (4K gate;
+  playlist cap); [3.10] rate limiting (per-IP for anonymous); deployTracker
+  (Docker; systemd wiring); dollarTracker (commercialization).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.2] stack; [0.5] paths; [0.6]
+                       conventions; [0.7] config policy; [0.1] A1
+                       (anonymous access); [0.1] A2/C.10 (modularity);
+                       engineer direction (quality tiers, tier-based
+                       playlists, cookies model, Turnstile).
+Processing           : choose the subprocess API and coupled worker type;
+                       settle the engine function shape, return type,
+                       lifecycle, capture, progress mechanism, event shape,
+                       args construction; settle the option set — quality
+                       tiers, default, playlist policy, sidecars, cookies,
+                       retry flags, output template, scope boundary;
+                       settle metadata capture, fields, container, progress
+                       parsing, destinations; settle exit-code
+                       interpretation, error classification, retry policy,
+                       user-facing vs log-only, status mapping, version
+                       pinning, upgrade procedure.
+Output               : the download engine's complete interface and
+                       behaviour spec — callable from the RQ worker;
+                       returns DownloadResult; emits ProgressEvent via
+                       callback; classified errors; pinned version;
+                       upgrade procedure.
+Software / libraries : yt-dlp (pinned via pyproject + uv.lock); ffmpeg
+                       (pinned, [0.2]-E.6.1); Python 3.12; uv; RQ;
+                       Cloudflare Turnstile (anonymous gate).
+Pipeline position    : pipeline stage 1 — download core.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [1.1] is the first pipeline component. The download engine is the
+  product's core capability — everything downstream depends on its
+  interface. Anchors settled: yt-dlp CLI subprocess ([0.2]-B.2.1); ffmpeg
+  pinned ([0.2]-E.6.1); yt-dlp pinned ([0.2]-E.7.1); temp paths ([0.5]
+  A1); filename pattern ([0.6]-D.6.5); per-service logs ([0.6]-D.7.2);
+  modularity ([0.1]-C.10); anonymous access ([0.1] A1); commercialization-
+  ready foundation. [1.1] resolves the remaining integration details.
+  Engineer direction during consultation: 5 quality tiers (4K premium-
+  only); tier-based playlists (noob single; premium up to 5); per-user
+  cookies for registered; anonymous public access via Cloudflare Turnstile;
+  no explicit scope-boundary list; yt-dlp default retries; default 720p;
+  audio format mp3; >5-video playlist truncate.
+
+Suggestions (if any)
+  Part A — invocation: sync Popen + RQ + systemd launcher on both machines
+    (A.1.1); single sync function (A.2.1); typed DownloadResult (A.3.1);
+    hard timeout 3600s (A.4.1); stdout/stderr separated (A.5.1); callback
+    progress (A.6.1); typed ProgressEvent (A.7.1); list args + PATH +
+    which guard (A.8.1).
+  Part B — options: 5 quality tiers 4K-premium-only (B.1.5 emergent);
+    default 720p (B.2.3); tier-based playlists (B.3.5 emergent); no
+    sidecars (B.4.1); per-user cookies + anonymous Turnstile (B.5.5 +
+    B.5.6); yt-dlp default retries (B.6.2); -o template + wrapper -[n]
+    (B.7.1); no scope-boundary list (B.8.2).
+  Part C — metadata: --print-json (C.1.1); 9 fields (C.2.1); VideoMetadata
+    dataclass (C.3.1); --newline + --progress-template | delimiter
+    (C.4.1); engine transport-agnostic (C.5.1).
+  Part D — failure/version: exit-code interpretation (D.1.1); fixed
+    error_code set (D.2.1); transient-only retry (D.3.1); friendly
+    message + raw stderr to logs (D.4.1); distinct timeout/cancelled/
+    failed statuses (D.5.1); pin in uv.lock (D.6.1); on-demand bump
+    (D.7.1).
+
+Recommendation
+  Adopt the chosen items. The engine is a pure, transport-agnostic module
+  (C.10 modularity): sync function, typed returns, callback progress,
+  list args, PATH lookup. It is commercial-ready: N workers = N concurrent
+  downloads via RQ; tier caps at FastAPI; 4K premium gate; tier-based
+  playlists; per-user cookies for registered; anonymous via Turnstile;
+  classified errors; distinct statuses; pinned yt-dlp via uv.lock.
+
+Decision + reason
+  ADOPTED — engineer confirmed Parts A–D after partwise consultation.
+  Settled content (cited by handle):
+    [1.1]-A.1  A.1.1   sync Popen + RQ workers; systemd launcher on both
+                        machines; Docker at deployTracker
+    [1.1]-A.2  A.2.1   single sync function; keyword-only config; returns
+                        DownloadResult; callback progress
+    [1.1]-A.3  A.3.1   @dataclass DownloadResult; status Literal
+                        completed/failed/cancelled/timeout
+    [1.1]-A.4  A.4.1   hard timeout 3600 s; no idle timeout; SIGTERM→10s
+                        →SIGKILL; cwd unset; env inherit
+    [1.1]-A.5  A.5.1   stdout=PIPE, stderr=PIPE; line-by-line; bounded
+                        stderr; text=True, bufsize=1
+    [1.1]-A.6  A.6.1   callback on_progress(ProgressEvent) per line
+    [1.1]-A.7  A.7.1   @dataclass ProgressEvent; raw_line required, rest
+                        optional
+    [1.1]-A.8  A.8.1   list[str] args; "yt-dlp" from PATH; shell=False;
+                        shutil.which startup guard
+    [1.1]-B.1  B.1.5   five tiers 480p/720p/1080p/audio-only + 4K premium
+                        only; --merge-output-format mp4; height-ceiling
+                        fallback; audio mp3
+    [1.1]-B.2  B.2.3   default 720p
+    [1.1]-B.3  B.3.5   tier-based playlists; noob --no-playlist; premium
+                        ≤5 videos → 5 jobs; >5 truncate with warning
+    [1.1]-B.4  B.4.1   no sidecars; metadata via stdout JSON
+    [1.1]-B.5  B.5.5 + B.5.6  per-user cookies for registered (encrypted
+                        at rest; per-user isolated; never logged;
+                        rotatable; deleted with account) + anonymous public
+                        access via Cloudflare Turnstile (no cookies; age-
+                        restricted fails with clear message; per-IP rate
+                        limit)
+    [1.1]-B.6  B.6.2   yt-dlp defaults; no explicit retry flags
+    [1.1]-B.7  B.7.1   -o template <downloads>/<user_id>/%(title)s-
+                        %(height)sp.%(ext)s; --no-overwrites; wrapper
+                        handles -[n] collision
+    [1.1]-B.8  B.8.2   no explicit scope-boundary list; decided at
+                        encounter against commercialization-ready standard
+    [1.1]-C.1  C.1.1   --print-json in download invocation
+    [1.1]-C.2  C.2.1   fields video_id, title, height, ext,
+                        duration_seconds, uploader, webpage_url,
+                        thumbnail_url, filesize_approx
+    [1.1]-C.3  C.3.1   @dataclass VideoMetadata; metadata: VideoMetadata
+                        | None on DownloadResult
+    [1.1]-C.4  C.4.1   --newline + --progress-template prefix sentinel |
+                        delimiter; split on |
+    [1.1]-C.5  C.5.1   metadata → DownloadResult.metadata; progress →
+                        on_progress; engine never touches Redis/DB/SSE
+    [1.1]-D.1  D.1.1   0 success; negative → signal cancelled/timeout;
+                        positive non-zero → failure classified via stderr;
+                        other → unknown
+    [1.1]-D.2  D.2.1   error_code set: unavailable, private,
+                        age_restricted, geo_blocked, members_only,
+                        network, format_unavailable, rate_limited, unknown
+    [1.1]-D.3  D.3.1   transient-only retry (network, rate_limited); up to
+                        3 attempts; backoff 5s, 15s; permanent fail
+                        immediately
+    [1.1]-D.4  D.4.1   error_code → friendly user message; raw stderr →
+                        logs/download-YYYYMMDD.log + job record; UI sees
+                        code + friendly message only
+    [1.1]-D.5  D.5.1   timeout → status="timeout"; cancel → "cancelled";
+                        yt-dlp error → "failed" + error_code
+    [1.1]-D.6  D.6.1   pinned in pyproject.toml + uv.lock
+    [1.1]-D.7  D.7.1   on-demand bump (chore(deps)/fix(deps) commit);
+                        trigger extractor failure or periodic check;
+                        no auto-update
+  Reason: filters — commercial-ready at foundation; modularity (engine
+  pure module); consistency with [0.2] stack; two-machine parity; honest
+  failure handling; reproducibility; low friction.
+
+Contribution to pipeline
+  Pipeline stage 1 — download core. The engine is the first pipeline
+  component: URL in, downloaded media file + metadata out.
+
+Expected output
+  The download engine's complete interface and behaviour spec — callable
+  from the RQ worker; returns DownloadResult; emits ProgressEvent via
+  callback; classified errors; pinned version; upgrade procedure. Ties to
+  project goals (core flow; tiering; multi-user + anonymous; modularity)
+  and portfolio value (clean typed interface; commercial-grade failure
+  handling; reproducible version management).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Invocation mechanics & engine interface
+  A.1.1  sync Popen + line iteration; RQ workers; systemd template
+         launcher on both Y530 and T460s; Docker at deployTracker; N
+         workers = N concurrent downloads; tier caps at FastAPI before
+         enqueue; worker count → [1.3]
+  A.2.1  single sync function run_download(url, *, quality, output_dir,
+         tmp_dir, on_progress) -> DownloadResult
+  A.3.1  @dataclass DownloadResult: job_id, success, status,
+         output_path, metadata, error_code, error_message, started_at,
+         finished_at, elapsed_seconds; status: Literal["completed",
+         "failed","cancelled","timeout"]
+  A.4.1  hard timeout (config default 3600 s); no idle timeout; cancel =
+         SIGTERM → 10 s grace → SIGKILL; cwd unset; env inherit
+  A.5.1  stdout=PIPE, stderr=PIPE; iterate stdout line-by-line; stderr
+         bounded; text=True, bufsize=1
+  A.6.1  callback on_progress(event: ProgressEvent) -> None per line
+  A.7.1  @dataclass ProgressEvent: percent, speed, eta_seconds,
+         downloaded_bytes, total_bytes, raw_line (raw_line required;
+         rest optional)
+  A.8.1  list[str] args; "yt-dlp" from PATH; shell=False; startup
+         shutil.which guard
+
+Part B — Option set, quality & scope
+  B.1.5  5 tiers: 480p (bv*[height<=480]+ba/b[height<=480]); 720p (≤720);
+         1080p (≤1080); audio-only (bestaudio --extract-audio --audio-
+         format mp3); 4K (≤2160, premium-only); --merge-output-format
+         mp4; height-ceiling fallback; 4K gated at FastAPI [3.7]
+  B.2.3  default 720p
+  B.3.5  noob --no-playlist; premium playlist ≤5 videos → 5 jobs; >5 →
+         truncate to first 5 with warning; tier check at FastAPI [3.7]
+  B.4.1  no subtitles / thumbnails / info-JSON sidecar; metadata via
+         stdout JSON (C.1)
+  B.5.5  per-user cookies for registered users — encrypted at rest
+         (SECRET_KEY from creds/secrets.env); storage DB or
+         data/users/<user_id>/cookies.enc; decrypt at job start → temp
+         file → --cookies → delete temp; rotatable; never logged; deleted
+         with account; expiry → clear error; re-upload
+  B.5.6  anonymous public access — Cloudflare Turnstile at submission
+         (siteverify with TURNSTILE_SECRET_KEY); valid → enqueue; invalid
+         → 403; no cookies; age-restricted/private → clear message
+         "requires sign-in cookies; register and upload cookies"; per-IP
+         rate limit [3.10]; Turnstile for logged-in users — open item →
+         Phase 3.3
+  B.6.2  yt-dlp defaults — no explicit retry flags
+  B.7.1  yt-dlp -o "<downloads_dir>/<user_id>/%(title)s-%(height)sp.
+         %(ext)s"; --no-overwrites; wrapper handles -[n] collision after
+         yt-dlp reports path
+  B.8.2  no explicit scope-boundary list; features decided at encounter
+         against commercialization-ready standard
+
+Part C — Metadata & progress parsing
+  C.1.1  --print-json in the download invocation (JSON after download);
+         reconcile: [0.2]-B.2.1 "--dump-json" is shorthand; flag-level
+         resolution here; propose [0.2] appendium A2
+  C.2.1  fields: video_id, title, height, ext, duration_seconds,
+         uploader, webpage_url, thumbnail_url, filesize_approx
+  C.3.1  @dataclass VideoMetadata; metadata: VideoMetadata | None on
+         DownloadResult
+  C.4.1  --newline + --progress-template with prefix sentinel, e.g.
+         PROGRESS|%(progress.percent)s|%(progress.downloaded_bytes)s|
+         %(progress.total_bytes)s|%(progress.speed)s|%(progress.eta)s;
+         parser splits on |; non-prefixed lines pass to raw stream
+  C.5.1  metadata → DownloadResult.metadata; progress → on_progress;
+         engine never touches Redis/DB/SSE; transport-agnostic
+
+Part D — Failure modes, retry & version
+  D.1.1  exit 0 → success; negative → signal (SIGTERM/SIGKILL →
+         cancelled/timeout per A.4.1); positive non-zero → failure
+         classified via stderr; other → unknown failure
+  D.2.1  fixed error_code set: unavailable, private, age_restricted,
+         geo_blocked, members_only, network, format_unavailable,
+         rate_limited, unknown; stderr pattern matching; patterns live
+         in constants [0.7]
+  D.3.1  retry transient only (network, rate_limited) — up to 3 attempts
+         total; backoff 5s, 15s; permanent fail immediately; A.4.1
+         timeout is the outer ceiling; retry counts/backoff in constants
+  D.4.1  error_code → friendly user message (mapped once); raw stderr
+         excerpt → logs/download-YYYYMMDD.log + job record; UI sees code
+         + friendly message only; never raw stderr in UI
+  D.5.1  timeout → status="timeout"; cancel → "cancelled"; yt-dlp error
+         → "failed" + error_code; all distinct
+  D.6.1  pinned in pyproject.toml + uv.lock (single source of truth);
+         container installs from the lock
+  D.7.1  on-demand bump: chore(deps)/fix(deps) commit bumps yt-dlp pin,
+         uv lock, redeploy; trigger extractor failure OR periodic check
+         (monthly); no auto-update
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - DOWNLOAD_TIMEOUT_SECONDS = 3600 (default)
+  - CANCEL_GRACE_SECONDS = 10
+  - RETRY_MAX_ATTEMPTS = 3
+  - RETRY_BACKOFF_SECONDS = (5, 15)
+  - ERROR_CODE_PATTERNS — regex→code map for stderr classification
+  - QUALITY_TIERS — 480p/720p/1080p/audio/4k → -f selector map
+  - DEFAULT_QUALITY = "720p"
+  - PLAYLIST_MAX_PREMIUM = 5
+  - AUDIO_OUTPUT_FORMAT = "mp3"
+  - TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY — config/secret per [0.7]
+  - ERROR_USER_MESSAGES — code → friendly message map
+
+Cross-references / amendments triggered
+  - [0.1] appendium A1 (C.5.1 amended — anonymous public access via
+    Turnstile) — already applied
+  - [0.1] appendium A2 (C.10 ABSOLUTE MODULARITY) — already applied
+  - [0.2] appendium A2 (retire "--dump-json" → "--print-json" in B.2.1
+    wording) — from [1.1]-C.1.1 — pending
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Worker count (systemd template N; illustrative 10) → [1.3]
+  - Per-tier playlist cap reconciliation (premium 5 parallel ↔ 5-video
+    playlist; tier caps at FastAPI) → [3.7] / [1.3]
+  - 4K gating enforcement at FastAPI before enqueue → [3.7]
+  - Per-user cookie storage specifics (DB vs data/users/<user_id>/
+    cookies.enc; key from SECRET_KEY) → Phase 3.3/3.4
+  - Turnstile site key + secret key → parameter inventory per [0.7]
+    (VITE_TURNSTILE_SITE_KEY config; TURNSTILE_SECRET_KEY secret)
+  - Turnstile for logged-in users — skipped or always required → Phase 3.3
+  - Rate limit per IP for anonymous — specifics → [3.10]
+  - SSE payload shape for progress events → [1.4]
+  - Constants (retry counts, backoff, timeout default, error-code
+    patterns, quality tiers map, user messages) → declared in
+    backend/app/core/constants.py per [0.7]
+  - (deferred) features — subtitles, thumbnails, shared-identity cookies
+  - Reconcile [0.2]-B.2.1 "--dump-json" → "--print-json" (appendium A2)
+  - Resume-vs-discard for interrupted downloads → Phase 1.5 ([0.5] A1)
+  - Download lifecycle (retention, cleanup) → Phase 1.5
+  - Filename title-length cap (exact number) → Phase 1.5 ([0.6]-D.6.5)
+  - Skip-vs-suffix policy for same-video/quality re-download → Phase 1.5
+  - Temp cleanup/TTL + orphan sweeper → Phase 1.5
+
+================================================================================
+END OF designTracker-1.1 WRITEUP
+================================================================================

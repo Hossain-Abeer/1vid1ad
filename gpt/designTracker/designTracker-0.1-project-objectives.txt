@@ -672,3 +672,81 @@ OPEN ITEMS CARRIED FROM [0.1]
 ================================================================================
 END OF designTracker-0.1 WRITEUP
 ================================================================================
+
+
+
+
+
+
+
+
+
+================================================================================
+APPENDIUM A1 — amends [0.1]
+================================================================================
+Appended : 2026-12-26
+Amends   : [0.1] — Project objectives (C.5 multi-user posture)
+Reason   : Engineer direction — non-registered users may download (public
+           content) via human verification; registered users get full
+           capability (cookies, profile, tier, history).
+
+CHANGES
+
+  A1.1  C.5.1 amended
+        Was : "multi-user from day 1 (any number of accounts; auth
+               required for all)"
+        Now : "multi-user from day 1 (any number of accounts); registered
+               users get profile, tier, per-user cookies, download
+               history; anonymous (non-registered) access allowed for
+               public content, gated by human verification (Cloudflare
+               Turnstile), no cookies, rate-limited per IP"
+
+  A1.2  Downstream: [1.1]-B.5.5 (per-user cookies for registered) +
+        [1.1]-B.5.6 (anonymous + Turnstile) implement this posture.
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+
+
+
+
+
+
+APPENDIUM A2 — amends [0.1]
+Appended : 2026-12-26
+Amends   : [0.1] — Project objectives (C — Technical Foundation Objectives)
+Reason   : Engineer direction — absolute modularity as project-wide
+           architectural principle; commercialisation-asset posture.
+
+CHANGES
+
+  A2.1  New technical-foundation objective — C.10 ABSOLUTE MODULARITY
+        Every functionality, feature, capability, component, config,
+        and supporting artefact is a modular unit: separate,
+        replaceable, testable, with a clear interface. Minimal
+        monolithic aspect. Applies across code, config, and deployment.
+
+  A2.2  Per-subsection obligation (parallel to the dual-capable
+        obligation C.6.1)
+        Every Phase 1–5 subsection designs its components modularly:
+        distinct responsibilities, explicit interfaces, no shared
+        mutable state across modules, no concealed coupling. Each
+        module is a candidate monetizable unit at dollarTracker.
+
+  A2.3  Tracker-level effects
+        - devTracker     : builds per-module; module boundaries are the
+                           unit of dev and test
+        - deployTracker  : modularizes deployment — each deployment
+                           component is a separate modular unit
+        - dollarTracker  : monetizes modules individually
+
+  A2.4  Drawbacks acknowledged
+        More boundaries = more interface code, more files, more
+        ceremony. Accepted trade-off for replaceability + monetizable
+        granularity.
+
+
+This is my standing principle across all projects — apply it to VoiceBuddy too. Record it in VoiceBuddy's [0.1] (via appendium or however VoiceBuddy's state fits).

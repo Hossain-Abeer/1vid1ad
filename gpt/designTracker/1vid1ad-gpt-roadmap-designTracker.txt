@@ -52,7 +52,10 @@ GPT's role per roadmap type:
   - devTracker    : implementation guide. Guide the build of what was
                     designed.
   - deployTracker : deployment guide. Guide config/setup of the target
-                    machines.
+                    machines (includes Dockerization at deployment).
+  - dollarTracker : commercialization guide. Guide the monetization
+                    push (billing, ads, scale, commercial-server
+                    provisioning).
 
 GPT is used as an aide/companion throughout every 1vid1ad roadmap —
 designTracker, devTracker, deployTracker — aiding, guiding, and consulting on
@@ -289,6 +292,13 @@ Partwise consultation
     the engineer may accept, amend, or ask for a different split.
   - Per-part decisions lists feed the DECISIONS SUMMARY once all parts
     are settled.
+  - DECISIONS SUMMARY timing (strict) : the DECISIONS SUMMARY is printed
+    ONLY once ALL parts of the subsection are settled — NEVER per part.
+    Between parts, the AI moves directly to the next part's teaching
+    turn — no summary. The writeup is NEVER mentioned (no "awaiting
+    instruction to write…") until the summary is validated AND the
+    engineer gives explicit instruction. A premature summary OR a
+    premature writeup prompt is a violation.
   - Do not bundle multiple parts into one teaching turn; do not present
     the next part until the engineer has settled the current one.
 
@@ -336,10 +346,11 @@ self-initiated rather than a graded assignment:
 --------------------------------------------------------------------------------
 10. TRACKER FILES & NAMING
 --------------------------------------------------------------------------------
-- Tracker subdirs: gpt/designTracker/, gpt/devTracker/, gpt/deployTracker/
-  (camelCase).
+- Tracker subdirs: gpt/designTracker/, gpt/devTracker/, gpt/deployTracker/,
+  gpt/dollarTracker/ (camelCase).
 - Tracker files (project-prefixed): <project>-gpt-roadmap-<type>.txt
-  (e.g. 1vid1ad-gpt-roadmap-designTracker.txt).
+  (e.g. 1vid1ad-gpt-roadmap-designTracker.txt,
+   1vid1ad-gpt-roadmap-dollarTracker.txt).
 - Per-subsection writeups: designTracker-<X.Y>-<topic>.txt (snake_case
   topic) — same directory as the tracker.
 - Writeup location is declared once at tracker level (header) — all
@@ -363,7 +374,10 @@ Structure within a subsection [X.Y]:
   - Decision point : A.1, A.2, A.3 … (each is ONE decision)
   - Options        : A.1.1, A.1.2, A.1.3 … (each option taught)
   - Recommendation : mandatory for every decision point A.n — omitting it
-                     is a violation.
+                     is a violation. The recommendation MUST carry a
+                     brief rationale (the WHY — tied to the filters /
+                     trade-offs), not just the option handle. Same
+                     brevity as the option briefings.
   - Emergent options : if a decision emerges mid-discussion that was NOT
                        one of the pre-taught options, it is assigned a
                        fresh option handle (continuing the option
@@ -413,6 +427,15 @@ Teaching presentation:
     where options are compared at a decision point (each option row
     carries its handle in a Handle column); where families / approaches
     / criteria sets / proposed numbers are compared in the framing.
+  - Mechanical / technical depth on request : the teaching turn IS the
+    briefing — each option taught at its usual depth (what it is, how
+    it works, trade-offs, recommendation). If the briefing did not
+    teach deep enough, the engineer asks for more; the AI then delivers
+    a mechanical / technical deep-dive (process topology, data flow,
+    OS/kernel-level mechanics, message-passing, memory model, etc.).
+    SEQUENCE IS MANDATORY: briefing first, deep-dive only on request.
+    The AI does not pre-emptively deliver the deep-dive inside the
+    briefing turn; the engineer asks when the briefing fell short.
 
 Subsection references — written as [x.y] everywhere (e.g. [0.5], [1.1]).
 
@@ -489,6 +512,9 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
     Why   : Anchor for every downstream decision.
     How   : TBD — settled at 0.1.
     Where : project-level anchor (no pipeline contribution).
+      Appendium A1: C.5.1 amended — anonymous public access allowed via
+                  Turnstile; registered users get full capability.
+                  See [0.1] writeup, appendium A1.
 
 [x] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
     What  : Decide OS/runtimes, programming language(s), ecosystem/stack(s),

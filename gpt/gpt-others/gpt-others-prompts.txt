@@ -9,7 +9,7 @@ next
 
 
 
-[1.1]-B 
+[1.1]-C
 confirm all your recommendations. 
 next 
 
@@ -20,6 +20,11 @@ confirm all your recommendations. if nothing needed to alter/adapt from other, n
 [0.5]
 valid. 
 now proceed to do its .txt writeup, make sure to include everything we've discussed and everything you taught me. be thorough
+
+
+[0.5]
+valid. 
+now proceed to do its .txt writeup, make sure to include everything we've discussed and everything you taught me. also the awareness and nuances mentioned/discussed here. be thorough
 
 
 [0.5]
@@ -54,6 +59,12 @@ print all split parts
 [0.5]
 now '1vid1ad-..Tracker's [0.5] could well be very similar to 'VoiceBuddy-..Tracker's [0.5], as both are revolved on the same set of devices. could 'VoiceBuddy-..Tracker's [0.5]'s writeup aid you in what already could be decided, or with data for you to teach & prompt efficiently? uploaded now, then you propse 'subsec part split' or vice versa?
 
+
+
+
+
+because even if self-consumption is the 1st milestone, the webapp must have been developed at foundation to be 'commercial-use ready'. 
+does this cause significant changes to justify re-issue of [1.1]-A?
 
 
 
@@ -153,6 +164,7 @@ both y530 & t460s are intended to be used in tandem; y530 when at home, t460s wh
 and as we speak, I am logged into y530's windows OS. Kali Linux will be used when implementing devTracker, as designTracker could be worked on irrespective of OS.
 
 CPU-GPU capable: program must be developed with two 'branches of the pipeline' as its foundation - CPU-only, and GPU-enabled. let me explain, we are assumed to host it on T460s, but it doesn't have GPU so our app is CPU-only. but as we will be developing the app on both Y530 & T460s in tandem, like when I am home, it's always the Y530, when I travel, it's T460s - the app will have GPU-enabled processing so that its 'GPU-branch pipeline' could be 'tested' and utilized. of course, Y530 will not host the app for self-consumption. but when we commercialize the app, we intend to host the webapp on dedicated server - this 'GPU-branch pipeline' will then be ready to use, built in parallel with CPU-branch pipeline. furthermore, if as native app, we could expect smartphones to have the native app, and GPU-branch pipeline will become utilized again. needless to say, 'maxxed core utilization by default' for both CPU & GPU.
+so even if self-consumption is the 1st milestone, the webapp must have been developed at foundation to be 'commercial-use ready'
 
 
 about-me:
