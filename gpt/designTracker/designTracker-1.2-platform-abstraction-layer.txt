@@ -1,0 +1,971 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[1.2] PLATFORM ABSTRACTION LAYER
+================================================================================
+File     : designTracker-1.2-platform-abstraction-layer.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [1.2]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The platform abstraction layer — the wrapper-level policy layer that lets
+  YouTube be the first platform and future platforms integrate without
+  touching the download engine. It defines what a "platform" is, what the
+  abstraction adds on top of yt-dlp's own extractors, how a platform's
+  policy is expressed in code, the axes along which platforms vary, and how
+  a platform is detected, registered, and added.
+
+SCOPE
+  Includes: platform definition and canonical identifier; abstraction scope
+  (policy layer, not extraction); activation state (active-now); policy
+  expression (data-first, frozen dataclass); module layout and registry;
+  registry lookup API; logic location (`ops.py`); per-platform variation
+  axes (quality tiers availability, format selector, playlist support/cap,
+  cookie policy, error-code mapping, filename rules, feature flags);
+  URL → platform detection; unknown-platform handling; adding a new
+  platform; YouTube-only initial state; the `platform_unsupported`
+  error_code extension.
+  Explicitly excludes: which second platform to integrate (decided at
+  encounter — [1.1]-B.8.2 posture); platform-specific UI; the API endpoints
+  that submit URLs (`api/`, Phase 3.1); rate limiting per anonymous IP
+  ([3.10]); a per-platform DB schema (Phase 3, if needed); monetization of
+  platform-specific features (dollarTracker); the engine's own invocation
+  mechanics ([1.1] settled); parallel download orchestration ([1.3]);
+  download state & progress reporting ([1.4]); storage/naming lifecycle
+  ([1.5]).
+
+QUESTION
+  What is a "platform" in this layer; what does the abstraction add on top
+  of yt-dlp's extractors; how is a platform's policy expressed in code;
+  which axes vary per platform; how is a platform detected from a URL, how
+  is a new platform added, and what does the YouTube-only initial state
+  declare?
+
+SETTLED FORM
+  Part A — platform = a yt-dlp extractor-supported site; `platform_id` =
+  yt-dlp's `extractor_key`; abstraction = wrapper-level policy layer (data
+  + optional logic), not extraction; active-now (`services/platforms/
+  youtube.py` holds YouTube policy; engine consults the abstraction;
+  [1.1]'s YouTube-shaped policy data finds its proper home here).
+  Part B — data-first policy (`@dataclass(frozen=True) PlatformPolicy`) +
+  optional override callables; one module per platform; explicit registry
+  in `services/platforms/registry.py`; `get_policy(platform_id)` raises
+  `UnknownPlatformError` on miss; generic operations in
+  `services/platforms/ops.py`; per-platform logic only via override.
+  Part C — axes: universal tier enum + per-platform `available_tiers`;
+  shared selector builder + universal mp4; per-platform `supports_playlist`
+  + `playlist_cap` (default 5); per-platform `cookie_required_errors` set;
+  per-platform `error_code_patterns`; shared filename rules; per-platform
+  `feature_flags` (empty default).
+  Part D — URL → platform detection by pre-resolve simulate pass
+  (`yt-dlp --simulate --print extractor_key URL`); unknown `extractor_key`
+  → `UnknownPlatformError` → `platform_unsupported` error_code, user
+  message "this platform is not yet supported — YouTube only for now";
+  new platform = new module + one registry line + tests, no engine change;
+  YouTube policy populated from [1.1]'s settled content — `PLATFORMS =
+  {"youtube": YOUTUBE_POLICY}` one entry; extend error_code set with
+  `platform_unsupported`.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.1]-B.1.1 settled YouTube-first with "more platforms later, integrated
+  as we proceed". [0.1]-C.10 (absolute modularity, appendium A2) requires
+  the multi-platform capability be a self-contained module — not embedded in
+  the engine. [0.4]-E.1.1 settled `services/platforms/` as the home. [1.1]
+  is the settled engine interface (run_download, DownloadResult,
+  ProgressEvent, error_code set, quality tiers, cookies, filename) —
+  YouTube-shaped policy data. [1.1]-B.8.2 settled no explicit scope-boundary
+  list — features decided at encounter. yt-dlp already handles 1000+ sites
+  via its own extractors — the multi-platform *extraction* exists at
+  yt-dlp's level. What a wrapper-level abstraction adds on top must be
+  decided.
+
+OBJECTIVE TIE
+  [0.1]-B.1.1  YouTube first; more platforms later
+  [0.1]-C.10   ABSOLUTE MODULARITY → platform policy is a module, not
+               embedded in the engine
+  [0.1]-B.3    freemium tiers → 4K premium gate, playlist cap per tier
+  [0.1]-B.5    parallel caps 2/5 → premium playlist ≤5 matches cap
+  [0.1]-C.4    auth + OAuth → per-user cookies; cookie policy per platform
+  [0.1]-A.3.3  core flow "choose quality" → quality tiers per platform
+  [0.1]-D.2    public portfolio repo → clean module structure
+  [0.2]-B.2    yt-dlp CLI subprocess → extractor_key available via yt-dlp
+  [0.4]-E.1.1  `services/platforms/` as home
+  [1.1]-B.1.5  quality tiers → per-platform availability
+  [1.1]-B.3.5  tier-based playlists → per-platform support/cap
+  [1.1]-B.5.5/B.5.6  cookies → per-platform cookie_required_errors
+  [1.1]-D.2.1  error_code set → per-platform stderr patterns
+  [1.1]-B.7.1  filename template → shared, per-platform override escape
+  [1.1]-B.8.2  no scope-boundary list → feature_flags forward-compatible
+
+IF UNDECIDED
+  [1.1]'s YouTube-shaped policy data (quality tiers, playlist caps, error
+  patterns, cookie policy, filename) would sit embedded in the engine's
+  decisions rather than a module of its own. Adding a second platform would
+  require touching the engine — violating [0.1]-C.10. Tier gating (4K
+  premium, playlist cap) would have no per-platform home. Unknown platforms
+  would either be silently downloaded with wrong gating or crash the job
+  without a clear message.
+
+FILTERS
+  F1  commercial-ready at foundation — tier gating, caps, cookie policy
+      must be per-platform policy, not hard-coded YouTube assumptions
+  F2  modularity ([0.1]-C.10) — platform policy is a module; adding a
+      platform is a contained change
+  F3  consistency with [1.1] engine interface (engine's signatures
+      unchanged; policy consulted at invocation)
+  F4  no silent fallbacks (unknown platform → loud failure)
+  F5  truthful detection (yt-dlp's own URL resolution, not a maintained
+      regex table)
+  F6  forward-compatible (feature flags; no pre-declared taxonomy —
+      [1.1]-B.8.2)
+  F7  VoiceBuddy comparison: [1.2] is all-NEW — VoiceBuddy's [1.2] was
+      Model Hosting & Sandboxing; no inheritance to lean on
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [1.2] is the abstraction boundary
+between the engine ([1.1]) and future platforms. VoiceBuddy [1.2] was
+Model Hosting & Sandboxing — completely different content; no inheritance.
+All [1.2] decisions are NEW, anchored on [0.1] objectives, [0.4] layout,
+and [1.1] settled interface. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — WHAT A PLATFORM IS & ABSTRACTION SCOPE
+--------------------------------------------------------------------------------
+
+1. [1.2]-A.1 — What a platform is
+  Context (inline): definition first — the abstraction's scope depends on
+  what a "platform" is. yt-dlp's terminology: each site is an *extractor*
+  (1000+ built-in). yt-dlp's JSON output (`--print-json`, [1.1]-C.1.1)
+  carries `extractor_key` — the canonical platform identifier. The
+  wrapper's `platform_id` string mirrors that.
+  Options:
+    A.1.1  Platform = a source site supported by yt-dlp's extractors;
+           identified by a stable platform_id (= yt-dlp's extractor_key;
+           e.g. "youtube", "vimeo").
+    A.1.2  Platform = broader than yt-dlp's extractors (any site we could
+           add support for).
+    A.1.3  Platform = YouTube only, by design.
+  Recommendation: A.1.1 — the wrapper sits on yt-dlp; yt-dlp's extractor
+  set is the concrete, testable boundary of "what platforms exist";
+  extractor_key gives the canonical id (from post-download metadata; Part D
+  settles pre-download detection).
+  SETTLED: A.1.1.
+
+2. [1.2]-A.2 — What the abstraction adds on top of yt-dlp
+  Context (inline): yt-dlp already does — URL support detection; extractor
+  routing; format negotiation; cookies; retries; metadata JSON; download.
+  What yt-dlp does NOT provide (and the wrapper needs) is product-level
+  policy around a platform: tier-based quality gating (4K premium-only —
+  yt-dlp has no tier concept); tier-based playlist caps (noob single /
+  premium ≤5 — yt-dlp has no tier); per-platform cookie policy (when
+  cookies matter / which content requires them); per-platform error-code
+  mapping (stderr text is platform-specific — the [1.1]-D.2.1 error_code
+  set is wrapper-level); per-platform filename rules; per-platform
+  quality-tier availability (does this platform even have 4K? audio-only?);
+  per-platform rate limits (wrapper-level, later). The abstraction is
+  therefore a wrapper-level policy layer, not a reimplementation of
+  extraction.
+  Options:
+    A.2.1  Abstraction = wrapper-level policy layer (data + optional
+           logic): quality tiers, tier gating, playlist caps, cookie
+           policy, error-code mapping, filename rules, rate limits — NOT
+           extraction.
+    A.2.2  Abstraction = full adapter (each platform gets a class that
+           wraps yt-dlp calls for that platform).
+    A.2.3  Abstraction = only a thin URL-detection helper.
+  Recommendation: A.2.1 — yt-dlp's multi-platform extractors already handle
+  the extraction; the wrapper's value is product policy per platform (tier
+  gating, caps, cookies, error mapping); duplicating extraction would be
+  rework against yt-dlp's core strength.
+  SETTLED: A.2.1.
+
+3. [1.2]-A.3 — Existence & activation state
+  Context (inline): the [1.1] settled decisions are already YouTube-shaped
+  policy data — quality tiers B.1.5 (480p/720p/1080p/audio/4K premium),
+  playlist caps B.3.5 (noob single / premium ≤5), error codes D.2.1
+  (unavailable / private / age_restricted / …), cookie policy B.5.5/B.5.6
+  (per-user cookies + anonymous Turnstile). Under A.2.1, this data's proper
+  home is the platform abstraction — moving it there is housing it
+  correctly, not rework. "Dogfooding" the abstraction — using it for
+  YouTube — ensures the interface is exercised against a real platform, not
+  paper-designed. [0.1]-C.10 (absolute modularity) argues for the module
+  existing now; [1.1]-B.8.2 is neutral.
+  Options:
+    A.3.1  Active-now: abstraction exists; services/platforms/youtube.py
+           holds the YouTube policy; the engine consults the abstraction
+           for policy at invocation; YouTube path goes through it.
+    A.3.2  Dormant: interface exists; YouTube path calls yt-dlp directly;
+           abstraction engages when a second platform lands.
+    A.3.3  Skip: no abstraction; extract when second platform arrives.
+  Recommendation: A.3.1 — dogfood the abstraction; [1.1]'s YouTube-shaped
+  policy data moves to services/platforms/youtube.py as its correct home
+  (not rework — the [1.1] decisions remain valid, the abstraction is where
+  they are housed); the engine keeps its interface (run_download signature
+  unchanged) but its internal policy lookups consult the abstraction;
+  adding a second platform is a new module + registry entry.
+  SETTLED: A.3.1.
+
+--------------------------------------------------------------------------------
+PART B — ADAPTER INTERFACE SHAPE
+--------------------------------------------------------------------------------
+
+4. [1.2]-B.1 — Expressing a platform's policy
+  Context (inline): under A.2.1 the policy is mostly data (quality tiers,
+  caps, cookie policy, error patterns, filename rules). A few operations
+  may need logic (format-selector construction from a tier; error
+  classification matching). The shape decides how a new platform is
+  authored.
+  Options:
+    B.1.1  Data-first: a per-platform policy dataclass (data) + optional
+           per-platform override callables where logic truly differs.
+    B.1.2  Protocol/ABC Platform — every axis a method.
+    B.1.3  Pure data — no methods or overrides at all.
+    B.1.4  Plain dict per platform.
+  Recommendation: B.1.1 — data-first honours A.2.1's "policy layer (data +
+  optional logic)"; typed; overrides only when a platform genuinely
+  differs.
+  SETTLED: B.1.1.
+
+5. [1.2]-B.2 — Policy container type
+  Context (inline): the policy is read-only at runtime — a frozen/typed
+  container prevents accidental mutation and matches [1.1]'s typed-
+  dataclass convention (A.3.1, A.7.1, C.3.1).
+  Options:
+    B.2.1  @dataclass(frozen=True) PlatformPolicy.
+    B.2.2  Pydantic BaseModel.
+    B.2.3  TypedDict.
+    B.2.4  Plain dict.
+  Recommendation: B.2.1 — frozen dataclass: typed, immutable at runtime,
+  matches the engine's convention.
+  SETTLED: B.2.1.
+
+6. [1.2]-B.3 — Module layout & registry
+  Context (inline): [0.4]-E.1.1 settled services/platforms/ as the home.
+  Per-platform policy needs a module; the engine needs a lookup. Modularity
+  ([0.1]-C.10) argues one module per platform; a single-file dump would
+  monolith as platforms grow.
+  Options:
+    B.3.1  One module per platform (services/platforms/youtube.py exporting
+           POLICY); registry in services/platforms/registry.py —
+           PLATFORMS: dict[str, PlatformPolicy] populated by explicit
+           imports.
+    B.3.2  Single platforms.py with all policies.
+    B.3.3  Auto-discovery (pkgutil / entry points).
+    B.3.4  JSON/YAML policy files.
+  Recommendation: B.3.1 — one module per platform; explicit registry;
+  minimal and modular.
+  SETTLED: B.3.1.
+
+7. [1.2]-B.4 — Registry lookup API
+  Context (inline): the engine looks up a policy by platform_id (from
+  yt-dlp's extractor_key — Part D settles pre-download detection). Unknown
+  platform must not silently proceed with a wrong/default policy.
+  Options:
+    B.4.1  get_policy(platform_id) -> PlatformPolicy; raises
+           UnknownPlatformError on miss; engine catches → error_code.
+    B.4.2  Returns None; caller checks.
+    B.4.3  Default fallback policy.
+  Recommendation: B.4.1 — raise on unknown; loud failure; engine maps to an
+  error_code ([1.1]-D.2.1's set is extensible).
+  SETTLED: B.4.1.
+
+8. [1.2]-B.5 — Where the logic lives
+  Context (inline): the policy is data; operations on it (building the -f
+  selector from a tier; matching stderr → error_code; checking playlist cap
+  by tier) are logic. Co-locating as methods (B.5.2) couples data+logic;
+  keeping in the engine (B.5.3) scatters policy logic. Generic where
+  possible (one build_format_selector for all platforms since -f is
+  yt-dlp-shared).
+  Options:
+    B.5.1  Free functions in services/platforms/ops.py — operate on any
+           PlatformPolicy: build_format_selector(policy, quality,
+           is_premium), classify_error(policy, stderr) -> str,
+           is_playlist_allowed(policy, tier) etc.; platform-specific logic
+           = optional override callable on the policy.
+    B.5.2  Methods on PlatformPolicy.
+    B.5.3  Logic in the engine.
+    B.5.4  Per-platform module functions (youtube.ops(...)).
+  Recommendation: B.5.1 — ops.py holds generic operations on PlatformPolicy;
+  overrides only if a platform truly differs.
+  SETTLED: B.5.1.
+
+--------------------------------------------------------------------------------
+PART C — PER-PLATFORM VARIATION AXES
+--------------------------------------------------------------------------------
+
+Context (inline): A.1 settled platform_id = extractor_key; A.2.1 settled
+policy layer; B.1/B.2 settled frozen PlatformPolicy dataclass; B.5.1
+settled generic ops in ops.py. This part decides the fields of
+PlatformPolicy — the axes along which platforms vary. [1.1]'s YouTube-
+shaped policy data finds its per-platform home here.
+
+9. [1.2]-C.1 — Quality tier availability
+  Context (inline): [1.1]-B.1.5 settled 5 tiers — 480p / 720p / 1080p /
+  audio-only / 4K (4K premium-only). Different platforms offer different
+  qualities — some have no 4K; some have no separate audio-only; some only
+  offer 360p. The tier taxonomy is universal (a fixed enum); availability
+  is per-platform. Premium gating (4K = premium) is a universal rule;
+  availability is a platform fact.
+  Options:
+    C.1.1  Universal tier enum (5 tiers) + per-platform available_tiers:
+           frozenset[QualityTier]; premium gate universal (4K = premium);
+           selecting an unavailable tier → error.
+    C.1.2  Per-platform custom tier list (no universal enum).
+    C.1.3  All 5 always available (height ceiling falls back silently).
+  Recommendation: C.1.1 — universal enum keeps UI/DB/API stable; per-
+  platform availability tells the truth; error on unavailable is honest;
+  ops.build_format_selector reads both the enum and the availability set.
+  SETTLED: C.1.1.
+
+10. [1.2]-C.2 — Format selector & container preference
+   Context (inline): [1.1]-B.1.5 settled selectors — bv*[height<=N]+ba/
+   b[height<=N]; --merge-output-format mp4; audio-only via --extract-audio
+   --audio-format mp3. Most platforms follow the same yt-dlp -f mini-
+   language (yt-dlp-shared, not per-extractor), so the generic builder
+   works for nearly all. Container preference: mp4 default; some platforms
+   only ship webm — --merge-output-format mp4 transcodes when the source
+   isn't mp4 (ffmpeg handles it).
+   Options:
+     C.2.1  Shared selector builder in ops.py (same -f grammar all
+            platforms); universal container preference mp4; per-platform
+            override callable ONLY if a platform needs a different
+            selector.
+     C.2.2  Per-platform selector strings stored in policy.
+     C.2.3  Container preference per platform as a field.
+   Recommendation: C.2.1 — yt-dlp's -f grammar is shared; a generic builder
+   suffices; per-platform override is the escape hatch if ever needed;
+   container default mp4 universally (no field until a platform forces a
+   different choice).
+   SETTLED: C.2.1.
+
+11. [1.2]-C.3 — Playlist support & cap
+   Context (inline): [1.1]-B.3.5 settled tier-based playlists — noob single
+   video (--no-playlist); premium playlist ≤5 videos → 5 jobs; >5 truncate
+   with warning. Different platforms have different playlist realities —
+   some have no playlists (a playlist URL is just a video); some have
+   playlists with different sizes. Premium cap 5 is a product rule
+   (matches premium parallel cap [0.1]-B.5.1); platform support is a fact.
+   Options:
+     C.3.1  Per-platform supports_playlist: bool + playlist_cap: int
+            (default 5); noob always --no-playlist regardless of platform.
+     C.3.2  Universal support + universal cap 5 (no per-platform field).
+     C.3.3  No playlist support at all (always --no-playlist).
+   Recommendation: C.3.1 — supports_playlist (false → treat as single
+   video; --no-playlist always); playlist_cap (int, default 5) — tunable
+   per platform if a platform's own limits differ; noob --no-playlist
+   universal.
+   SETTLED: C.3.1.
+
+12. [1.2]-C.4 — Cookie policy
+   Context (inline): [1.1]-B.5.5 + B.5.6 settled per-user cookies for
+   registered users; anonymous public access via Cloudflare Turnstile;
+   age-restricted/private/members-only fails with a clear message for
+   anonymous. Cookie need varies per platform — YouTube needs cookies for
+   age-restricted/private/members-only; some platforms never need cookies
+   (all content public); some need cookies for everything. The link: an
+   error_code tells us what failed; the platform policy tells us what the
+   user should do (upload cookies / can't be helped).
+   Options:
+     C.4.1  Per-platform cookie_required_errors: frozenset[error_code] —
+            the set of error codes that mean "user needs to upload cookies
+            for this"; UI message derives from the code + the set; e.g.
+            YouTube: {age_restricted, private, members_only}; a fully-
+            public platform: frozenset() (empty — cookies never help).
+     C.4.2  Per-platform cookie_mode: Literal["never","some","all"].
+     C.4.3  Universal cookie policy (YouTube-shaped for all).
+   Recommendation: C.4.1 — the cookie_required_errors set is precise; the
+   UI message for those codes is "upload cookies to access this content";
+   for non-set codes it's the plain friendly message; anonymous users
+   hitting a set code get "register + upload cookies" ([1.1]-B.5.6).
+   SETTLED: C.4.1.
+
+13. [1.2]-C.5 — Error-code mapping per platform
+   Context (inline): [1.1]-D.2.1 settled a fixed error_code set
+   (unavailable / private / age_restricted / geo_blocked / members_only /
+   network / format_unavailable / rate_limited / unknown) classified by
+   matching stderr patterns. stderr text is platform-specific — YouTube's
+   "Sign in to confirm your age" is a YouTube extractor string; other
+   platforms' extractors produce different text for the same failure. The
+   mapping stderr → error_code is therefore per-platform data (in the
+   policy). The generic classifier in ops.py (B.5.1) applies the policy's
+   patterns and returns a code; falling back to unknown when no pattern
+   matches.
+   Options:
+     C.5.1  Per-platform error_code_patterns: tuple[(pattern,
+            error_code), ...] in the policy; generic classifier applies
+            them; unknown fallback.
+     C.5.2  Universal pattern set (YouTube-shaped for all).
+     C.5.3  Per-platform classifier function (no data patterns).
+   Recommendation: C.5.1 — patterns are data in the policy;
+   ops.classify_error(policy, stderr) -> error_code is the generic
+   classifier; unknown fallback.
+   SETTLED: C.5.1.
+
+14. [1.2]-C.6 — Filename & title-length rules
+   Context (inline): [1.1]-B.7.1 settled -o "<downloads_dir>/<user_id>/
+   %(title)s-%(height)sp.%(ext)s" + --no-overwrites + wrapper -[n]
+   collision; [0.6]-D.6.5 settled <youtube_title>-<vid_quality>.<ext> +
+   -[n]; title sanitization via --restrict-filenames / --windows-filenames;
+   title length cap TBD at Phase 1.5. yt-dlp's --restrict-filenames is
+   generic across platforms; the title comes from yt-dlp's title field
+   (standardized across extractors). Title-length cap is a filesystem
+   concern (most Linux filesystems: 255 bytes filename) — universal, not
+   per-platform. Filename rules are therefore largely shared, with per-
+   platform overrides only if a platform's title field behaves oddly.
+   Options:
+     C.6.1  Shared filename rules (universal template, sanitization, cap);
+            per-platform override callable only if needed.
+     C.6.2  Per-platform template field in the policy.
+     C.6.3  Per-platform title-length cap field.
+   Recommendation: C.6.1 — filename rules stay shared (yt-dlp's fields are
+   standardized); per-platform override available if ever needed; title-
+   length cap decided at Phase 1.5 ([0.6]-D.6.5 / [1.5]).
+   SETTLED: C.6.1.
+
+15. [1.2]-C.7 — Feature flags & remaining policy fields
+   Context (inline): a few remaining axes could belong in the policy — e.g.
+   subtitle support (only if subtitles added later; currently out per
+   [1.1]-B.4.1), live-stream handling, thumbnail support, metadata field
+   availability. [1.1]-B.8.2 settled no scope-boundary list — features
+   decided at encounter. So the policy needs a forward-compatible field for
+   feature flags without pre-declaring all features.
+   Options:
+     C.7.1  Per-platform feature_flags: frozenset[str] (empty default;
+            named features added at encounter when a feature lands on a
+            platform); no pre-declared feature taxonomy; metadata-field
+            availability handled generically (missing → None in
+            VideoMetadata per [1.1]-C.3.1).
+     C.7.2  Pre-declared feature-flag taxonomy.
+     C.7.3  No feature-flag field.
+   Recommendation: C.7.1 — feature_flags: frozenset[str] empty by default;
+   features named as they land (e.g. "subtitles" if/when that feature
+   exists); metadata-field availability is generic (optional fields in
+   VideoMetadata — None when absent).
+   SETTLED: C.7.1.
+
+  RESULTING PlatformPolicy SHAPE (illustrative):
+    @dataclass(frozen=True)
+    class PlatformPolicy:
+        platform_id: str                              # A.1.1
+        available_tiers: frozenset[QualityTier]       # C.1.1
+        supports_playlist: bool                        # C.3.1
+        playlist_cap: int                              # C.3.1 (default 5)
+        cookie_required_errors: frozenset[ErrorCode]   # C.4.1
+        error_code_patterns: tuple[tuple[str, ErrorCode], ...]  # C.5.1
+        feature_flags: frozenset[str] = frozenset()    # C.7.1
+        # Optional escape-hatch overrides (B.1.1 / C.2.1 / C.6.1):
+        format_selector_override: Callable | None = None
+        filename_rule_override: Callable | None = None
+
+--------------------------------------------------------------------------------
+PART D — DETECTION, REGISTRATION & EXTENSION
+--------------------------------------------------------------------------------
+
+16. [1.2]-D.1 — URL → platform detection timing & mechanism
+   Context (inline): the engine needs the platform to look up its policy
+   before invoking yt-dlp (to gate 4K, playlist cap, cookie policy, per-tier
+   decisions). But extractor_key comes from yt-dlp's JSON — printed after
+   download ([1.1]-C.1.1, --print-json). Chicken-and-egg: policy needed
+   before download, extraction id available after. yt-dlp can resolve URL →
+   extractor without downloading — yt-dlp --simulate --print
+   "%(extractor_key)s" URL prints the id and stops (network hit, ~1–2 s).
+   Options:
+     D.1.1  Pre-resolve: engine runs a simulate pass first (yt-dlp
+            --simulate --print extractor_key URL) → gets extractor_key →
+            looks up policy → runs the real download with policy-driven
+            flags.
+     D.1.2  Post-resolve: run yt-dlp once; read extractor_key from
+            --print-json output; if policy was needed for gating, re-run
+            with correct flags.
+     D.1.3  URL-host regex map: a small per-platform regex table (host →
+            platform_id).
+     D.1.4  Hybrid: host regex first (fast path); simulate pass only on
+            miss.
+   Recommendation: D.1.1 — pre-resolve via simulate pass: truthful (yt-
+   dlp's own resolution, not a maintained regex table); ~1–2 s acceptable
+   per download; the pre-resolve call is separate from the download call —
+   job failure at pre-resolve (bad URL, unreachable platform) is classified
+   via the unknown error code path (no policy yet) — acceptable; one extra
+   round-trip is a fine price for not maintaining regexes against platform
+   URL churn.
+   SETTLED: D.1.1.
+
+   --------------------------------------------------------------------------
+   MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+   --------------------------------------------------------------------------
+   The chicken-and-egg problem: the engine needs the platform policy
+   BEFORE downloading (to gate 4K premium, to cap playlists, to decide
+   which cookie errors mean "upload cookies"). But yt-dlp only tells us
+   the extractor_key AFTER it starts working on the URL (via --print-json
+   after download — [1.1]-C.1.1).
+
+   Why not regex? Platform URLs churn — youtu.be / m.youtube.com /
+   music.youtube.com / youtube.com/shorts/... / embed links; redirects;
+   shorteners. A maintained regex table is brittle and needs updates
+   whenever YouTube adds a domain.
+
+   Why not post-resolve? If the policy wasn't consulted before the
+   download, then 4K on a non-premium user would download the full 4K
+   file first, then the wrapper would notice "wait, this user isn't
+   premium" — bandwidth wasted, tier gate violated, re-run needed.
+
+   Why pre-resolve works: yt-dlp's --simulate flag does the extraction
+   (URL resolution, metadata fetch, format list) but does NOT download the
+   media. --print "%(extractor_key)s" prints just the platform id. The
+   command:
+     yt-dlp --simulate --print "%(extractor_key)s" "<url>"
+   returns (roughly): youtube
+   in 1–2 seconds. Then the engine looks up PLATFORMS["youtube"], gets the
+   YouTube policy, consults it for gating (is 4K allowed? is playlist
+   allowed? which errors mean cookies?), builds the download command with
+   the policy-driven flags, and runs the real download.
+
+   The pre-resolve is a separate subprocess call (not part of the download
+   Popen chain from [1.1]-A.1). Its own exit-code/error handling: if the
+   pre-resolve fails (bad URL, network down, platform unreachable), the
+   error is classified via the unknown error code path (no policy yet —
+   can't know the platform). The user sees the standard "couldn't resolve
+   URL" message. The pre-resolve uses the same list[str] args / shell=False
+   discipline ([1.1]-A.8.1); the same subprocess layer.
+
+   Cost: ~1–2 s per job. At the download scale (10 s – 10 min per video),
+   the 1–2 s pre-resolve is a small fraction. Acceptable price for
+   truthful detection and zero regex maintenance.
+   --------------------------------------------------------------------------
+
+17. [1.2]-D.2 — Unknown-platform handling
+   Context (inline): a URL that yields an extractor_key not in PLATFORMS
+   (a site yt-dlp supports that we have not designed a policy for — e.g.
+   Vimeo, Twitter, TikTok) or a URL yt-dlp refuses outright (not
+   supported). Different failure cases; must not silently proceed with a
+   default policy.
+   Options:
+     D.2.1  Unknown extractor_key → UnknownPlatformError → error_code
+            platform_unsupported; user-facing message "this platform is
+            not yet supported — YouTube only for now"; no download
+            attempted.
+     D.2.2  Fallback default policy (no gating; generic quality; no caps).
+     D.2.3  Attempt download without policy; enforce nothing.
+   Recommendation: D.2.1 — unknown platform is a clear "not yet supported";
+   message names YouTube as the current platform; if a user's URL is Vimeo,
+   they get a clear refusal (not a silent success with wrong gating).
+   SETTLED: D.2.1.
+
+18. [1.2]-D.3 — Adding a new platform — the workflow
+   Context (inline): [0.1]-B.1.1 settled "more platforms later, integrated
+   as we proceed"; [0.1]-C.10 modularity → adding a platform must be a
+   clean, contained change. The workflow: new module + registry entry +
+   tests. No engine change; no DB change (unless platform-specific data
+   lands); no frontend change.
+   Options:
+     D.3.1  New platform = new services/platforms/<platform_id>.py
+            exporting POLICY: PlatformPolicy + one registry line in
+            registry.py (PLATFORMS["<platform_id>"] = POLICY) + tests in
+            backend/tests/services/platforms/test_<platform_id>.py; no
+            engine change.
+     D.3.2  Platform policy in DB (per-platform config rows).
+     D.3.3  Plugin discovery (auto-import).
+   Recommendation: D.3.1 — the platform module + registry line is the whole
+   change; the engine's get_policy(platform_id) (B.4.1) picks it up; tests
+   cover per-platform classification + gating; [0.1]-C.10 modularity
+   satisfied.
+   SETTLED: D.3.1.
+
+19. [1.2]-D.4 — YouTube-only initial state (what's declared now)
+   Context (inline): [0.1]-B.1.1 settled "YouTube first"; the abstraction
+   is active-now (A.3.1) → the YouTube policy must be declared now — the
+   [1.1] YouTube-shaped policy decisions move into
+   services/platforms/youtube.py as its proper home. What exactly is in
+   the YouTube policy, taken from [1.1]'s settled content?
+   Options:
+     D.4.1  YouTube policy populated from [1.1]'s settled content —
+            platform_id="youtube"; available_tiers = all 5 tiers;
+            supports_playlist=True; playlist_cap=5;
+            cookie_required_errors={age_restricted, private,
+            members_only}; error_code_patterns = YouTube extractor stderr
+            patterns (from [1.1]-D.2.1); feature_flags=frozenset();
+            overrides=None.
+     D.4.2  Empty PLATFORMS dict; YouTube declared later.
+     D.4.3  YouTube policy + placeholder entries for other platforms.
+   Recommendation: D.4.1 — the [1.1] YouTube-shaped decisions find their
+   policy home in services/platforms/youtube.py; the PLATFORMS dict has
+   exactly one entry: {"youtube": YOUTUBE_POLICY}; nothing else is declared
+   until a second platform is decided at encounter ([1.1]-B.8.2 posture).
+   SETTLED: D.4.1.
+
+20. [1.2]-D.5 — Error code for unknown platform & extensibility
+   Context (inline): [1.1]-D.2.1 settled the error_code set: unavailable,
+   private, age_restricted, geo_blocked, members_only, network,
+   format_unavailable, rate_limited, unknown. Unknown platform (D.2.1) →
+   currently maps to unknown — fine as the fallback, but a user seeing
+   "unknown error" for a Vimeo URL is poor UX. Adding a
+   platform_unsupported code is a small extension to the [1.1]-D.2.1 set.
+   Options:
+     D.5.1  Extend [1.1]-D.2.1 error_code set with platform_unsupported;
+            user message "this platform is not yet supported — YouTube
+            only for now"; the [1.1]-D.2.1 set is extensible (constant
+            ERROR_CODE_PATTERNS, ERROR_USER_MESSAGES) — a new code is a
+            new constant entry.
+     D.5.2  Use unknown for unknown platform.
+   Recommendation: D.5.1 — add platform_unsupported to the error_code set;
+   appendium [1.1] records the extension; message names the current
+   platform.
+   SETTLED: D.5.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[1.2] is ALL-NEW for 1vid1ad — VoiceBuddy's [1.2] was Model Hosting &
+Sandboxing (Docker vs systemd; container UID; mount lists). Completely
+different content. No SAME / ADAPTED / DROPPED inheritance.
+
+NEW — 1vid1ad-specific (20 settled decision points):
+  A.1–A.3   platform definition, abstraction scope, activation state
+  B.1–B.5   policy expression, container type, module/registry, lookup
+            API, logic location
+  C.1–C.7   variation axes (quality tiers availability, format selector,
+            playlist support/cap, cookie policy, error-code mapping,
+            filename rules, feature flags)
+  D.1–D.5   detection (pre-resolve simulate pass), unknown platform,
+            adding a platform, YouTube-only initial state, error_code
+            extension
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [1.2]): yt-dlp CLI subprocess ([0.2]-B.2.1), yt-dlp pinned
+([0.2]-E.7.1), extractor_key from yt-dlp ([1.1]-C.1.1), error_code set
+([1.1]-D.2.1), quality tiers ([1.1]-B.1.5), playlist caps ([1.1]-B.3.5),
+cookies ([1.1]-B.5.5/B.5.6), filename template ([1.1]-B.7.1),
+services/platforms/ home ([0.4]-E.1.1), modularity ([0.1] A2/C.10).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — [1.2] is all-NEW.
+  VoiceBuddy [1.2] was Model Hosting & Sandboxing. 1vid1ad [1.2] is the
+  platform abstraction layer. No inheritance; anchors from earlier
+  1vid1ad subsections ([0.1], [0.4], [1.1]).
+
+Note 2 — Active-now (A.3.1).
+  Dogfood the abstraction — [1.1]'s YouTube-shaped policy data moves to
+  services/platforms/youtube.py as its proper home. Not rework: the [1.1]
+  decisions remain valid; the abstraction is where they are housed. The
+  engine keeps its interface (run_download signature unchanged) but its
+  internal policy lookups consult the abstraction. PLATFORMS dict has one
+  entry: {"youtube": YOUTUBE_POLICY}.
+
+Note 3 — Pre-resolve mechanism (D.1.1).
+  The engine needs the policy BEFORE downloading (tier gating, playlist
+  cap, cookie policy) — but extractor_key comes from yt-dlp's JSON after
+  download ([1.1]-C.1.1). Solution: yt-dlp --simulate --print
+  "%(extractor_key)s" URL resolves the platform id in ~1–2 s without
+  downloading. Then policy lookup → policy-driven flags → real download.
+  Truthful (yt-dlp's own resolution); no maintained regex table; 1–2 s
+  acceptable per download. Pre-resolve failure (bad URL, unreachable
+  platform) → classified via the unknown error code path (no policy yet).
+
+Note 4 — Unknown platform message (D.2.1/D.5.1).
+  platform_unsupported error_code extension to [1.1]-D.2.1; user message
+  "this platform is not yet supported — YouTube only for now". Extensible
+  via constant ERROR_CODE_PATTERNS, ERROR_USER_MESSAGES.
+
+Note 5 — [1.1] appendium A3 triggered.
+  Extend [1.1]-D.2.1 error_code set with platform_unsupported. Applied as
+  appendium A3 on the [1.1] writeup + tracker cross-ref.
+
+Note 6 — Policy data still lives as [1.1] settled content.
+  The [1.1] writeup's Settled Content records the YouTube-shaped policy
+  values (tiers, caps, cookies, error patterns, filename). Under A.3.1
+  the policy home is services/platforms/youtube.py; the [1.1] writeup is
+  not rewritten (appendium is the audit trail per [0.7]-D.7) — the policy
+  housing is recorded here in [1.2].
+
+Note 7 — No second platform yet.
+  [1.1]-B.8.2 posture: no scope-boundary list; features decided at
+  encounter. The second platform is decided at encounter — not now.
+  PLATFORMS dict has exactly one entry.
+
+Note 8 — Feature flags forward-compatible (C.7.1).
+  feature_flags: frozenset[str] empty default; named features added at
+  encounter when a feature lands on a platform. No pre-declared taxonomy.
+  Metadata-field availability is generic (missing → None in VideoMetadata).
+
+Note 9 — escape-hatch overrides on PlatformPolicy.
+  format_selector_override / filename_rule_override — Callable | None —
+  only if a platform genuinely differs from the shared builder. Generic
+  operations in ops.py handle all platforms otherwise.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 1 — Backend: download engine & platform layer. Pipeline stage 1 —
+  platform boundary. The abstraction sits between the engine ([1.1]) and
+  yt-dlp's multi-platform extractors.
+
+POSITION
+  Phase 1, second subsection. Follows [1.1] (download engine core); precedes
+  [1.3] (parallel download orchestration), [1.4] (download state & progress
+  reporting), [1.5] (storage/naming/output management).
+
+PREDECESSOR
+  [0.1] objectives (YouTube first; more platforms later; modularity;
+  freemium; auth); [0.4] layout (services/platforms/); [1.1] engine
+  interface (run_download, DownloadResult, ProgressEvent, error_code set,
+  quality tiers, playlist caps, cookies, filename).
+
+SUCCESSOR
+  [1.3] parallel download orchestration (policy-driven per-user caps
+  interplay); [1.4] state & progress reporting (platform_id on the job
+  record); [1.5] lifecycle (per-platform considerations if any); [3.1]
+  API (platform lookup for URL submissions); [3.3] auth/cookies (per-user
+  cookie storage); [3.7] tier enforcement (4K gate per platform; playlist
+  cap per platform); deployTracker (platform modules ship in the
+  container); dollarTracker (monetize per-platform features).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.4] layout; [1.1] settled
+                       interface; [1.1]-B.8.2 posture (no scope list);
+                       engineer direction (active-now; policy layer).
+Processing           : define platform + platform_id; scope the abstraction
+                       (policy layer, not extraction); choose policy
+                       expression (data-first frozen dataclass);
+                       module/registry layout; lookup API; logic location
+                       (ops.py); the variation axes (7 fields); URL →
+                       platform detection (pre-resolve simulate pass);
+                       unknown platform handling; adding-platform workflow;
+                       YouTube-only initial state; error_code extension
+                       (platform_unsupported).
+Output               : the platform abstraction layer's complete spec —
+                       PlatformPolicy dataclass, registry, ops, YouTube
+                       policy populated from [1.1], detection via
+                       simulate pass, adding-platform workflow, unknown-
+                       platform message.
+Software / libraries : yt-dlp (simulate pass for extractor_key);
+                       Python 3.12 dataclasses.
+Pipeline position    : pipeline stage 1 — platform boundary between the
+                       engine and yt-dlp's extractors.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [0.1]-B.1.1 settled YouTube-first with more platforms later; [0.1]-C.10
+  modularity requires the capability be a self-contained module; [0.4]-
+  E.1.1 settled services/platforms/ as home; [1.1] is the settled engine
+  interface with YouTube-shaped policy data; yt-dlp already handles 1000+
+  sites via its extractors. What the abstraction adds on top, how it is
+  expressed, which axes vary per platform, how a platform is detected, and
+  what the YouTube-only state declares are the questions [1.2] settles.
+
+Suggestions (if any)
+  Part A: platform = extractor_key (A.1.1); abstraction = policy layer
+    (A.2.1); active-now (A.3.1).
+  Part B: data-first + optional overrides (B.1.1); frozen dataclass
+    (B.2.1); one module per platform + explicit registry (B.3.1);
+    get_policy raises on miss (B.4.1); generic ops in ops.py (B.5.1).
+  Part C: universal tier enum + per-platform available_tiers (C.1.1);
+    shared selector builder + universal mp4 (C.2.1); per-platform
+    supports_playlist + playlist_cap (C.3.1); per-platform
+    cookie_required_errors (C.4.1); per-platform error_code_patterns
+    (C.5.1); shared filename rules (C.6.1); per-platform feature_flags
+    (C.7.1).
+  Part D: pre-resolve simulate pass (D.1.1); unknown → platform_unsupported
+    (D.2.1); new platform = module + registry line + tests (D.3.1); YouTube
+    policy populated from [1.1] (D.4.1); extend error_code set with
+    platform_unsupported (D.5.1).
+
+Recommendation
+  Adopt the chosen items. yt-dlp keeps extraction; the wrapper owns product
+  policy per platform. The policy is a frozen dataclass; one module per
+  platform + explicit registry; generic ops in ops.py. The axes capture
+  what actually varies: tier availability, playlist support/cap, cookie-
+  required errors, error-code patterns, feature flags. URL → platform via
+  yt-dlp's own simulate pass (truthful, no regex maintenance). Unknown
+  platform → clear platform_unsupported message. YouTube policy populated
+  from [1.1]'s settled content; PLATFORMS dict has one entry; adding a
+  second platform is a new module + one registry line + tests, no engine
+  change.
+
+Decision + reason
+  ADOPTED — engineer confirmed Parts A–D after partwise consultation.
+  Settled content (cited by handle):
+    [1.2]-A.1  A.1.1  platform = extractor_key
+    [1.2]-A.2  A.2.1  abstraction = wrapper-level policy layer
+    [1.2]-A.3  A.3.1  active-now; YouTube policy in services/platforms/
+                        youtube.py
+    [1.2]-B.1  B.1.1  data-first + optional override callables
+    [1.2]-B.2  B.2.1  @dataclass(frozen=True) PlatformPolicy
+    [1.2]-B.3  B.3.1  one module per platform; explicit registry
+    [1.2]-B.4  B.4.1  get_policy raises UnknownPlatformError on miss
+    [1.2]-B.5  B.5.1  generic ops in services/platforms/ops.py
+    [1.2]-C.1  C.1.1  universal tier enum + per-platform available_tiers
+    [1.2]-C.2  C.2.1  shared selector builder + universal mp4
+    [1.2]-C.3  C.3.1  per-platform supports_playlist + playlist_cap
+    [1.2]-C.4  C.4.1  per-platform cookie_required_errors
+    [1.2]-C.5  C.5.1  per-platform error_code_patterns
+    [1.2]-C.6  C.6.1  shared filename rules; override if needed
+    [1.2]-C.7  C.7.1  per-platform feature_flags (empty default)
+    [1.2]-D.1  D.1.1  pre-resolve via simulate pass
+    [1.2]-D.2  D.2.1  unknown extractor_key → platform_unsupported
+    [1.2]-D.3  D.3.1  new platform = module + registry line + tests
+    [1.2]-D.4  D.4.1  YouTube policy populated from [1.1]; PLATFORMS has
+                        one entry
+    [1.2]-D.5  D.5.1  extend error_code set with platform_unsupported
+                        ([1.1] appendium A3)
+  Reason: filters — commercial-ready at foundation; modularity ([0.1]-
+  C.10); consistency with [1.1] engine interface; no silent fallbacks;
+  truthful detection; forward-compatible.
+
+Contribution to pipeline
+  Pipeline stage 1 — platform boundary between the engine and yt-dlp's
+  extractors. Index: platform policy lookup at engine invocation; policy-
+  driven flags; unknown-platform handling.
+
+Expected output
+  The platform abstraction layer's complete spec — PlatformPolicy
+  dataclass, registry, ops, YouTube policy populated from [1.1], detection
+  via simulate pass, adding-platform workflow, platform_unsupported
+  message. Ties to project goals (multi-platform capability; tier gating;
+  modularity) and portfolio value (clean module structure; truthful
+  detection; extensible policy).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Platform definition & abstraction scope
+  A.1.1  platform = a source site supported by yt-dlp's extractors;
+         platform_id = yt-dlp's extractor_key (e.g. "youtube", "vimeo")
+  A.2.1  abstraction = wrapper-level policy layer (data + optional logic):
+         quality tiers, tier gating, playlist caps, cookie policy,
+         error-code mapping, filename rules, rate limits — NOT extraction
+  A.3.1  active-now: services/platforms/youtube.py holds YouTube policy;
+         engine consults the abstraction at invocation; PLATFORMS dict
+         one entry {"youtube": YOUTUBE_POLICY}
+
+Part B — Adapter interface shape
+  B.1.1  data-first: per-platform policy dataclass + optional per-platform
+         override callables
+  B.2.1  @dataclass(frozen=True) PlatformPolicy
+  B.3.1  one module per platform (services/platforms/youtube.py exporting
+         POLICY); registry in services/platforms/registry.py — PLATFORMS:
+         dict[str, PlatformPolicy] populated by explicit imports
+  B.4.1  get_policy(platform_id) -> PlatformPolicy; raises
+         UnknownPlatformError on miss; engine catches → error_code
+  B.5.1  generic operations in services/platforms/ops.py —
+         build_format_selector(policy, quality, is_premium),
+         classify_error(policy, stderr) -> str, is_playlist_allowed(
+         policy, tier), etc.; platform-specific logic = optional override
+         callable on the policy
+
+Part C — PlatformPolicy fields (variation axes)
+  C.1.1  universal tier enum (5 tiers) + per-platform available_tiers:
+         frozenset[QualityTier]; premium gate universal (4K = premium);
+         selecting unavailable tier → error
+  C.2.1  shared selector builder in ops.py; universal container preference
+         mp4; per-platform override callable ONLY if needed
+  C.3.1  per-platform supports_playlist: bool + playlist_cap: int (default
+         5); noob always --no-playlist regardless of platform
+  C.4.1  per-platform cookie_required_errors: frozenset[error_code];
+         YouTube: {age_restricted, private, members_only}; fully-public
+         platform: frozenset()
+  C.5.1  per-platform error_code_patterns: tuple[(pattern, error_code),
+         ...]; generic classifier applies them; unknown fallback
+  C.6.1  shared filename rules (universal template, sanitization, cap);
+         per-platform override if needed; title-length cap → Phase 1.5
+  C.7.1  per-platform feature_flags: frozenset[str] (empty default; named
+         features added at encounter); no pre-declared taxonomy;
+         metadata-field availability generic (None when absent)
+
+  Resulting shape (illustrative):
+    @dataclass(frozen=True)
+    class PlatformPolicy:
+        platform_id: str
+        available_tiers: frozenset[QualityTier]
+        supports_playlist: bool
+        playlist_cap: int
+        cookie_required_errors: frozenset[ErrorCode]
+        error_code_patterns: tuple[tuple[str, ErrorCode], ...]
+        feature_flags: frozenset[str] = frozenset()
+        format_selector_override: Callable | None = None
+        filename_rule_override: Callable | None = None
+
+Part D — Detection, registration & extension
+  D.1.1  pre-resolve via simulate pass: yt-dlp --simulate --print
+         "%(extractor_key)s" URL → extractor_key → policy lookup → real
+         download with policy-driven flags; ~1–2 s extra per job
+  D.2.1  unknown extractor_key → UnknownPlatformError → error_code
+         platform_unsupported; user message "this platform is not yet
+         supported — YouTube only for now"; no download attempted
+  D.3.1  new platform = new services/platforms/<platform_id>.py exporting
+         POLICY: PlatformPolicy + one registry line + tests in
+         backend/tests/services/platforms/test_<platform_id>.py; no
+         engine change
+  D.4.1  YouTube policy populated from [1.1]'s settled content —
+         platform_id="youtube"; available_tiers = all 5 tiers;
+         supports_playlist=True; playlist_cap=5; cookie_required_errors=
+         {age_restricted, private, members_only}; error_code_patterns =
+         YouTube extractor stderr patterns; feature_flags=frozenset();
+         overrides=None; PLATFORMS = {"youtube": YOUTUBE_POLICY}
+  D.5.1  extend [1.1]-D.2.1 error_code set with platform_unsupported;
+         user message "this platform is not yet supported — YouTube only
+         for now"; extensible via constant ERROR_CODE_PATTERNS,
+         ERROR_USER_MESSAGES
+
+  Constants to be declared (in backend/app/core/constants.py; [0.7])
+    - QUALITY_TIERS — universal enum (from [1.1]-B.1.5)
+    - ERROR_CODE_PATTERNS — regex→code map (per-platform patterns live in
+      PlatformPolicy; the constant map is the master error_code set)
+    - ERROR_USER_MESSAGES — code → friendly message map
+    - PLATFORM_UNSUPPORTED message string — "this platform is not yet
+      supported — YouTube only for now"
+
+Cross-references / amendments triggered
+  - [1.1] appendium A3 — extend error_code set with platform_unsupported
+    (from [1.2]-D.5.1) — pending
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Second platform — not decided; decided at encounter ([1.1]-B.8.2
+    posture)
+  - Title-length cap — Phase 1.5 ([0.6]-D.6.5)
+  - Per-platform rate limits — [3.10]
+  - Metadata-field availability per platform — generic (None when absent);
+    no per-platform field list
+  - Confirm yt-dlp's --simulate --print extractor_key works for all
+    supported sites (expected yes)
+  - Error_code platform_unsupported — new constant entry in
+    ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES
+  - [1.1] appendium A3 — pending application (extend error_code set)
+  - Platform policy data housing in services/platforms/youtube.py — the
+    [1.1] writeup Settled Content records the values; [1.2] records the
+    housing (not a rewrite; per [0.7]-D.7)
+
+================================================================================
+END OF designTracker-1.2 WRITEUP
+================================================================================

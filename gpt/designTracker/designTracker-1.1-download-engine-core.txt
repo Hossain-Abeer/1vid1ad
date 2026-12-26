@@ -1187,3 +1187,40 @@ OPEN ITEMS / CARRIED FORWARD
 ================================================================================
 END OF designTracker-1.1 WRITEUP
 ================================================================================
+
+
+
+
+
+
+================================================================================
+APPENDIUM A3 — amends [1.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [1.1] — Download engine core (D.2 error classification)
+Reason   : [1.2]-D.5.1 extended the error_code set with
+           platform_unsupported — a URL whose extractor_key is not in
+           PLATFORMS gets a clear "this platform is not yet supported"
+           message instead of "unknown error". The [1.1]-D.2.1 set is
+           extensible.
+
+CHANGES
+
+  A3.1  D.2.1 error_code set extended
+        Was : unavailable, private, age_restricted, geo_blocked,
+              members_only, network, format_unavailable, rate_limited,
+              unknown.
+        Now : the set above + platform_unsupported.
+        User message : "this platform is not yet supported — YouTube only
+        for now". Extensible via constant ERROR_CODE_PATTERNS,
+        ERROR_USER_MESSAGES ([0.7]).
+        Source: [1.2]-D.5.1 / [1.2]-D.2.1.
+
+================================================================================
+END APPENDIUM A3
+================================================================================
+
+
+================================================================================
+END OF designTracker-1.1 WRITEUP
+================================================================================

@@ -585,6 +585,8 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
             first.
     How   : TBD — settled at 1.1.
     Where : pipeline stage 1 — download core.
+      Appendium A3: error_code set extended with `platform_unsupported`
+                  ([1.2]-D.5.1). See [1.1] writeup, appendium A3.
 
 [ ] 1.2  PLATFORM ABSTRACTION LAYER
     What  : Decide the adapter interface enabling later platforms beyond
