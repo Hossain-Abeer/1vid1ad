@@ -934,3 +934,40 @@ CHANGES
 ================================================================================
 END APPENDIUM A1
 ================================================================================
+
+
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
+APPENDIUM A2 — amends [2.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [2.1] — Media post-processing & transcode hook (cross-references
+           to Output Validation)
+Reason   : Numbering correction — a retired subsection keeps its number;
+           numbers are not abolished or reused.  2.3 (Format selection &
+           quality handling) stays retired at 2.3; Output Validation
+           stays 2.4 (not renumbered to 2.3).  References to "[2.3]
+           Output Validation" in the [2.1] writeup read as "[2.4] Output
+           Validation".
+
+CHANGES
+
+  A2.1  References corrected: "[2.3] Output Validation" → "[2.4] Output
+        Validation" (in the SCOPE exclusion, SUCCESSOR, and OPEN ITEMS
+        lines of the [2.1] writeup).
+  A2.2  validation_failed error_code — added at [2.4]-C.1.1 (not
+        "[2.3]").
+
+================================================================================
+END APPENDIUM A2
+================================================================================
+
+
+================================================================================
+END OF designTracker-2.1 WRITEUP
+================================================================================

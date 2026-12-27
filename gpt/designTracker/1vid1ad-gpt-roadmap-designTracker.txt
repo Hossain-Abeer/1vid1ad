@@ -39,15 +39,17 @@ CHANGES APPLIED
          designTracker Phases end at 4 (pipeline design). Replaced with
          a pointer block.
 
-- v1.3 : Phase 2 re-scope — 2.3 (Format selection & quality handling —
-         OLD 2.3) retired (superseded by [1.1]-B.1.5/B.2.3 at Phase 1);
-         2.4 (Output validation) renumbered to 2.3 (NEW 2.3).
+- v1.3 : Phase 2 re-scope — 2.3 (Format selection & quality handling)
+         retired (superseded by [1.1]-B.1.5/B.2.3 at Phase 1). Numbering:
+         retired numbers are kept, not abolished or reused — 2.4
+         (Output validation) stays 2.4.
 
 - v1.4 : Phase 2 re-scope continued — 2.2 (Dual-capable foundation)
          retired (all content settled: [0.1]-C.6.1, [0.2]-B.4.1/B.5.1/
          E.3.1, [0.3]-B.2.1/B.3.1, [0.7]-A.6, [2.1]-A.2.1/B; remaining
          minor items → devTracker). Phase 2 now: 2.1 media
-         post-processing (settled), 2.3 output validation (open).
+         post-processing (settled), 2.2 retired, 2.3 retired, 2.4
+         output validation (open).
 
 
 ================================================================================
@@ -154,6 +156,24 @@ project's pipeline. It is written before and alongside development.
     (decision-only)   — design subsection with no dev counterpart
   Tags are declared once in the Conventions subsection (Phase 0.6).
 - Deferred items are additionally visible in the Status block.
+- Subsection retirement : a retired subsection KEEPS its number — the
+  number is NOT abolished and NOT reused. The retired slot stays in the
+  tracker as a "(RETIRED — X.Y <title> — <reason>)" note. A later
+  subsection does not take the retired number; renumbering does not
+  happen. A subsection may be retired when it is one of:
+    (a) REDUNDANT — its content is fully settled in another subsection
+        (cite the subsections);
+    (b) INVALID / SUPERSEDED — a later decision has made it moot (cite
+        the superseding decision);
+    (c) DECIDED ELSEWHERE — its components are decided, or will be
+        decided, in other subsections or other trackers (cite them);
+    (d) ABSORBED — its scope was folded into another subsection's
+        decision (cite it);
+    (e) OUT-OF-SCOPE — the project's scope no longer includes it (cite
+        the scope decision).
+  The retirement note carries the reason and the anchors; the number is
+  kept; the retirement is recorded in the CHANGES APPLIED block (bump
+  the tracker version — structural change).
 
 --------------------------------------------------------------------------------
 4. PHASE 0 — REQUIRED COVERAGE (count per section not fixed)
@@ -695,6 +715,10 @@ PHASE 2 — BACKEND: MEDIA PROCESSING PIPELINE  (provisional; amendable)
                   hyphenated topics vs the settled snake_case; deferred
                   rename; forward convention from [2.2] onward.  See
                   [2.1] writeup, appendium A1.
+    Appendium A2: numbering correction — 2.3 stays retired; Output
+                  Validation stays 2.4; "[2.3] Output Validation"
+                  references read as "[2.4]".  See [2.1] writeup,
+                  appendium A2.
 
 (RETIRED — 2.2 Dual-capable foundation — all content settled elsewhere:
 [0.1]-C.6.1 (dual-capable from day 1 posture); [0.2]-B.4.1 / B.5.1 (GPU
@@ -706,6 +730,19 @@ arrives); [2.1]-B.1.1–B.4.3 (transcode hook — wrapper-side services/
 media/; reserved; DEVICE read from config; shape at encounter).  Remaining
 minor items — CPU-branch thread-saturation mechanism, GPU-branch benchmark
 procedure — → devTracker.  Recorded here per ruleset §2 retirement rule.)
+
+(RETIRED — 2.3 Format selection & quality handling — superseded by
+[1.1]-B.1.5 (5 quality tiers; --merge-output-format mp4; height-ceiling
+fallback; audio-only via --extract-audio --audio-format mp3) and
+[1.1]-B.2.3 (default 720p). Settled at Phase 1; no Phase 2 work.
+Recorded here per ruleset §2 retirement rule. Numbering note: a retired
+subsection keeps its number — numbers are not abolished or reused.)
+
+[ ] 2.4  OUTPUT VALIDATION
+    What  : Decide how processed output is verified before delivery.
+    Why   : Must not hand users corrupt or half-written files.
+    How   : TBD — settled at 2.4.
+    Where : pipeline stage 2 — validation gate.
 
 
 ================================================================================
@@ -957,8 +994,8 @@ PHASE 2
 STATUS
 ================================================================================
 - v1.4.  Phase 0 settled (0.1–0.8 all [x]); Phase 1 settled (1.1–1.5
-  all [x]); Phase 2: 2.1 settled; 2.2 retired; 2.3 Output Validation —
-  the last Phase 2 subsection, open.
+  all [x]); Phase 2: 2.1 settled; 2.2 retired; 2.3 retired; 2.4
+  Output Validation — the last Phase 2 subsection, open.
 - Appendiums applied through the writeups — the record is in the
   [0.1]–[2.1] writeup files + their tracker cross-refs. CHANGES
   APPLIED (top block) tracks structural tracker edits (v1.0 → v1.4).
@@ -969,4 +1006,4 @@ STATUS
   premium → dollarTracker; nginx X-Accel-Redirect → deployTracker;
   ops_events DB table → Phase 3 if wanted; filename drift rename →
   [2.1] appendium A1; skip-detect optimization → (deferred).
-- Next: [2.3] Output Validation (Phase 2 last subsection).
+- Next: [2.4] Output Validation (Phase 2 last subsection).
