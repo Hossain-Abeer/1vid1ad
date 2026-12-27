@@ -1,5 +1,5 @@
 ================================================================================
-1vid1ad — designTracker v1.2
+1vid1ad — designTracker v1.3
 ================================================================================
 
 CHANGES APPLIED
@@ -679,17 +679,14 @@ PHASE 2 — BACKEND: MEDIA PROCESSING PIPELINE  (provisional; amendable)
     How   : TBD — settled at 2.2.
     Where : pipeline stage 2 — dual-path processing branch.
 
-[ ] 2.3  FORMAT SELECTION & QUALITY HANDLING
-    What  : Decide defaults and user-facing quality/format options.
-    Why   : Users expect usable output; source formats vary.
-    How   : TBD — settled at 2.3.
-    Where : pipeline stage 2 — format policy.
+- v1.3 : Phase 2 re-scope — 2.3 (Format selection & quality handling)
+         retired (superseded by [1.1]-B.1.5/B.2.3 at Phase 1); 2.4
+         (Output validation) renumbered to 2.3. Phase 2 now: 2.1
+         post-processing (remaining scope), 2.2 dual-capable media
+         processing, 2.3 output validation.
 
-[ ] 2.4  OUTPUT VALIDATION
-    What  : Decide how processed output is verified before delivery.
-    Why   : Must not hand users corrupt or half-written files.
-    How   : TBD — settled at 2.4.
-    Where : pipeline stage 2 — validation gate.
+- v1.2 : Phase 5 (Hosting & Infrastructure Design) removed from
+         designTracker —
 
 
 ================================================================================
