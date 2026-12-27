@@ -57,6 +57,11 @@ GPT's role per roadmap type:
                     push (billing, ads, scale, commercial-server
                     provisioning).
 
+- Natural aspects : read ~/gpt/gpt-others/gpt-natural_aspects.txt
+                    before starting any project's [0.1]; the seven
+                    aspects are adopted at [0.1] via appendium and are
+                    standing obligations across every tracker.
+
 GPT is used as an aide/companion throughout every 1vid1ad roadmap —
 designTracker, devTracker, deployTracker — aiding, guiding, and consulting on
 design, development, and deployment alike.
@@ -517,10 +522,14 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
       Appendium A1: C.5.1 amended — anonymous public access allowed via
                   Turnstile; registered users get full capability.
                   See [0.1] writeup, appendium A1.
-      Appendium A3: seven natural aspects adopted (gpt-natural_aspects.txt);
-                  Aspect 1 fuller spec (4-question check + cross-tracker);
-                  Aspects 2–7 covered by existing decisions (traceability).
-                  See [0.1] writeup, appendium A3.
+      Appendium A2: C.10 ABSOLUTE MODULARITY — per-subsection obligation;
+                  deployTracker modularizes deployment; dollarTracker
+                  monetizes modules. See [0.1] writeup, appendium A2.
+      Appendium A3: seven natural aspects adopted (gpt-natural_aspects.txt
+                    — ~/gpt/gpt-others/); Aspect 1 fuller spec (4-question
+                    check + cross-tracker) reconciled with A2; Aspects 2–7
+                    covered by existing decisions (traceability in A3.1);
+                    standing obligations. See [0.1] writeup, appendium A3.
 
 [x] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
     What  : Decide OS/runtimes, programming language(s), ecosystem/stack(s),
