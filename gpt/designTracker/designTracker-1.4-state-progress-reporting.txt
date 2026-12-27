@@ -982,5 +982,44 @@ OPEN ITEMS / CARRIED FORWARD
     in deployTracker mitigates
 
 ================================================================================
+APPENDIUM A1 — amends [1.4]
+================================================================================
+Appended : 2026-12-27
+Amends   : [1.4] — State & progress reporting (A.3 payload per event type /
+           C.3 wire shapes)
+Reason   : [1.5]-B.3.1 — the SSE `completed` event carries download_url,
+           not output_path. output_path is a server-side path (leaks
+           internals); download_url is directly usable by the client
+           (with the anonymous event_token embedded when anonymous).
+           output_path stays in the DB row + DownloadResult server-side.
+
+CHANGES
+
+  A1.1  A.3.1 completed-event payload — output_path → download_url
+        Was : completed: {state, job_id, timestamp, output_path,
+               metadata}
+        Now : completed: {state, job_id, timestamp, download_url,
+               metadata}
+               download_url = /api/v1/jobs/{job_id}/download (registered)
+               or /api/v1/jobs/{job_id}/download?token=<event_token>
+               (anonymous).
+               output_path — not in SSE; stays in the DB job row +
+               DownloadResult (server-side).
+
+  A1.2  C.3.1 wire payloads — the completed wire shape follows A.3.1
+        (download_url in the data JSON, not output_path).
+
+  A1.3  Notes — the download URL is a stable route
+        (/api/v1/jobs/{job_id}/download); after retention cleanup the
+        route returns HTTP 410 Gone + a file_deleted_at flag on the DB
+        row ([1.5]-B.4.1). UI rendering of the link (download button) is
+        Phase 4 [4.4] Download Flow UI.
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
 END OF designTracker-1.4 WRITEUP
 ================================================================================

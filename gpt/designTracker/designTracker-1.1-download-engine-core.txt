@@ -1249,5 +1249,44 @@ END APPENDIUM A4
 
 
 ================================================================================
+APPENDIUM A5 — amends [1.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [1.1] — Download engine core (D.2 error classification)
+Reason   : [1.5] added three new error_code entries — filename_
+           collision_exhausted (collision cap reached), disk_full (ENOSPC
+           mid-download), quota_exceeded (per-user storage quota hit).
+           The [1.1]-D.2.1 set is extensible.
+
+CHANGES
+
+  A5.1  D.2.1 error_code set extended — + filename_collision_exhausted
+        Source : [1.5]-A.4.1 — -[n] collision counter reached
+        MAX_COLLISION_N = 9999.  Classify by wrapper-side detection (not
+        stderr — the wrapper owns the collision loop).  User message :
+        e.g. "the same title has been downloaded too many times —
+        contact support".
+
+  A5.2  D.2.1 error_code set extended — + disk_full
+        Source : [1.5]-D.2.1 — ENOSPC / "No space left on device" in
+        stderr during the download.  User message : "server storage
+        full — try again later".
+
+  A5.3  D.2.1 error_code set extended — + quota_exceeded
+        Source : [1.5]-D.3.5 — per-user storage quota hit (checked at
+        the enqueue path + download path against the Redis counter
+        user:{user_id}:storage_bytes).  HTTP 429 + error_code
+        quota_exceeded in the JSON.  User message : "your storage quota
+        is exceeded — free up space or contact support".
+
+  A5.4  Constants — ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES get three
+        new entries ([0.7]).
+
+================================================================================
+END APPENDIUM A5
+================================================================================
+
+
+================================================================================
 END OF designTracker-1.1 WRITEUP
 ================================================================================

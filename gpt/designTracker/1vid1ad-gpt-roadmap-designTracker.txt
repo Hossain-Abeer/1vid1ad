@@ -621,6 +621,10 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
     Appendium A4: D.4.1 log path — logs/download-YYYYMMDD.log →
                   logs/yt-dlp-YYYYMMDD.log ([0.6] appendium A2 rename).
                   See [1.1] writeup, appendium A4.
+    Appendium A5: D.2.1 error_code set extended —
+                  filename_collision_exhausted ([1.5]-A.4.1), disk_full
+                  ([1.5]-D.2.1), quota_exceeded ([1.5]-D.3.5). See [1.1]
+                  writeup, appendium A5.
 
 [ ] 1.2  PLATFORM ABSTRACTION LAYER
     What  : Decide the adapter interface enabling later platforms beyond
@@ -636,13 +640,17 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
     How   : TBD — settled at 1.3.
     Where : pipeline stage 1 — concurrency layer.
 
-[ ] 1.4  DOWNLOAD STATE & PROGRESS REPORTING
+[x] 1.4  DOWNLOAD STATE & PROGRESS REPORTING
     What  : Decide how download status, progress, and completion are tracked
             and surfaced.
     Why   : Long-running jobs must report progress; drives UI and queue
             behaviour.
-    How   : TBD — settled at 1.4.
+    How   : Settled at 1.4.
     Where : pipeline stage 1 — state surface.
+    Appendium A1: A.3.1/C.3.1 completed SSE payload — output_path →
+                  download_url ([1.5]-B.3.1; anonymous URL embeds
+                  event_token; output_path stays in DB + DownloadResult).
+                  See [1.4] writeup, appendium A1.
 
 [ ] 1.5  STORAGE, NAMING & OUTPUT MANAGEMENT
     What  : Decide where downloaded files live, naming scheme, lifecycle.
