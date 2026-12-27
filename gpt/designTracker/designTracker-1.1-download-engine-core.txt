@@ -1320,5 +1320,36 @@ END APPENDIUM A6
 
 
 ================================================================================
+END APPENDIUM A6
+================================================================================
+
+
+================================================================================
+APPENDIUM A7 — amends [1.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [1.1] — Download engine core (D.2 error classification)
+Reason   : [2.4] Output Validation added the validation_failed
+           error_code — the wrapper-side output-validation gate
+           (services/media/validate.py); closes the [2.1]-C.4 follow-up.
+
+CHANGES
+
+  A7.1  D.2.1 error_code set extended — + validation_failed
+        Source : [2.4]-C.1.1 — wrapper-side detection (the validator
+        owns it — not stderr).  The validator runs after run_download
+        returns and before the completion hook writes the terminal DB
+        row ([2.4]-B.2.1).  User message : "the downloaded file failed
+        validation — try again or choose a different quality".
+
+  A7.2  Constants — ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES get the
+        new entry ([0.7]).
+
+================================================================================
+END APPENDIUM A7
+================================================================================
+
+
+================================================================================
 END OF designTracker-1.1 WRITEUP
 ================================================================================

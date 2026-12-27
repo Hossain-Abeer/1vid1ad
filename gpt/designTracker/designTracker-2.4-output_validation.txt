@@ -1,0 +1,627 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[2.4] OUTPUT VALIDATION
+================================================================================
+File     : designTracker-2.4-output_validation.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [2.4]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The last Phase 2 subsection — output validation. It settles what checks
+  run on the output file before the job is marked completed and before the
+  file is offered for delivery (Part A), where the validator lives and how
+  it plugs into the job lifecycle (Part B), and what happens when a file
+  fails validation (Part C). Closes the [2.1]-C.4 follow-up: the
+  `validation_failed` error_code promised "when [2.4] Output Validation
+  lands".
+
+SCOPE
+  Includes: validation depth (existence + size + ffprobe parse);
+  per-tier stream presence + duration > 0; tool (ffprobe from the pinned
+  ffmpeg) and thresholds; module home (services/media/validate.py);
+  ordering vs the completion hook; cost & always-on; the validation_failed
+  error_code; file deletion on failure; no-retry policy; the user message
+  and SSE/DB mapping.
+  Explicitly excludes: postprocess_failed ([2.1]-C.1.1 — yt-dlp's own
+  merge/extract failure); disk_full ([1.5]-D.2.1 — ENOSPC during
+  download); retention / 410 ([1.5]-C.1.1 / B.4.1 — post-delivery
+  lifecycle); the delivery endpoint itself ([1.5]-B.1.1); validation of
+  previously delivered files; a re-validation scheduler (no basis); the
+  transcode hook ([2.1]-B — a future feature); the engine's own interface
+  ([1.1]-A.2.1 — unchanged).
+
+QUESTION
+  What checks verify the output file before delivery; where does
+  validation live and how does it integrate with the completion hook;
+  and what happens when a file fails validation?
+
+SETTLED FORM
+  Part A — existence + non-zero size + ffprobe parse
+  (`ffprobe -v error -show_format -show_streams` exits 0 with ≥1 stream
+  and duration > 0); per-tier stream presence — video tiers: a video
+  stream AND an audio stream; audio-only: an audio stream; duration > 0;
+  no codec assertion; container implicit from `--merge-output-format mp4`;
+  ffprobe from the pinned ffmpeg — no new dependency.
+  Part B — `services/media/validate.py`; called by the worker wrapper
+  after `run_download` returns; validation resolves BEFORE the completion
+  hook writes the terminal DB row (the wrapper adjusts `DownloadResult.
+  status` on failure); always-on; no config toggle.
+  Part C — `validation_failed` error_code (wrapper-side detection; [1.1]
+  appendium A7); the file is deleted from `downloads/`; no retry; user
+  message; `status="failed"`; SSE terminal `failed`; DB row reflects.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  Phase 2's last subsection. Skeleton 2.4 — "Decide how processed output
+  is verified before delivery. Why: Must not hand users corrupt or
+  half-written files". [2.1]-C.4 flagged the `validation_failed`
+  error_code as a follow-up "when [2.4] Output Validation lands". The
+  completion hook ([1.3]-B.5.1) writes the terminal DB row; [1.4] emits
+  the terminal SSE event; [1.5]-B.4.1 exposes the download URL. None of
+  these verify the file itself. The invariant "`downloads/` holds only
+  valid completed files" ([2.1]-C.3.1 partial cleanup) needs a
+  validation gate to become true.
+
+OBJECTIVE TIE
+  [0.1]-A.3.3   core flow "receive the file" — the file must be usable
+  [0.1]-D.1     v1 deliverable — the download works end to end
+  [0.1] A3      aspects — modularity (services/media/validate.py; a
+                module); honest failure (validation_failed distinct from
+                unknown); progressive activation (always-on; no toggle
+                to break the invariant); reproducibility (deterministic
+                thresholds)
+  [1.1]-A.2.1   run_download returns DownloadResult — unchanged; the
+                wrapper adjusts status
+  [1.1]-A.3.1   DownloadResult.status enum — completed/failed/…
+  [1.1]-D.2.1   error_code set — + validation_failed
+  [1.1]-D.4.1   friendly message to UI, raw details in logs
+  [1.1]-D.5.1   terminal status mapping
+  [1.3]-B.5.1   completion hook — runs after validation resolves
+  [1.4]         SSE terminal event — failed
+  [1.5]-B.4.1   download URL — 410 after cleanup; validation runs before
+                the URL is ever offered
+  [2.1]-C.3.1   partial cleanup on failed terminal — delete from
+                downloads/ (consistent with C.2.1 here)
+  [2.1]-C.4     validation_failed flagged "when [2.4] lands"
+  [0.2]-B.3.1   ffmpeg pinned — ffprobe ships with it (no new dep)
+  [0.4]-E.2.1   services/media/ — the module home
+  [2.1]-B.1.1   services/media/transcode.py — same module home; the
+                transcode and the validator coexist in services/media/
+
+IF UNDECIDED
+  The "downloads/ holds only valid completed files" invariant breaks;
+  corrupt containers or zero-byte outputs would be handed to the user;
+  validation_failed would not exist and failures would fall to unknown;
+  where validation sits relative to the completion hook would be decided
+  ad-hoc — a post-hoc status flip risk; the cost decision (always-on vs
+  toggle) would be improvised.
+
+FILTERS
+  F1  commercial-ready at foundation — no corrupt files delivered; the
+      error taxonomy covers validation failures
+  F2  modularity ([0.1] A3) — services/media/validate.py; engine
+      interface unchanged
+  F3  honest failure — validation_failed distinct from postprocess_failed
+      / unknown
+  F4  the invariant — downloads/ holds only valid completed files
+  F5  simplicity — ffprobe ships with the pinned ffmpeg; ~ms cost; no new
+      dependency; always-on
+  F6  VoiceBuddy comparison: [2.4] is all-NEW — VoiceBuddy [2.4] was
+      "Evaluation" (model evaluation); no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–C): [2.4] is the last Phase 2
+subsection. VoiceBuddy [2.4] was Evaluation — completely different
+content; no inheritance. All [2.4] decisions are NEW, anchored on [1.1]'s
+status/error set, [1.3]'s completion hook, [1.4]'s SSE terminal, [1.5]'s
+delivery URL, [2.1]'s partial cleanup, [0.2]-B.3.1's pinned ffmpeg, and
+[0.4]-E.2.1's services/media/ home. Each part below is settled with a
+handle.
+
+--------------------------------------------------------------------------------
+PART A — VALIDATION SCOPE & DEPTH
+--------------------------------------------------------------------------------
+
+1. [2.4]-A.1 — What checks run on the output file
+   Context (inline): the output file is at data/downloads/<user_id>/
+   <name> ([1.5]-B.7.1's -o template). What is verified before the file
+   is offered for delivery?
+   Options:
+     A.1.1  None — trust yt-dlp exit 0.
+     A.1.2  Existence + non-zero size (stat only).
+     A.1.3  Existence + non-zero size + ffprobe parse — `ffprobe -v error
+            -show_format -show_streams` must exit 0 with ≥1 stream and
+            duration > 0.
+     A.1.4  + decode sample (`ffmpeg -frames:v 1 -f null -`).
+     A.1.5  Full decode.
+   Recommendation: A.1.3 — catches the realistic failures (missing,
+   empty, corrupt container, truncation); ffprobe is part of the pinned
+   ffmpeg ([0.2]-B.3.1) — no new dependency; ms–sub-second cost.
+   SETTLED: A.1.3.
+
+2. [2.4]-A.2 — What the validator asserts (per tier)
+   Context (inline): 1vid1ad's 5 tiers are 480p / 720p / 1080p /
+   audio-only / 4K (premium) — [1.1]-B.1.5. Per-tier stream presence:
+   video tiers → a video stream AND an audio stream; audio-only → an
+   audio stream. Duration > 0 on every tier. Codec varies (VP9 / AV1 /
+   H.264); don't over-constrain. Container is implicit from
+   --merge-output-format mp4 ([1.1]-B.1.5).
+   Options:
+     A.2.1  Per-tier stream presence + duration > 0 — video tiers: a
+            video stream AND an audio stream; audio-only: an audio
+            stream; no codec assertion.
+     A.2.2  Stream presence only (no duration).
+     A.2.3  + codec assertion (expect H.264).
+     A.2.4  + container assertion (expect mp4).
+   Recommendation: A.2.1 — matches the 5-tier model; catches missing
+   audio, missing video, zero-duration; tolerant of codec variation.
+   SETTLED: A.2.1.
+
+3. [2.4]-A.3 — Tool & thresholds
+   Context (inline): ffprobe ships with the pinned ffmpeg ([0.2]-B.3.1);
+   no new dependency. Thresholds: duration_seconds > 0 (any positive);
+   size_bytes > 0; no other magic numbers.
+   Options:
+     A.3.1  ffprobe from the pinned ffmpeg; thresholds duration > 0,
+            size > 0.
+     A.3.2  Python library (pymediainfo / ffmpeg-python).
+     A.3.3  Custom binary parsing.
+   Recommendation: A.3.1 — zero new deps; ms-cost; minimal thresholds.
+   SETTLED: A.3.1.
+
+--------------------------------------------------------------------------------
+PART B — PLACEMENT, INTEGRATION & COST
+--------------------------------------------------------------------------------
+
+4. [2.4]-B.1 — Module home
+   Context (inline): where does the validator live?
+   Options:
+     B.1.1  services/media/validate.py — called by the worker wrapper
+            after run_download returns.
+     B.1.2  Inside run_download (the engine validates before returning).
+     B.1.3  Inside the completion hook.
+   Recommendation: B.1.1 — modular (aspect 1 — services/media/ per
+   [0.4]-E.2.1; same home as the future transcode [2.1]-B.1.1); the
+   engine interface stays unchanged.
+   SETTLED: B.1.1.
+
+5. [2.4]-B.2 — Ordering with the completion hook
+   Context (inline): [1.3]-B.5.1's completion hook writes the terminal
+   DB row, decrements the counter, writes worker_id, publishes the SSE
+   terminal. Where does validation sit?
+   Options:
+     B.2.1  Validation resolves BEFORE the completion hook writes the
+            terminal DB row — the wrapper runs: run_download → validate
+            → adjust DownloadResult.status (completed→failed +
+            validation_failed if invalid) → completion hook writes DB /
+            decrements counter / writes worker_id / publishes SSE
+            terminal.
+     B.2.2  Validation after DB write; separate status update.
+     B.2.3  Validation inside the engine (B.1.2).
+   Recommendation: B.2.1 — the DB row reflects the final outcome
+   (failed); the SSE terminal is correct; no post-hoc status flip; no
+   race between a "completed" SSE and a later "failed" update.
+   SETTLED: B.2.1.
+
+6. [2.4]-B.3 — Cost & toggle
+   Context (inline): ffprobe parse ~ms–sub-second. Is there a toggle?
+   Options:
+     B.3.1  Always-on — ffprobe parse ~ms; the guarantee is worth it; no
+            config toggle.
+     B.3.2  Config toggle VALIDATION_ENABLED.
+     B.3.3  Sample validation (every Nth).
+   Recommendation: B.3.1 — always-on; ms cost; the invariant "downloads/
+   holds only valid completed files" holds for every download.
+   SETTLED: B.3.1.
+
+--------------------------------------------------------------------------------
+PART C — ON VALIDATION FAILURE
+--------------------------------------------------------------------------------
+
+7. [2.4]-C.1 — validation_failed error_code
+   Context (inline): [2.1]-C.4 flagged the follow-up. The validator owns
+   the classification (wrapper-side — not stderr; the failure is not a
+   yt-dlp error).
+   Options:
+     C.1.1  + validation_failed error_code — wrapper-side detection.
+     C.1.2  Reuse postprocess_failed.
+     C.1.3  Falls to unknown.
+   Recommendation: C.1.1 — honest; actionable; closes the [2.1]-C.4
+   follow-up; [1.1] appendium A7.
+   SETTLED: C.1.1.
+
+8. [2.4]-C.2 — File fate on validation failure
+   Context (inline): the file is in downloads/. Options: delete,
+   quarantine, leave.
+   Options:
+     C.2.1  Delete the file from downloads/ — consistent with [2.1]-
+            C.3.1 partial cleanup; the invariant "downloads/ holds only
+            valid completed files".
+     C.2.2  Quarantine (move to a quarantine/ dir).
+     C.2.3  Leave the file; mark the DB row failed.
+   Recommendation: C.2.1 — delete; invariant preserved; no corrupt
+   debris.
+   SETTLED: C.2.1.
+
+9. [2.4]-C.3 — Retry policy
+   Context (inline): a corrupt download might re-download cleanly — or
+   the source is corrupt. Validation failure is likely source-side.
+   Options:
+     C.3.1  No retry — validation failure is final; user re-submits.
+     C.3.2  One re-download retry inside the same job.
+     C.3.3  Add validation_failed to the wrapper retry set ([1.1]-
+            D.3.1).
+   Recommendation: C.3.1 — no retry; validation failure is final; the
+   user re-submits; the message says "try again".  C.3.3 would misfit —
+   the retry set is stderr-code driven (failed subprocess), while
+   validation is post-success.
+   SETTLED: C.3.1.
+
+10. [2.4]-C.4 — User message + SSE/DB
+    Context (inline): the user sees the friendly message; the terminal
+    event fires; the DB row records.
+    Options:
+      C.4.1  ERROR_USER_MESSAGES[validation_failed] = "the downloaded
+             file failed validation — try again or choose a different
+             quality"; status="failed"; SSE terminal failed event
+             ([1.4]-C.6.1 close); DB row (status=failed, error_code=
+             validation_failed, error_message friendly).
+      C.4.2  Distinct status validation_failed.
+    Recommendation: C.4.1 — consistent with [1.1]-D.4.1 (friendly
+    message), [1.1]-D.5.1 (status failed), [1.4] (SSE terminal).
+    SETTLED: C.4.1.
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    The wrapper's full run order with validation:
+
+      worker wrapper (per job):
+        1. run_download(...)  →  DownloadResult  (status completed)
+        2. validate.validate_output(download_result, tier)  →  Valid
+           or Invalid(reason)
+        3. if Invalid:
+             download_result.status = "failed"
+             download_result.error_code = "validation_failed"
+             download_result.error_message = friendly message
+             delete the file from data/downloads/<user_id>/
+        4. completion hook  ([1.3]-B.5.1):
+             - write the DB job row (final status: completed or failed)
+             - decrement the Redis counter user:{user_id}:active_jobs
+             - write worker_id to the DB job row
+             - publish the SSE terminal event (completed or failed)
+        5. return
+
+    Why validation BEFORE the completion hook (B.2.1): the completion
+    hook is the single point that commits the final state — DB row, the
+    counter decrement, worker_id, SSE terminal. If validation ran AFTER
+    the hook, the hook would have already written status="completed" and
+    published the SSE "completed" event; the validator would then flip
+    the status to failed post-hoc — a second DB write, a second SSE
+    event, and a race where the client has already seen "completed". By
+    validating BEFORE the hook, the hook writes the single correct final
+    state.
+
+    Why ffprobe and not decode (A.1.3): for a stream-copy pipeline
+    (yt-dlp -c copy merges, no wrapper transcode — [2.1]-A.1.1), the
+    video/audio bits are yt-dlp's copy — if the source was fine, the
+    copy is fine; the realistic failure is a truncated/corrupt container
+    (interrupted download, disk hiccup) — and ffprobe's parse catches
+    that. Full decode would catch bitstream corruption deep in the
+    stream — but the stream-copy pipeline means the bits are the
+    source's bits; if the source is corrupt, yt-dlp would likely have
+    failed. Decode-sample (A.1.4) is the next step up — held back
+    because the marginal catch rate is low for the cost.
+
+    Why per-tier stream presence (A.2.1): a video tier that lacks an
+    audio stream is broken from the user's perspective — the file plays
+    silent. The validator checks the pair (video + audio) for video
+    tiers. The audio-only tier checks for an audio stream. Duration > 0
+    catches zero-length garbage. No codec assertion — YouTube's 4K is
+    VP9/AV1 and 1080p can be H.264; asserting a codec would wrongly fail
+    valid downloads.
+
+    Why no retry on validation failure (C.3.1): a validation failure is
+    usually source-side (the YouTube source is corrupt/truncated at the
+    moment of download) — a re-download would likely hit the same
+    source. The wrapper retry ([1.1]-D.3.1) is for transient errors
+    (network, rate_limited) — different class.  Retrying validation
+    failures would burn worker slots and time with low success odds.
+    The user re-submits; the friendly message says "try again or choose
+    a different quality".
+
+    The invariant: "downloads/ holds only valid completed files."
+      — [1.5]-C.3.1 (discard partials — partials never in downloads/)
+      — [2.1]-C.3.1 (completion hook deletes partials in downloads/ on
+        a failed terminal state)
+      — [2.4]-C.2.1 (this subsection — the validator deletes the file
+        when validation fails)
+      — [1.5]-C.1.1 (TTL retention — completed files are cleaned after
+        the retention window; the DB row remains, the 410 Gone path)
+      With validation always-on (B.3.1), a completed file in downloads/
+      is by construction valid.
+    --------------------------------------------------------------------------
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[2.4] is ALL-NEW for 1vid1ad — VoiceBuddy [2.4] was Evaluation (model
+evaluation). Completely different content. No SAME / ADAPTED / DROPPED
+inheritance.
+
+NEW — 1vid1ad-specific (10 settled decision points):
+  A.1–A.3   validation scope & depth
+  B.1–B.3   placement, integration & cost
+  C.1–C.4   on validation failure
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [2.4]): status enum ([1.1]-A.3.1); error_code set
+([1.1]-D.2.1); friendly message / raw details split ([1.1]-D.4.1);
+terminal status mapping ([1.1]-D.5.1); completion hook ([1.3]-B.5.1);
+SSE terminal event ([1.4]); download URL + 410 ([1.5]-B.4.1); partial
+cleanup on failed terminal ([2.1]-C.3.1); validation_failed follow-up
+([2.1]-C.4); ffmpeg pinned — ffprobe ([0.2]-B.3.1); services/media/
+home ([0.4]-E.2.1); transcode hook home ([2.1]-B.1.1); aspects
+([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — [2.4] is all-NEW.
+  VoiceBuddy [2.4] was Evaluation. 1vid1ad [2.4] is Output Validation.
+  No inheritance; anchors from earlier 1vid1ad subsections ([0.2], [1.1],
+  [1.3], [1.4], [1.5], [2.1]).
+
+Note 2 — Numbering.
+  2.3 (Format selection & quality handling) stays retired at 2.3 — a
+  retired subsection keeps its number; numbers are not abolished or
+  reused.  Output Validation stays 2.4.  Ruleset §3 now carries the
+  subsection-retirement rule.
+
+Note 3 — Phase 2 complete after [2.4].
+  Phase 2: 2.1 settled; 2.2 retired; 2.3 retired; 2.4 settled.  Next:
+  Phase 3 — WebApp Logic ([3.1] API & service contract).
+
+Note 4 — The invariant "downloads/ holds only valid completed files".
+  [1.5]-C.3.1 (partials never in downloads/); [2.1]-C.3.1 (completion
+  hook deletes partials on failed terminal); [2.4]-C.2.1 (the validator
+  deletes the file on validation failure); [1.5]-C.1.1 (TTL retention).
+  Always-on validation (B.3.1) makes the invariant hold by construction.
+
+Note 5 — Validation resolves BEFORE the completion hook.
+  The completion hook writes the single correct final state (DB row,
+  counter decrement, worker_id, SSE terminal). Validation after the
+  hook would mean a post-hoc status flip + a race with a "completed"
+  SSE event. (B.2.1.)
+
+Note 6 — ffprobe ships with the pinned ffmpeg.
+  No new dependency. Pinned ffmpeg ([0.2]-B.3.1) includes ffprobe.
+
+Note 7 — No retry on validation failure.
+  Source-side failure; the wrapper retry ([1.1]-D.3.1) is for transient
+  stderr-code failures, not post-success validation.  The user
+  re-submits.
+
+Note 8 — validation_failed error_code → [1.1] appendium A7.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 2 — Media processing. Pipeline stage 2 — validation gate. Last
+  Phase 2 subsection. Sits between the post-processing ([2.1]) and the
+  completion/delivery ([1.3]-B.5.1, [1.5]-Part B).
+
+POSITION
+  Phase 2, last subsection. Follows [2.1] (media post-processing &
+  transcode hook); 2.2 retired; 2.3 retired.  Phase 2 complete after
+  [2.4].  Next: Phase 3 — WebApp Logic.
+
+PREDECESSOR
+  [0.2]-B.3.1 (ffmpeg pinned — ffprobe); [0.4]-E.2.1 (services/media/);
+  [1.1] (status enum; error_code set; friendly message split; terminal
+  status mapping); [1.3]-B.5.1 (completion hook); [1.4] (SSE terminal);
+  [1.5]-B.4.1 (download URL; 410 after cleanup); [2.1]-C.3.1 (partial
+  cleanup on failed terminal); [2.1]-C.4 (validation_failed follow-up);
+  [2.1]-B.1.1 (services/media/transcode.py — same home).
+
+SUCCESSOR
+  Phase 3 — WebApp Logic (API endpoints: download, cancel, active-jobs
+  list, account deletion, event_token generation); Phase 4 — frontend;
+  devTracker (services/media/validate.py; validation_failed wiring;
+  ffprobe check implementation); deployTracker (nginx X-Accel-Redirect;
+  timers); dollarTracker (transcode-as-premium; tier-based TTL/quota).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.2] ffmpeg pinned (ffprobe); [0.4] services/
+                       media/; [1.1] status/error set + friendly message
+                       split; [1.3] completion hook; [1.4] SSE terminal;
+                       [1.5] download URL + 410; [2.1] partial cleanup;
+                       [2.1]-C.4 follow-up; engineer direction.
+Processing           : settle what checks run on the output file; the
+                       per-tier assertions; the tool and thresholds; the
+                       module home; the ordering vs the completion hook;
+                       cost & always-on; the validation_failed error_code;
+                       the file fate on failure; the retry policy; the
+                       user message and SSE/DB mapping.
+Output               : the [2.4] spec — validation depth, placement,
+                       failure handling.
+Software / libraries : ffprobe (ships with the pinned ffmpeg —
+                       [0.2]-B.3.1); Python 3.12; services/media/validate.py.
+Pipeline position    : pipeline stage 2 — validation gate (Phase 2,
+                       last subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  Phase 2's last subsection. Skeleton 2.4 — "Decide how processed output
+  is verified before delivery. Why: Must not hand users corrupt or
+  half-written files". [2.1]-C.4 flagged validation_failed "when [2.4]
+  Output Validation lands". The completion hook ([1.3]-B.5.1) writes the
+  terminal DB row; [1.4] emits the terminal SSE; [1.5]-B.4.1 exposes the
+  download URL. None of these verify the file. The invariant
+  "downloads/ holds only valid completed files" ([2.1]-C.3.1) needs a
+  validation gate to become true.
+
+Suggestions (if any)
+  Part A — scope: existence + size + ffprobe parse (A.1.3); per-tier
+    stream presence + duration > 0, no codec assertion (A.2.1); ffprobe
+    from the pinned ffmpeg, thresholds duration > 0 / size > 0 (A.3.1).
+  Part B — placement: services/media/validate.py (B.1.1); validation
+    before the completion hook (B.2.1); always-on, no toggle (B.3.1).
+  Part C — failure: validation_failed error_code (C.1.1); delete the
+    file from downloads/ (C.2.1); no retry (C.3.1); friendly message +
+    status=failed + SSE terminal + DB row (C.4.1).
+
+Recommendation
+  Adopt the chosen items. The validator — services/media/validate.py,
+  called by the worker wrapper after run_download returns — runs
+  existence + size + ffprobe parse (exit 0, ≥1 stream, duration > 0);
+  per-tier stream presence (video tiers: video + audio; audio-only: an
+  audio stream); no codec assertion; ffprobe from the pinned ffmpeg;
+  thresholds duration > 0 / size > 0. Always-on. Validation resolves
+  before the completion hook writes the terminal DB row — the wrapper
+  adjusts DownloadResult.status on failure. The failure gets
+  validation_failed; the file is deleted from downloads/; no retry;
+  friendly message; status=failed; SSE terminal failed; DB row.
+
+Decision + reason
+  ADOPTED — engineer confirmed Parts A–C after consultation.
+  Settled content (cited by handle):
+    [2.4]-A.1  A.1.3  existence + non-zero size + ffprobe parse
+    [2.4]-A.2  A.2.1  per-tier stream presence + duration > 0; no codec
+                        assertion
+    [2.4]-A.3  A.3.1  ffprobe from the pinned ffmpeg; thresholds
+                        duration > 0 / size > 0
+    [2.4]-B.1  B.1.1  services/media/validate.py; called by the worker
+                        wrapper after run_download returns
+    [2.4]-B.2  B.2.1  validation resolves before the completion hook;
+                        wrapper adjusts DownloadResult.status
+    [2.4]-B.3  B.3.1  always-on; no config toggle
+    [2.4]-C.1  C.1.1  + validation_failed error_code (wrapper-side;
+                        [1.1] appendium A7)
+    [2.4]-C.2  C.2.1  delete the file from downloads/ on failure
+    [2.4]-C.3  C.3.1  no retry — validation failure is final; user
+                        re-submits
+    [2.4]-C.4  C.4.1  friendly message; status=failed; SSE terminal
+                        failed; DB row reflects
+  Reason: filters — commercial-ready; modularity; honest failure; the
+  invariant; simplicity; consistency with [1.1]'s error set and [1.3]-
+  B.5.1's completion hook.
+
+Contribution to pipeline
+  Pipeline stage 2 — validation gate (Phase 2, last subsection). Index:
+  validation scope & depth; placement & integration; failure handling.
+
+Expected output
+  The [2.4] spec — validation depth (existence + size + ffprobe; per-tier
+  stream presence; duration > 0); placement (services/media/validate.py;
+  before the completion hook); failure handling (validation_failed;
+  delete file; no retry; friendly message; SSE/DB mapping). Ties to
+  project goals (the file the user receives is usable) and portfolio
+  value (clean validation gate; honest failure taxonomy).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Validation scope & depth
+  A.1.3  existence + non-zero size + ffprobe parse —
+         `ffprobe -v error -show_format -show_streams` exits 0 with ≥1
+         stream and duration > 0; ffprobe ships with the pinned ffmpeg
+         ([0.2]-B.3.1) — no new dependency; ms–sub-second cost
+  A.2.1  per-tier stream presence + duration > 0 — video tiers: a video
+         stream AND an audio stream; audio-only tier: an audio stream;
+         no codec assertion; container implicit from
+         --merge-output-format mp4
+  A.3.1  ffprobe from the pinned ffmpeg; thresholds duration_seconds >
+         0, size_bytes > 0; no other magic numbers
+
+Part B — Placement, integration & cost
+  B.1.1  services/media/validate.py; called by the worker wrapper after
+         run_download returns; engine interface unchanged; same module
+         home as the future transcode ([2.1]-B.1.1)
+  B.2.1  validation resolves before the completion hook writes the
+         terminal DB row: run_download → validate → adjust
+         DownloadResult.status (completed→failed + validation_failed if
+         invalid) → completion hook (DB row + counter decrement +
+         worker_id + SSE terminal)
+  B.3.1  always-on; ffprobe parse ~ms; no config toggle; the invariant
+         holds for every download
+
+Part C — On validation failure
+  C.1.1  + validation_failed error_code — wrapper-side detection (the
+         validator owns it — not stderr); closes the [2.1]-C.4
+         follow-up; [1.1] appendium A7
+  C.2.1  delete the file from downloads/ — consistent with [2.1]-C.3.1
+         partial cleanup; the invariant "downloads/ holds only valid
+         completed files"
+  C.3.1  no retry — validation failure is final; user re-submits;
+         message says "try again"
+  C.4.1  ERROR_USER_MESSAGES[validation_failed] = "the downloaded file
+         failed validation — try again or choose a different quality";
+         status="failed"; SSE terminal failed event ([1.4]-C.6.1
+         close); DB row (status=failed, error_code=validation_failed,
+         error_message friendly)
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES — + validation_failed entry
+  - thresholds duration_seconds > 0, size_bytes > 0 (no magic numbers)
+
+The invariant — "downloads/ holds only valid completed files"
+  [1.5]-C.3.1   partials never in downloads/ (per-job tmp)
+  [2.1]-C.3.1   completion hook deletes partials in downloads/ on a
+                failed terminal state
+  [2.4]-C.2.1   the validator deletes the file on validation failure
+  [1.5]-C.1.1   TTL retention — completed files cleaned after the
+                window; DB row remains; 410 Gone path
+  Always-on validation (B.3.1) makes the invariant hold by construction.
+
+Cross-references / amendments triggered
+  - [1.1] appendium A7 — error_code set + validation_failed
+    ([2.4]-C.1.1)
+  - [2.1] appendium A2 — "[2.3] Output Validation" references read as
+    "[2.4]" (numbering correction; [2.1] writeup + tracker cross-ref)
+  - ruleset §3 — subsection-retirement rule (retired numbers kept; not
+    abolished or reused; retirement categories a–e)
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - services/media/validate.py module (worker wrapper calls it) →
+    devTracker
+  - validation_failed classification wiring (wrapper-side) → devTracker
+  - validation_failed error_code → [1.1] appendium A7 (apply)
+  - ffprobe stream/duration check implementation → devTracker
+  - No new dep — ffprobe ships with the pinned ffmpeg ([0.2]-B.3.1)
+  - Phase 2 complete after [2.4] → next: Phase 3 — WebApp Logic
+    ([3.1] API & service contract)
+
+================================================================================
+END OF designTracker-2.4 WRITEUP
+================================================================================
