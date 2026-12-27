@@ -386,3 +386,52 @@ PART C — LIFECYCLE: RETENTION & CLEANUP
       C.5.3  On-request (a FastAPI background task / manual trigger).
     Recommendation: C.5.1 — systemd timer (hourly) → src/cleanup.py; same
     script on both machines (committed); a systemd timer is the standard
+
+
+
+
+
+
+
+
+    ================================================================================
+APPENDIUM A1 — amends [1.5]
+================================================================================
+Appended : 2026-12-27
+Amends   : [1.5] — Storage, naming & output management (C.5 cleanup
+           timer / src scripts)
+Reason   : [2.1]-C.4 added a second periodic script alongside the
+           cleanup timer — src/ops-digest.py + 1vid1ad-ops-digest.timer
+           (daily 00:05 for previous day).  Parallels [1.5]-C.5.1's
+           src/cleanup.py + 1vid1ad-cleanup.timer.
+
+CHANGES
+
+  A1.1  New periodic script + timer — src/ops-digest.py +
+        1vid1ad-ops-digest.timer
+        src/ops-digest.py — reads the DB for the day's terminal jobs;
+        writes logs/done-ops-YYYYMMDD.log + logs/fail-ops-YYYYMMDD.log
+        (the daily ops digest — [2.1]-C.4); on-demand --date
+        YYYY-MM-DD / --today; regenerable.
+        1vid1ad-ops-digest.timer — daily 00:05, previous day; UTC.
+        Parallel to [1.5]-C.5.1's src/cleanup.py +
+        1vid1ad-cleanup.timer.
+
+  A1.2  src/ scripts now
+        - src/start_workers.sh        ([1.3]-A.6.1)
+        - src/rq-snapshot.sh          ([1.3]-D.6.1')
+        - src/cleanup.py              ([1.5]-C.5.1)
+        - src/ops-digest.py           ([2.1]-C.4)
+
+  A1.3  Timers now
+        - 1vid1ad-cleanup.timer       ([1.5]-C.5.1) — hourly
+        - 1vid1ad-ops-digest.timer    ([2.1]-C.4) — daily 00:05 UTC
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
+END OF designTracker-1.5 WRITEUP
+================================================================================

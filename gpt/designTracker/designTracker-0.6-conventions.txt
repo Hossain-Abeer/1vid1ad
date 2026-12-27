@@ -1354,5 +1354,45 @@ END APPENDIUM A2
 
 
 ================================================================================
+APPENDIUM A3 — amends [0.6]
+================================================================================
+Appended : 2026-12-27
+Amends   : [0.6] — Conventions (D.7.2 per-service log naming / log
+           classes)
+Reason   : [2.1]-C.4 introduced a new log class — the daily ops digest
+           (derived view over the DB for human glance).  Naming:
+           logs/done-ops-YYYYMMDD.log + logs/fail-ops-YYYYMMDD.log
+           (lowercase-hyphenated per [0.6] A).  Distinct from the
+           per-service machine logs (fastapi, worker, yt-dlp) and the
+           per-invocation snapshot (rq-snapshot-<YYYYMMDD-HHMMSS>.log).
+
+CHANGES
+
+  A3.1  New log class — daily ops digest
+        logs/done-ops-YYYYMMDD.log — daily success summary (derived
+        from the DB by src/ops-digest.py; header + one line per
+        completed job)
+        logs/fail-ops-YYYYMMDD.log — daily failure summary (same
+        fields + status, error_code, error_message, details,
+        state_before)
+        Lowercase-hyphenated; date = UTC; empty day → file with
+        header "— 0 —".
+        Derived view, not a per-operation write (the DB remains the
+        single source of truth — [1.3]-C.9.1).
+
+  A3.2  Log classes now
+        - per-service machine logs : logs/<service>-YYYYMMDD.log
+          (fastapi, worker, yt-dlp)
+        - per-invocation snapshot : logs/rq-snapshot-<YYYYMMDD-HHMMSS>.log
+          ([1.3]-D.6.1')
+        - daily ops digest        : logs/done-ops-YYYYMMDD.log +
+          logs/fail-ops-YYYYMMDD.log ([2.1]-C.4)
+
+================================================================================
+END APPENDIUM A3
+================================================================================
+
+
+================================================================================
 END OF designTracker-0.6 WRITEUP
 ================================================================================

@@ -1288,5 +1288,37 @@ END APPENDIUM A5
 
 
 ================================================================================
+APPENDIUM A6 — amends [1.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [1.1] — Download engine core (D.2 error classification)
+Reason   : [2.1] added two error_code entries — postprocess_failed
+           (yt-dlp's own merge / audio-extract failure, or a future
+           transcode failure) and worker_crash (work-horse death —
+           FailedJobRegistry, RQ on-failure hook).
+
+CHANGES
+
+  A6.1  D.2.1 error_code set extended — + postprocess_failed
+        Source : [2.1]-C.1.1 — yt-dlp post-processor failure (merge,
+        audio extraction, future transcode).  Classify by yt-dlp stderr
+        patterns (ffmpeg / merging / postprocessing / post-processor
+        names).  User message : "processing the video failed — try again
+        or choose a different quality".
+
+  A6.2  D.2.1 error_code set extended — + worker_crash
+        Source : [2.1]-C.4 — work-horse death (FailedJobRegistry,
+        [1.3]-C.5.1).  The RQ on-failure hook runs on work-horse death
+        → the DB row gets worker_crash instead of falling to unknown.
+
+  A6.3  Constants — ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES get the
+        two new entries ([0.7]).
+
+================================================================================
+END APPENDIUM A6
+================================================================================
+
+
+================================================================================
 END OF designTracker-1.1 WRITEUP
 ================================================================================

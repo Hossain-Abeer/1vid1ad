@@ -1,0 +1,936 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[2.1] MEDIA POST-PROCESSING & TRANSCODE HOOK
+================================================================================
+File     : designTracker-2.1-media-post-processing.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [2.1]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The first Phase 2 subsection — media processing. It settles whether
+  1vid1ad does any post-processing beyond what yt-dlp already does
+  (Part A), the shape and module home a future transcode feature would
+  take so the DEVICE switch has a defined consumer (Part B), and the
+  error handling around yt-dlp's own post-processors — merge, audio
+  extraction — plus a derived daily ops digest for human glance
+  (Part C). Post-process re-scope: the skeleton's 2.3 "Format selection
+  & quality handling" was retired (superseded by [1.1]-B.1.5 / B.2.3);
+  the skeleton's 2.4 was renumbered to 2.3.
+
+SCOPE
+  Includes: post-processing scope (none beyond yt-dlp); GPU branch
+  posture given the thin production use; transcode hook shape (module
+  home, reserved-not-built, DEVICE consumption, job-shape deferral);
+  post-process error handling (postprocess_failed error_code, status
+  mapping, partial-output cleanup); the ops digest logs (mechanism,
+  naming, fields, fail types, the pre-enqueue gap); the [0.3]-B.3.1
+  review flag.
+  Explicitly excludes: format selection & quality tiers ([1.1]-B.1.5
+  settled); the DEVICE switch mechanism itself ([0.7]-A.6); the
+  dual-capable framework's design ([0.1]-C.6.1, [0.2]-B.4.1/B.5.1,
+  [0.3]-B.3.1, [0.2]-E.3.1 — the [2.2] skeleton covers the remaining
+  dispatch/benchmark substance); output validation ([2.3] after
+  renumber); naming ([1.5]-Part A); delivery ([1.5]-Part B); retention
+  ([1.5]-Part C); the worker's cleanup hook location (devTracker);
+  Dockerisation (deployTracker); actual transcode implementation (a
+  feature at encounter — [1.1]-B.8.2 posture).
+
+QUESTION
+  Does 1vid1ad do any post-processing beyond yt-dlp; where would a
+  future transcode feature live and how would the GPU branch fire; and
+  how are post-process failures classified — plus a human-glanceable
+  daily ops digest?
+
+SETTLED FORM
+  Part A — no post-processing beyond yt-dlp; yt-dlp output is the
+  delivered file; GPU branch accepted at thin production use (built,
+  benchmarked on Y530, fires when a GPU-effective step arrives — a
+  future transcode); [0.3]-B.3.1 left as-is.
+  Part B — future transcode = wrapper-side services/media/transcode.py
+  (separate ffmpeg after yt-dlp returns the file; DEVICE read from
+  config; NVENC args on gpu / software args on cpu); services/media/
+  reserved, module not built yet; transcode job shape deferred to
+  encounter (same-job default).
+  Part C — + postprocess_failed error_code (stderr-pattern classified);
+  status=failed; completion hook deletes partial files in downloads/ on
+  failure; emergent C.4 = ops digest logs — a derived daily digest
+  (src/ops-digest.py reads the DB; daily systemd timer +
+  on-demand) → logs/done-ops-YYYYMMDD.log + logs/fail-ops-YYYYMMDD.log
+  (human-glance view; UTC; regenerable; not per-operation writes);
+  + worker_crash error_code (FailedJobRegistry on-failure hook).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  Phase 1 settled the download pipeline end-to-end ([1.1] engine, [1.2]
+  platform policy, [1.3] orchestration, [1.4] progress reporting, [1.5]
+  storage/naming/delivery). Phase 2 is media processing. The Phase 2
+  skeleton was drafted before [1.1] — [1.1]-B.1.5 settled the format
+  selection & quality tiers; [0.2] + [0.3] + [0.7] settled the
+  dual-capable design. What remains substantive at [2.1]: does any
+  post-processing exist beyond yt-dlp; where does a future transcode
+  hook go (so DEVICE has a consumer); how are post-process failures
+  classified. The engineer asked for a human-glanceable ops digest —
+  daily success/failure summary files — which needed a mechanism
+  decision (derived view vs per-operation write).
+
+OBJECTIVE TIE
+  [0.1]-A.3.3   core flow ends at "receive the file" — yt-dlp output
+                is the delivered file
+  [0.1]-C.6.1   dual-capable CPU/GPU foundation → Part A.2 GPU posture
+  [0.1]-B.1.5   quality tiers, --merge-output-format mp4 → already
+                settled at [1.1]; Phase 2 re-scope retires the skeleton
+                2.3
+  [0.1] A3      aspects — modularity (services/media/ is a module;
+                transcode wrapper-side; digest derived); parallel
+                CPU/GPU (thin use — fires at a transcode feature);
+                monetization-readiness (a transcode can be a premium
+                gate later); progressive activation (reserved shape,
+                feature at encounter)
+  [0.2]-B.3.1   ffmpeg CLI pinned
+  [0.2]-B.4.1   GPU branch NVENC/NVDEC
+  [0.2]-B.5.1   CPU branch software codecs
+  [0.2]-E.3.1   NVIDIA Container Toolkit
+  [0.2]-E.6.1   ffmpeg pinned; NVENC included
+  [0.3]-B.3.1   Y530 tests GPU branch
+  [0.7]-A.6     DEVICE=cpu|gpu
+  [1.1]-B.1.5   5 quality tiers; merge mp4; audio-only mp3
+  [1.1]-B.4.1   no subtitles/thumbnails/info-JSON
+  [1.1]-B.8.2   no scope-boundary list — features at encounter
+  [1.1]-D.2.1   error_code set (+ [0.6] A1, [1.5] A5 extensions)
+  [1.1]-D.4.1   raw stderr to log, friendly message to UI
+  [1.1]-D.5.1   terminal status mapping
+  [1.3]-C.5.1   FailedJobRegistry no auto-requeue
+  [1.3]-C.9.1   worker log / yt-dlp log / DB row records
+  [1.4]-A.4.1   DB row = durable record; SSE = live view
+  [1.5]-C.1.1   TTL retention for completed files
+  [1.5]-C.3.1   discard partials
+
+IF UNDECIDED
+  The Phase 2 skeleton's "transcoding chain after download" would be
+  improvised — a wrapper-side ffmpeg step would appear ad-hoc or the
+  DEVICE switch would have no consumer; post-process failures (merge,
+  audio extraction) would fall to unknown error_code; partial files
+  from failed post-processes would linger in downloads/; the ops digest
+  the engineer asked for would be either per-operation writes (second
+  record, drift) or ad-hoc.
+
+FILTERS
+  F1  commercial-ready at foundation — error taxonomy for post-process
+      failures; GPU branch reserved for a monetizable future transcode
+  F2  modularity ([0.1] A3) — services/media/ module; wrapper-side
+      transcode; digest derived from the DB
+  F3  reproducibility — deterministic naming; digest regenerable from
+      the DB
+  F4  honest failure — postprocess_failed, worker_crash distinct from
+      unknown
+  F5  progressive activation — services/media/ reserved; transcode
+      feature at encounter
+  F6  single source of truth — DB is the record; digest is a view
+      (not a second record — the [1.3]-C.9.1 "mess" principle)
+  F7  VoiceBuddy comparison: [2.1] is all-NEW — VoiceBuddy [2.1] was
+      Audio Capture & Preprocessing; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–C): [2.1] is the first Phase 2
+subsection. VoiceBuddy [2.1] was Audio Capture & Preprocessing —
+completely different content; no inheritance. All [2.1] decisions are
+NEW, anchored on [1.1]'s settled format/quality/error set, [0.2]'s
+ffmpeg/GPU/CPU stack, [0.3]'s Y530 GPU-branch testing, [0.7]'s DEVICE
+switch, [1.3]'s FailedJobRegistry, and [1.5]'s retention/cleanup. Each
+part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — POST-PROCESSING SCOPE
+--------------------------------------------------------------------------------
+
+1. [2.1]-A.1 — Post-processing scope
+   Context (inline): [1.1]-B.1.5 settled 5 quality tiers (480p/720p/
+   1080p/audio-only/4K), --merge-output-format mp4, height-ceiling
+   fallback, audio-only via --extract-audio --audio-format mp3;
+   [1.1]-B.4.1 settled no subtitles/thumbnails/info-JSON; [1.1]-B.8.2
+   settled no scope-boundary list (features at encounter). What yt-dlp
+   already does: format selection via -f; merge via ffmpeg -c copy
+   (yt-dlp's merger keeps -c copy; no auto re-encode); audio extraction
+   to mp3; optional post-processors. The core flow ([0.1]-A.3.3) ends
+   at "receive the file".
+   Options:
+     A.1.1  No post-processing beyond yt-dlp — yt-dlp output IS the
+            delivered file; no transcode option; no loudness
+            normalization; no watermark. Features at encounter per
+            [1.1]-B.8.2.
+     A.1.2  Add a user-facing transcode option (compress / codec
+            conversion) — new quality tier or checkbox; GPU NVENC fires.
+     A.1.3  Audio loudness normalization for the audio-only tier.
+     A.1.4  Watermark / subtitle burn-in / other.
+   Recommendation: A.1.1 — no post-processing; yt-dlp output delivered
+   as-is; features at encounter ([1.1]-B.8.2); subtitle burn-in
+   contradicts [1.1]-B.4.1; no basis for a watermark.
+   SETTLED: A.1.1.
+
+2. [2.1]-A.2 — GPU branch posture (given A.1.1)
+   Context (inline): with A.1.1, the GPU branch has no natural workflow
+   use. The dual-capable framework exists — built ([0.2]-B.4.1/B.5.1),
+   tested ([0.3]-B.3.1 Y530), selectable ([0.7]-A.6 DEVICE). Aspect 2
+   says "built, tested, kept alive in parallel — not designed-then-
+   dormant" but is conditioned on "where a GPU-effective path exists".
+   For 1vid1ad's pure download pipeline, no GPU-effective path exists
+   — the obligation's precondition is not met. The question: what is
+   the honest posture?
+   Options:
+     A.2.1  Accept the thin production use — framework built, tested on
+            Y530 (benchmark; DEVICE=gpu test), selectable; fires only
+            when a transcode feature arrives at encounter (if ever).
+            Aspect 2 honoured at framework+test level ("where a
+            GPU-effective path exists" — none in pure download).
+     A.2.2  Add a transcode step so GPU fires.
+     A.2.3  Retire the dual-capable framework for 1vid1ad.
+     A.2.4  Re-frame the Y530 GPU test as benchmark-only.
+   Recommendation: A.2.1 — accept the thin production use; framework
+   ready for a future transcode feature; aspect 2's precondition
+   (GPU-effective path) is not met in pure download.
+   SETTLED: A.2.1.
+   NOTE (engineer-accepted): the GPU branch remains built and
+   benchmarkable; it is tapped when a real GPU-effective step arrives —
+   e.g. a future 4K AV1→H.264 compatibility transcode (a premium
+   capability candidate at dollarTracker).
+
+3. [2.1]-A.3 — [0.3]-B.3.1 review flag
+   Context (inline): [0.3]-B.3.1 says "Y530 tests the GPU branch
+   (NVENC/NVDEC path + any GPU-specific logic)". With A.1.1 + A.2.1 the
+   GPU branch fires nowhere in production — the "test" on Y530 becomes a
+   benchmark of the framework (NVENC/NVDEC capability), not a workflow
+   test.
+   Options:
+     A.3.1  Leave [0.3]-B.3.1 as-is — "tests the GPU branch" = benchmarks
+            the framework; reading clear from context.
+     A.3.2  Appendium to [0.3]-B.3.1 — sharpen wording to "benchmarks
+            the GPU branch".
+     A.3.3  Revise [0.3]-B.3.1 substantively.
+   Recommendation: A.3.1 — leave as-is; the reading is clear.
+   SETTLED: A.3.1.
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    Why yt-dlp's pure-download pipeline does not use the GPU:
+
+    The chain, step by step:
+      1. YouTube's server side — DASH, audio and video separate.
+         YouTube serves high-resolution video using DASH. The source
+         audio and video are separately divided into segments of
+         different bitrate/quality, indexed by a manifest (MPD). For
+         1080p and above, the streams are transported separately — the
+         video track and audio track are independent.
+      2. yt-dlp's download phase — pure network I/O.
+         yt-dlp reads the manifest, picks the format IDs from the -f
+         selector, and fetches the video stream and the audio stream as
+         separate files over HTTP. This is network-to-disk transfer. No
+         codec is run, no frame is decoded or encoded. GPU has nothing
+         to do here — a yt-dlp maintainer's words: "Hardware
+         acceleration would only improve speed during re-encoding, not
+         during downloading".
+      3. Merge phase — ffmpeg stream copy, not re-encode.
+         Because YouTube gave two files, yt-dlp calls ffmpeg to join
+         them into one container. Critically: it only copies streams,
+         never re-encodes. --merge-output-format mp4 selects a merge
+         container, not transcoding. Stream copy means: read the
+         compressed packets from the input, write them to the output —
+         no decoding, no encoding. CPU usage for stream copy is tiny
+         (a few percent), versus hundreds of percent for a re-encode.
+         So NVENC/NVDEC has no job at the merge step either.
+      4. Where the GPU could enter — only an opt-in re-encode.
+         If --recode-video (or a conversion) is used, ffmpeg decodes
+         and re-encodes — that is "the one job a graphics card does far
+         faster than a CPU" — but it is opt-in, not default, and the
+         conversion falls back to CPU automatically when no hardware
+         encoder is detected. 1vid1ad's settled pipeline ([1.1]-B.1.5)
+         has NO transcode option: merge is stream copy; audio-only is
+         CPU mp3 (libmp3lame). So the GPU branch never fires in
+         production.
+
+    Container vs codec — why "AVI is universal" is wrong, and why 4K
+    download needs no transcode:
+      - AVI is a CONTAINER (Microsoft's Audio Video Interleave,
+        RIFF-based). It can hold any codec inside. A player must
+        understand both the container AND the codec. Native AVI
+        support is NOT universal: Windows Media Player plays AVI when
+        codecs are available; macOS QuickTime is unreliable; on mobile,
+        AVI is poorly compatible (rarely supported by the Apple
+        ecosystem / Android devices natively).
+      - What YouTube 4K actually IS: YouTube encodes all 4K in VP9 by
+        default and increasingly AV1 (over 75% of watch-time is now
+        AV1). yt-dlp downloads those streams and merges into MP4 via
+        --merge-output-format mp4 — stream copy, no re-encode. So the
+        delivered file is MP4 containing VP9 or AV1 video + AAC/Opus
+        audio. AVI never enters the pipeline.
+      - VP9 is broadly supported (Android 4.4+, iOS 14+, Chrome/Firefox/
+        Edge; hardware VP9 decode standard post-2016 GPUs).
+      - AV1 is the remaining gap: hardware decode only on newer devices
+        (Apple M3/A17 Pro+; recent Android SoCs); software decode via
+        dav1d works everywhere but is CPU- and battery-heavy; Safari
+        AV1 support is partial.
+      - Therefore the transcode need is CODEC compatibility, not
+        container conversion — e.g. AV1 → H.264/HEVC for a device with
+        no AV1 decoder. That is a GPU-effective step (NVENC/NVDEC), and
+        exactly the kind of future premium capability the GPU branch is
+        reserved for.
+
+    The engineer's conclusion ("never need to worry about 4K transcode")
+    is mostly true today — not absolute. The delivered MP4/VP9 is
+    broadly playable; the only real trigger would be an AV1-source
+    compatibility transcode, or a future size-optimisation transcode —
+    both are features at encounter, not settled pipeline steps.
+    --------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+PART B — TRANSCODE HOOK SHAPE & MODULE HOME (future)
+--------------------------------------------------------------------------------
+
+Context (inline): A.1.1 settled no wrapper post-processing; A.2.1
+settled thin GPU use. B settles the SHAPE a future transcode feature
+would take so it has a home and the DEVICE switch has a consumer —
+while the feature itself stays at encounter ([1.1]-B.8.2). Note:
+yt-dlp DOES run its own post-processors today — merge (-c copy) and
+audio extraction (libmp3lame) — both inside yt-dlp. "No post-processing"
+means no WRAPPER-SIDE post-processing.
+
+4. [2.1]-B.1 — Module home for a future transcode
+   Context (inline): where would a transcode feature live?
+   Options:
+     B.1.1  Wrapper-side services/media/transcode.py — a separate ffmpeg
+            invocation after yt-dlp returns the file; DEVICE switch
+            consumed; modular (aspect 1); separable capability
+            (aspect 3 — gateable/monetizable independently); a second
+            ffmpeg pass — cost acceptable for a one-off transcode.
+     B.1.2  Inside yt-dlp post-processor (--recode-video +
+            --postprocessor-args) — single ffmpeg pass (merge +
+            transcode combined); couples transcode to yt-dlp's post-
+            processor args; harder to gate independently.
+     B.1.3  No home reserved — decide when the feature arrives.
+   Recommendation: B.1.1 — wrapper-side; services/media/ is the Phase 2
+   module home ([0.4]-E.2.1); DEVICE switch consumed; a monetization
+   gate can attach later (aspect 3).
+   SETTLED: B.1.1.
+
+5. [2.1]-B.2 — Module exists now or created at encounter
+   Context (inline): aspect 7 — build the shape, build the feature when
+   the phase triggers.
+   Options:
+     B.2.1  services/media/ reserved (empty dir — [0.4]-E.2.1 mapping
+            stands); no transcode module yet; the module is created
+            when the feature is decided.
+     B.2.2  Empty services/media/transcode.py placeholder with a stub
+            interface.
+     B.2.3  No services/media/ — retire the [0.4]-E.2.1 mapping.
+   Recommendation: B.2.1 — reserved, not built; the reserved shape =
+   DEVICE config param ([0.7]-A.6) + ffmpeg pinned with NVENC ([0.2]-
+   E.6.1) + services/media/ mapping ([0.4]-E.2.1) — all exist.
+   SETTLED: B.2.1.
+
+6. [2.1]-B.3 — DEVICE switch consumption shape
+   Context (inline): when the transcode module exists, how does DEVICE
+   reach it?
+   Options:
+     B.3.1  DEVICE read by the transcode module (when it exists):
+            DEVICE=gpu → NVENC/NVDEC args (-c:v h264_nvenc); DEVICE=cpu
+            → software args (-c:v libx264); module-internal config read
+            from config.py.
+     B.3.2  DEVICE passed as a function arg by the engine.
+     B.3.3  Per-file auto-detect (NVENC available?).
+   Recommendation: B.3.1 — the transcode module reads DEVICE from
+   config; NVENC args vs software args; module-internal (consistent
+   with [1.1]-A.1.1's "the engine keeps its interface").
+   SETTLED: B.3.1.
+
+7. [2.1]-B.4 — Transcode runs in the same job or as a chained job
+   Context (inline): a feature-level detail of the not-yet-decided
+   transcode feature.
+   Options:
+     B.4.1  Same job — the transcode runs inside the job after the
+            download, before completion; one job, one file, one
+            download_url.
+     B.4.2  Chained RQ job — download job → transcode job; two jobs;
+            new states; independent tier-gating.
+     B.4.3  Defer to encounter — the feature's job shape is a
+            feature-level detail.
+   Recommendation: B.4.3 — defer; same-job (B.4.1) is the natural
+   default when the feature arrives.
+   SETTLED: B.4.3.
+
+--------------------------------------------------------------------------------
+PART C — POST-PROCESSING ERROR HANDLING + OPS DIGEST
+--------------------------------------------------------------------------------
+
+Context (inline): yt-dlp's own post-processors (merge via ffmpeg
+-c copy; audio extraction via libmp3lame) can fail — exit code non-zero
++ stderr. [1.1]-D.2.1 error_code set has no specific post-processing
+code; such failures fall to unknown. [1.1]-D.5.1 settled terminal
+mapping (failed + error_code). [1.3]-B.5.1 settled the completion hook
+(runs on every terminal state). [1.5]-C.1.1 settled TTL retention for
+completed files; partial-on-failure is not covered there. Engineer
+raised: a human-glanceable daily ops digest (done-ops / fail-ops).
+
+8. [2.1]-C.1 — postprocess_failed error_code
+   Context (inline): a post-processor failure is currently unknown.
+   Options:
+     C.1.1  Add postprocess_failed — classify by yt-dlp stderr patterns
+            ("ffmpeg", "merging", "postprocessing", "ExtractorError" +
+            post-processor names); also covers a future transcode
+            failure.
+     C.1.2  Leave to unknown.
+     C.1.3  Wait for a real occurrence.
+   Recommendation: C.1.1 — add postprocess_failed to the [1.1]-D.2.1
+   set (appendium A6); user message "processing the video failed — try
+   again or choose a different quality"; covers merge, audio-extract,
+   and a future transcode.
+   SETTLED: C.1.1.
+
+9. [2.1]-C.2 — Job status on post-processing failure — confirmation
+   Context (inline): [1.1]-D.5.1 settled "yt-dlp error → status=failed
+   + error_code". A post-processor failure is a yt-dlp error — same
+   mapping. Confirm.
+   Options:
+     C.2.1  status="failed" + error_code="postprocess_failed" — matches
+            [1.1]-D.5.1 (confirm only).
+     C.2.2  A distinct status.
+   Recommendation: C.2.1 — confirmation; no new status.
+   SETTLED: C.2.1.
+
+10. [2.1]-C.3 — Partial-output cleanup on post-process failure
+    Context (inline): a post-process failure may leave a partial/
+    incomplete file in data/downloads/<user_id>/. [1.5]-C.1.1 settled
+    TTL retention for COMPLETED files; the partial is not a completed
+    file. [1.3]-B.5.1's completion hook runs on every terminal state —
+    natural place to clean.
+    Options:
+      C.3.1  The completion hook deletes any partial file in downloads/
+             for a failed job; only clean success files remain in
+             downloads/.
+      C.3.2  Leave the partial; TTL sweeper deletes after 24h.
+      C.3.3  Move the partial to tmp for the orphan sweeper.
+    Recommendation: C.3.1 — the completion hook deletes the partial on
+    a failed post-process (and on any failed terminal state that left a
+    file in downloads/); downloads/ holds only completed files;
+    consistent with [1.5]-C.3.1 (discard partials) and [0.5] A1's
+    "per-job cleanup on completion".
+    SETTLED: C.3.1.
+
+11. [2.1]-C.4 (emergent) — Ops digest logs
+    Context (inline): engineer raised — collect operational success/
+    failure records into human-glanceable daily files; contents derived
+    from other sources but glanceable. Emergent — not pre-taught; fresh
+    handle C.4 per ruleset §11.
+    Options:
+      C.4.1 (derived — RECOMMENDED)  Daily digest script reads the DB
+             for the day's terminal jobs → writes logs/done-ops-
+             YYYYMMDD.log + logs/fail-ops-YYYYMMDD.log; DB remains the
+             single source of truth; regenerable view.
+      C.4.2 (per-operation write)  The completion hook writes a line to
+             done-ops/fail-ops in real time — a SECOND record of the
+             same fact (the [1.3]-C.9.1 "mess" principle); drift risk;
+             and pre-enqueue rejections don't create a DB job row anyway
+             so it would miss them regardless.
+      C.4.3  No digest.
+    Recommendation: C.4.1 — derived daily digest; DB single source of
+    truth; regenerable; no per-operation writes.
+    SETTLED: C.4.1.
+
+    DESIGN DETAILS (settled):
+      Script      : src/ops-digest.py — reads the DB; writes the two
+                    files
+      Trigger     : daily systemd timer 1vid1ad-ops-digest.timer
+                    (00:05 for previous day); on-demand --date
+                    YYYY-MM-DD / --today; regenerable
+      Naming      : logs/done-ops-YYYYMMDD.log + logs/fail-ops-YYYYMMDD.log
+                    (lowercase-hyphenated per [0.6]); NEW log class —
+                    the daily ops digest (distinct from the per-service
+                    machine logs and the per-invocation snapshot)
+      Date key    : UTC (deterministic)
+      Empty day   : file created with header "— 0 —"
+      Fields — done-ops
+        header: done-ops <date> — N completed — total <MB> (+ optional
+                breakdown by quality/format)
+        one line per completed job, ` | `-delimited:
+          timestamp (finished) | job_id | user_id or anon=yes | tier |
+          worker_id | platform_id | video_id | source_url | title |
+          quality | format | size_bytes | duration_seconds |
+          elapsed_seconds | attempts
+      Fields — fail-ops
+        same fields where known + status (failed / timeout / cancelled /
+        worker_crash), error_code, error_message (friendly), details
+        (raw stderr excerpt — the glance's first stop), state_before
+        (queued vs running)
+        header: counts by status, by error_code
+      Fail types in fail-ops
+        - job-terminal failures — failed (by error_code), timeout,
+          worker_crash, postprocess_failed, filename_collision_exhausted,
+          disk_full, quota_exceeded, platform_unsupported,
+          validation_failed (when [2.3] lands) — from the DB row
+        - cancelled — included with status=cancelled
+        - worker_crash — NEW error_code (see below); the RQ on-failure
+          hook runs on work-horse death → the DB row gets worker_crash
+        - pre-enqueue rejections (429 tier_cap_reached / quota_exceeded /
+          rate_limited; 401/403 auth; Turnstile fail) — NOT in DB job
+          rows → noted GAP; stay in logs/fastapi-YYYYMMDD.log; an
+          ops_events DB table (Phase 3 schema) if wanted later
+        - retry_event (transient retry within a job — [1.1]-D.3.1) —
+          carried as the `attempts` field, not a separate failure
+      worker_crash   : new error_code — work-horse death (FailedJob-
+                       Registry, [1.3]-C.5.1); the RQ on-failure hook
+                       writes the DB row with worker_crash instead of
+                       falling to unknown
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    Why a derived digest, not a per-operation write:
+      The engineer's instinct — a human-glanceable daily file — is
+      right. The MECHANISM matters. Two ways to get the same outcome:
+
+      Option 1 (chosen) — derived digest. A script reads the DB for the
+      day's terminal jobs → writes done-ops/fail-ops. The DB remains
+      the single source of truth ([1.3]-C.9.1 / [1.4]-A.4.1); the digest
+      is a REGENERABLE VIEW over the DB. Zero drift risk. If the digest
+      file is wrong or missing, regenerate it from the DB.
+
+      Option 2 (rejected) — per-operation write. The completion hook
+      writes a line to done-ops/fail-ops in real time. That is a SECOND
+      record of the same fact — the "mess" settled against at
+      [1.3]-C.9.1 ("two records of the same fact, no single source of
+      truth"). Drift risk: the DB write succeeds but the log write fails
+      (or vice versa). And — the pre-enqueue rejections (429
+      tier_cap_reached / quota_exceeded / rate_limited, 401/403 auth,
+      Turnstile fail) don't create a DB job row anyway, so a per-
+      operation write would miss them regardless.
+
+      The digest is a VIEW, not a RECORD. The DB holds the facts; the
+      digest formats them for a human glance. If the glance raises a
+      question, look at the sources for in-depth analysis: the DB row,
+      logs/worker-YYYYMMDD.log, logs/yt-dlp-YYYYMMDD.log, and the
+      snapshot (rq-snapshot, [1.3]-D.6.1').
+
+    Pre-enqueue rejections — the gap:
+      The digest covers job-terminal outcomes (a DB job row exists).
+      Pre-enqueue rejections (429, 401/403, Turnstile fail) never
+      create a job row — they are FastAPI-layer responses. They live in
+      logs/fastapi-YYYYMMDD.log only. To bring them into the digest
+      would require an ops_events table (Phase 3 schema) logging every
+      API-level rejection — a (deferred) item; not needed at self-
+      consumption.
+
+    Empty day:
+      A zero-event day still produces a file with a header line
+      "— 0 —" — the glance confirms the day is done and clean, and the
+      absence of the file does not have to be interpreted.
+
+    UTC date key:
+      The file is keyed by UTC date; the timestamps inside are UTC.
+      Deterministic; the digest is reproducible; a same-day rerun
+      produces the same file.
+    --------------------------------------------------------------------------
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[2.1] is ALL-NEW for 1vid1ad — VoiceBuddy [2.1] was Audio Capture &
+Preprocessing (audio input preparation). Completely different content.
+No SAME / ADAPTED / DROPPED inheritance.
+
+NEW — 1vid1ad-specific (11 settled decision points):
+  A.1–A.3   post-processing scope; GPU posture; [0.3]-B.3.1 review
+  B.1–B.4   transcode hook shape & module home
+  C.1–C.3   post-processing error handling
+  C.4       ops digest logs (emergent)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [2.1]): ffmpeg pinned ([0.2]-E.6.1); GPU branch NVENC/NVDEC
+([0.2]-B.4.1); CPU branch software codecs ([0.2]-B.5.1); NVIDIA
+Container Toolkit ([0.2]-E.3.1); Y530 tests GPU branch ([0.3]-B.3.1);
+DEVICE switch ([0.7]-A.6); quality tiers + merge mp4 + audio mp3
+([1.1]-B.1.5); no subtitles/thumbnails ([1.1]-B.4.1); no scope-
+boundary list ([1.1]-B.8.2); error_code set ([1.1]-D.2.1 + A5);
+raw stderr to log, friendly message to UI ([1.1]-D.4.1); terminal
+status mapping ([1.1]-D.5.1); FailedJobRegistry ([1.3]-C.5.1); the
+three records ([1.3]-C.9.1 / [1.4]-A.4.1); TTL retention ([1.5]-
+C.1.1); discard partials ([1.5]-C.3.1); services/media/ mapping
+([0.4]-E.2.1); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — [2.1] is all-NEW.
+  VoiceBuddy [2.1] was Audio Capture & Preprocessing. 1vid1ad [2.1] is
+  media post-processing & transcode hook. No inheritance; anchors from
+  earlier 1vid1ad subsections ([0.2], [0.3], [0.7], [1.1], [1.3],
+  [1.5]).
+
+Note 2 — Phase 2 re-scope (apply with the writeup).
+  The Phase 2 skeleton was written before [1.1]. 2.3 (Format selection
+  & quality handling) retired — superseded by [1.1]-B.1.5/B.2.3 at
+  Phase 1. 2.4 (Output validation) renumbered to 2.3. Phase 2 now:
+  2.1 media post-processing (settled here) · 2.2 dual-capable media
+  processing (scope to be confirmed at [2.2] entry — likely shrunk to
+  confirmation-only given [2.1]-B) · 2.3 output validation.
+
+Note 3 — The GPU branch: thin production use (engineer-accepted).
+  Framework built, benchmarked on Y530, selectable; fires when a real
+  GPU-effective step arrives — e.g. a future 4K AV1→H.264 compatibility
+  transcode (a premium capability candidate at dollarTracker). The 4K
+  DOWNLOAD itself is stream-copy CPU-light (no GPU). The "4K for
+  premium" gate ([1.1]-B.1.5) is a FastAPI-layer policy check — not a
+  GPU step.
+
+Note 4 — yt-dlp's own post-processors still run.
+  "No post-processing beyond yt-dlp" means no WRAPPER-SIDE post-
+  processing. yt-dlp still merges (-c copy) and extracts audio
+  (libmp3lame) — those are yt-dlp's own post-processors. A future
+  wrapper-side transcode (services/media/transcode.py) would be a
+  separate ffmpeg invocation after yt-dlp returns the file.
+
+Note 5 — Container vs codec.
+  AVI is a container, not universally supported natively (Windows Media
+  Player needs codecs; macOS QuickTime unreliable; mobile poor). YouTube
+  4K is VP9/AV1 in MP4 — never AVI. The transcode need is codec
+  compatibility (AV1→H.264), not container conversion.
+
+Note 6 — Emergent C.4 (ops digest).
+  Engineer direction — human-glanceable daily files. Per ruleset §11
+  emergent-options rule: fresh handle C.4 assigned. Mechanism — derived
+  daily digest (reads DB) not per-operation write; DB single source of
+  truth; regenerable.
+
+Note 7 — Pre-enqueue rejections gap.
+  The digest covers job-terminal outcomes (DB job row). Pre-enqueue
+  rejections (429 tier_cap_reached / quota_exceeded / rate_limited,
+  401/403 auth, Turnstile fail) have no DB job row — they live in
+  logs/fastapi-YYYYMMDD.log. To bring them into the digest needs an
+  ops_events DB table (Phase 3 schema) — (deferred).
+
+Note 8 — worker_crash error_code.
+  Work-horse death (FailedJobRegistry, [1.3]-C.5.1) → the RQ on-failure
+  hook writes the DB row with worker_crash instead of falling to
+  unknown.
+
+Note 9 — Pending appendiums triggered by [2.1].
+  [1.1] appendium A6 — error_code set + postprocess_failed +
+  worker_crash.
+  [0.6] appendium A3 — new log class *-ops-YYYYMMDD.log (daily digest).
+  [1.5] appendium A1 — digest script + timer.
+
+Note 10 — [2.2] re-scope flag.
+  Given [2.1]-A.2.1 + B (DEVICE dispatch shape settled; services/media/
+  reserved; transcode at encounter), the [2.2] skeleton ("DUAL-CAPABLE
+  FOUNDATION") remaining substance is thin: DEVICE dispatch + benchmark
+  procedure + "fires when a transcode feature arrives" hook. Flag at
+  [2.2] entry — likely confirmation-only or retired.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 2 — Media processing. Pipeline stage 2 — post-processing. First
+  Phase 2 subsection. Sits above the download pipeline ([1.1]–[1.5]);
+  below output validation ([2.3] after renumber) and delivery
+  ([1.5]-Part B).
+
+POSITION
+  Phase 2, first subsection. Follows Phase 1 complete (1.1–1.5).
+  Precedes [2.2] (dual-capable media processing — likely shrunk to
+  confirmation), [2.3] (output validation — renumbered from 2.4).
+
+PREDECESSOR
+  [0.2] stack (ffmpeg pinned; GPU/CPU branches; NVIDIA Toolkit); [0.3]
+  (Y530 GPU-branch test); [0.7]-A.6 (DEVICE); [1.1] (quality tiers,
+  merge mp4, audio mp3, no subtitles/thumbnails, error_code set, raw
+  stderr vs friendly, terminal status); [1.3] (FailedJobRegistry); [1.4]
+  (the DB-vs-SSE split); [1.5] (retention, discard partials, partial
+  cleanup on failure).
+
+SUCCESSOR
+  [2.2] dual-capable media processing (confirmation/shrink); [2.3]
+  output validation (adds validation_failed error_code when it lands);
+  Phase 3 (API endpoints — download, cancel, active-jobs list,
+  account deletion); Phase 4 (download button UI — [4.4]); devTracker
+  (services/media/ reserved dir; the transcode module when the feature
+  arrives; src/ops-digest.py; 1vid1ad-ops-digest.timer; worker_crash
+  classification wiring); deployTracker (nginx X-Accel-Redirect; the
+  timers); dollarTracker (transcode-as-premium candidate; 4K AV1→H.264
+  compatibility transcode).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.2] ffmpeg/GPU/CPU stack; [0.3] Y530 GPU-branch
+                       test; [0.7]-A.6 DEVICE; [1.1] quality/format/
+                       error_code/status; [1.3] FailedJobRegistry; [1.4]
+                       records split; [1.5] retention/cleanup; engineer
+                       direction (ops digest; the GPU thin-use accepted).
+Processing           : settle post-processing scope (none beyond yt-
+                       dlp); the GPU branch posture (thin production
+                       use); the transcode hook shape & module home;
+                       post-process error handling (postprocess_failed,
+                       status mapping, partial cleanup); the ops digest
+                       logs (mechanism, naming, fields, fail types, the
+                       pre-enqueue gap).
+Output               : the [2.1] spec — no post-processing; GPU thin-use
+                       posture; services/media/ reserved; transcode
+                       shape reserved; postprocess_failed; worker_crash;
+                       partial cleanup; ops-digest derived daily files.
+Software / libraries : ffmpeg (pinned, NVENC); yt-dlp (its own post-
+                       processors); Python 3.12; systemd timer (digest).
+Pipeline position    : pipeline stage 2 — post-processing (Phase 2,
+                       first subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  Phase 1 settled the download pipeline. Phase 2 is media processing.
+  The Phase 2 skeleton was drafted before [1.1]; [1.1]-B.1.5 settled
+  the format/quality; [0.2] + [0.3] + [0.7] settled the dual-capable
+  design. What remains substantive at [2.1]: does any post-processing
+  exist beyond yt-dlp; where does a future transcode hook go; how are
+  post-process failures classified; plus the engineer's ops-digest
+  request.
+
+Suggestions (if any)
+  Part A — post-processing scope: no post-processing (A.1.1); thin GPU
+    use accepted (A.2.1); leave [0.3]-B.3.1 as-is (A.3.1).
+  Part B — transcode hook: wrapper-side services/media/transcode.py
+    (B.1.1); reserved-not-built (B.2.1); DEVICE from config (B.3.1);
+    defer job shape (B.4.3).
+  Part C — error handling: + postprocess_failed (C.1.1); status=failed
+    confirm (C.2.1); partial cleanup on failure (C.3.1); ops digest
+    derived daily (C.4.1 emergent).
+
+Recommendation
+  Adopt the chosen items. No wrapper post-processing; yt-dlp output is
+  the delivered file. The GPU branch is built + benchmarked on Y530,
+  fires when a real GPU-effective step arrives (a future transcode —
+  e.g. 4K AV1→H.264 compatibility). A future transcode would live in
+  services/media/transcode.py (wrapper-side; DEVICE from config;
+  module-internal). Post-process failures get postprocess_failed;
+  partials in downloads/ are deleted on a failed terminal state.
+  The ops digest is a derived daily view — reads the DB, writes
+  done-ops / fail-ops — DB single source of truth; regenerable; UTC;
+  empty day file.
+
+Decision + reason
+  ADOPTED — engineer confirmed Parts A–C (incl. emergent C.4) after
+  partwise consultation.
+  Settled content (cited by handle):
+    [2.1]-A.1  A.1.1  no post-processing beyond yt-dlp
+    [2.1]-A.2  A.2.1  accept thin GPU use; fires when a GPU-effective
+                        step arrives
+    [2.1]-A.3  A.3.1  leave [0.3]-B.3.1 as-is
+    [2.1]-B.1  B.1.1  services/media/transcode.py wrapper-side (future)
+    [2.1]-B.2  B.2.1  services/media/ reserved; module at encounter
+    [2.1]-B.3  B.3.1  DEVICE read from config by the transcode module
+    [2.1]-B.4  B.4.3  defer transcode job shape (same-job default)
+    [2.1]-C.1  C.1.1  + postprocess_failed error_code
+    [2.1]-C.2  C.2.1  status=failed + postprocess_failed (confirm)
+    [2.1]-C.3  C.3.1  completion hook deletes partials in downloads/
+                        on failure
+    [2.1]-C.4  C.4.1  ops digest — derived daily; src/ops-digest.py;
+                        logs/done-ops-YYYYMMDD.log + logs/fail-ops-
+                        YYYYMMDD.log; UTC; empty-day file
+  Reason: filters — commercial-ready; modularity; reproducibility;
+  honest failure; progressive activation; single source of truth;
+  consistency with [1.1]'s error set and [1.3]-C.9.1's record split.
+
+Contribution to pipeline
+  Pipeline stage 2 — post-processing (Phase 2, first subsection).
+  Index: post-processing scope; transcode hook shape; post-process
+  error handling; ops digest.
+
+Expected output
+  The [2.1] spec — no post-processing; GPU thin-use posture; services/
+  media/ reserved; transcode shape reserved; postprocess_failed;
+  worker_crash; partial cleanup; ops-digest derived daily files.
+  Ties to project goals (post-processing contract; error taxonomy;
+  human-glanceable operations) and portfolio value (honest GPU posture;
+  clean error handling; ops discipline).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Post-processing scope
+  A.1.1  no post-processing beyond yt-dlp; yt-dlp output is the
+         delivered file; no transcode option, no loudness normalisation,
+         no watermark; features at encounter ([1.1]-B.8.2)
+  A.2.1  accept the thin production use of the GPU branch; framework
+         built + tested/benchmarked on Y530; fires when a GPU-effective
+         step arrives (a future transcode — e.g. 4K AV1→H.264
+         compatibility); the 4K download itself is stream-copy CPU-light
+  A.3.1  leave [0.3]-B.3.1 as-is ("Y530 tests the GPU branch" reads as
+         benchmark of the framework)
+
+Part B — Transcode hook shape & module home (future)
+  B.1.1  wrapper-side services/media/transcode.py — separate ffmpeg
+         invocation after yt-dlp returns the file; DEVICE switch
+         consumed; modular; separable capability; second ffmpeg pass
+         acceptable
+  B.2.1  services/media/ reserved ([0.4]-E.2.1 mapping stands); no
+         transcode module yet; created when the feature is decided
+  B.3.1  DEVICE read by the transcode module from config.py;
+         DEVICE=gpu → NVENC args (-c:v h264_nvenc); DEVICE=cpu →
+         software args (-c:v libx264); module-internal config read
+  B.4.3  defer transcode job shape (same-job vs chained) to encounter;
+         same-job default
+
+Part C — Post-processing error handling + ops digest
+  C.1.1  + postprocess_failed error_code — classify by yt-dlp stderr
+         patterns (ffmpeg / merging / postprocessing / post-processor
+         names); user message "processing the video failed — try again
+         or choose a different quality"; covers merge, audio-extract,
+         and a future transcode
+  C.2.1  status="failed" + error_code="postprocess_failed" (confirm of
+         [1.1]-D.5.1 mapping; no new status)
+  C.3.1  the completion hook deletes any partial file in downloads/ for
+         a failed job; only completed files remain in downloads/
+  C.4.1  ops digest — derived daily digest:
+           Script     : src/ops-digest.py — reads the DB; writes the
+                        two files
+           Trigger    : daily systemd timer 1vid1ad-ops-digest.timer
+                        (00:05 for previous day); on-demand --date
+                        YYYY-MM-DD / --today; regenerable
+           Naming     : logs/done-ops-YYYYMMDD.log +
+                        logs/fail-ops-YYYYMMDD.log (lowercase-
+                        hyphenated per [0.6]); new log class — daily ops
+                        digest
+           Date key   : UTC
+           Empty day  : file created with header "— 0 —"
+           Fields — done-ops
+             header: done-ops <date> — N completed — total <MB>
+             one line per completed job, ` | `-delimited:
+               timestamp (finished) | job_id | user_id or anon=yes |
+               tier | worker_id | platform_id | video_id | source_url |
+               title | quality | format | size_bytes |
+               duration_seconds | elapsed_seconds | attempts
+           Fields — fail-ops
+             same fields where known + status (failed / timeout /
+             cancelled / worker_crash), error_code, error_message
+             (friendly), details (raw stderr excerpt), state_before
+             (queued vs running)
+             header: counts by status, by error_code
+           Fail types in fail-ops
+             - job-terminal failures — failed (by error_code), timeout,
+               worker_crash, postprocess_failed,
+               filename_collision_exhausted, disk_full, quota_exceeded,
+               platform_unsupported, validation_failed (when [2.3]
+               lands) — from the DB row
+             - cancelled — included with status=cancelled
+             - worker_crash — new error_code (RQ on-failure hook writes
+               the DB row with worker_crash)
+             - pre-enqueue rejections (429, 401/403, Turnstile fail) —
+               GAP; stay in logs/fastapi-YYYYMMDD.log; ops_events DB
+               table → Phase 3 if wanted (deferred)
+             - retry_event — carried as the `attempts` field, not a
+               separate failure
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES — + postprocess_failed,
+    worker_crash entries
+  - digest timer time 00:05
+  - digest date key UTC
+
+Cross-references / amendments triggered
+  - [1.1] appendium A6 — error_code set + postprocess_failed ([2.1]-
+    C.1.1) + worker_crash ([2.1]-C.4)
+  - [0.6] appendium A3 — new log class *-ops-YYYYMMDD.log (daily digest)
+  - [1.5] appendium A1 — digest script + timer ([1.5]-C.5.1's cleanup
+    timer parallel)
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - services/media/transcode.py module + DEVICE consumption → devTracker
+    when the feature arrives
+  - services/media/ reserved dir → devTracker
+  - Transcode job shape (same-job vs chained) → feature-level decision
+    at encounter
+  - src/ops-digest.py + 1vid1ad-ops-digest.timer → devTracker
+  - ops_events DB table (pre-enqueue rejections in the digest) →
+    Phase 3 if wanted; (deferred)
+  - validation_failed error_code → when [2.3] Output Validation lands
+  - worker_crash classification wiring (RQ on-failure hook → DB row) →
+    devTracker
+  - Future transcode triggers (4K AV1→H.264 compatibility; size
+    optimisation) → feature at encounter / dollarTracker candidate
+  - [2.2] re-scope — given [2.1]-A.2.1 + B, [2.2]'s remaining substance
+    is thin (DEVICE dispatch + benchmark procedure + "fires when a
+    transcode feature arrives" hook) — flag at [2.2] entry; likely
+    confirmation-only or retired
+  - Phase 2 re-scope applied — 2.3 (format/quality) retired; 2.4
+    renumbered to 2.3
+
+
+================================================================================
+APPENDIUM A1 — amends [2.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [2.1] — Media post-processing & transcode hook
+Reason   : Filename convention drift — writeups [0.2]–[2.1] use
+           hyphenated topics (designTracker-0.2-toolchain-environment.txt)
+           instead of the settled snake_case topic
+           (designTracker-0.2-toolchain_environment.txt) per ruleset §10
+           and [0.6]-A.5.  Only [0.1], [0.6], [0.7], [0.8] follow the
+           convention.  Deferred fix — completed files left as-is for
+           token efficiency (the engineer's choice); revisit and rename
+           if/when convenient.  Forward convention: from [2.2] onward,
+           new writeup filenames follow the settled snake_case topic.
+
+CHANGES
+
+  A1.1  Filename drift recorded — 10 files (to rename if/when done)
+        [0.2]-toolchain-environment     → toolchain_environment
+        [0.3]-machines-involved         → machines_involved
+        [0.4]-repo-layout               → repo_layout
+        [0.5]-data-locations-sync       → data_locations_sync
+        [1.1]-download-engine-core      → download_engine_core
+        [1.2]-platform-abstraction-layer → platform_abstraction_layer
+        [1.3]-parallel-download-orchestration → parallel_download_orchestration
+        [1.4]-state-progress-reporting  → state_progress_reporting
+        [1.5]-storage-naming-output     → storage_naming_output
+        [2.1]-media-post-processing     → media_post_processing
+
+  A1.2  Correct files ([0.1], [0.6], [0.7], [0.8]) — no change
+        designTracker-0.1-project_objectives.txt
+        designTracker-0.6-conventions.txt
+        designTracker-0.7-constants_config_policy.txt
+        designTracker-0.8-appendium_mechanism.txt
+
+  A1.3  Forward convention — from [2.2] onward, writeup filenames use
+        the settled snake_case topic (ruleset §10; [0.6]-A.5).
+        ([2.1] is already produced with hyphens — included in the
+        rename batch if/when done.)
+
+  A1.4  Tracker filename — unchanged.  1vid1ad-gpt-roadmap-designTracker.txt
+        (project-prefixed, ruleset §10 C2; traceable).
+
+================================================================================
+END APPENDIUM A1
+================================================================================
