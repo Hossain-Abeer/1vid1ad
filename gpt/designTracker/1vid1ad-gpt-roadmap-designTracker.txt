@@ -17,14 +17,6 @@ CHANGES APPLIED
          each. Phase structure (Part B, Phases 1-5) provisional; amendable
          via appendium.
 
-- v1.2 : Phase 5 (Hosting & Infrastructure Design) removed from
-         designTracker — content is deployTracker's domain (deployment +
-         hosting & infrastructure + Dockerisation) and dollarTracker's
-         (commercial-phase "more"). Hosting-trajectory decision remains
-         at [0.1]-C.8.1; commercialisation trigger at [0.1]-A.4.1.
-         designTracker Phases end at 4 (pipeline design). Replaced with
-         a pointer block.
-
 - v1.1 : PART A ruleset updates —
            (R1) §6 step 2: "confirm/amend/reject" → "confirm / reject /
                 name an alternative option".
@@ -38,6 +30,24 @@ CHANGES APPLIED
                 code blocks) or as amendment instruction; no silent edits;
                 structural ruleset changes bump version + add CHANGES
                 APPLIED line.
+
+- v1.2 : Phase 5 (Hosting & Infrastructure Design) removed from
+         designTracker — content is deployTracker's domain (deployment +
+         hosting & infrastructure + Dockerisation) and dollarTracker's
+         (commercial-phase "more"). Hosting-trajectory decision remains
+         at [0.1]-C.8.1; commercialisation trigger at [0.1]-A.4.1.
+         designTracker Phases end at 4 (pipeline design). Replaced with
+         a pointer block.
+
+- v1.3 : Phase 2 re-scope — 2.3 (Format selection & quality handling —
+         OLD 2.3) retired (superseded by [1.1]-B.1.5/B.2.3 at Phase 1);
+         2.4 (Output validation) renumbered to 2.3 (NEW 2.3).
+
+- v1.4 : Phase 2 re-scope continued — 2.2 (Dual-capable foundation)
+         retired (all content settled: [0.1]-C.6.1, [0.2]-B.4.1/B.5.1/
+         E.3.1, [0.3]-B.2.1/B.3.1, [0.7]-A.6, [2.1]-A.2.1/B; remaining
+         minor items → devTracker). Phase 2 now: 2.1 media
+         post-processing (settled), 2.3 output validation (open).
 
 
 ================================================================================
@@ -550,10 +560,6 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
                     E.4.1 (uv + pyproject + uv.lock). Collapse with
                     VoiceBuddy on both aspects. See [0.2] writeup,
                     appendium A1.
-      Appendium A1: A.4.1 -> A.4.2 (Docker deploy-time only); B.6/E.4.3 ->
-                  E.4.1 (uv + pyproject + uv.lock). Collapse with
-                  VoiceBuddy on both aspects. See [0.2] writeup,
-                  appendium A1.
 
 [x] 0.3  MACHINES INVOLVED
     What  : Roles and relevant specs of the devices involved (dev machines,
@@ -701,21 +707,6 @@ media/; reserved; DEVICE read from config; shape at encounter).  Remaining
 minor items — CPU-branch thread-saturation mechanism, GPU-branch benchmark
 procedure — → devTracker.  Recorded here per ruleset §2 retirement rule.)
 
-- v1.4 : Phase 2 re-scope continued — 2.2 (Dual-capable foundation)
-         retired (all content settled: [0.1]-C.6.1, [0.2]-B.4.1/B.5.1/
-         E.3.1, [0.3]-B.2.1/B.3.1, [0.7]-A.6, [2.1]-A.2.1/B; remaining
-         minor items → devTracker). Phase 2 now: 2.1 media
-         post-processing (settled), 2.3 output validation (open).
-
-- v1.3 : Phase 2 re-scope — 2.3 (Format selection & quality handling)
-         retired (superseded by [1.1]-B.1.5/B.2.3 at Phase 1); 2.4
-         (Output validation) renumbered to 2.3. Phase 2 now: 2.1
-         post-processing (remaining scope), 2.2 dual-capable media
-         processing, 2.3 output validation.
-
-- v1.2 : Phase 5 (Hosting & Infrastructure Design) removed from
-         designTracker —
-
 
 ================================================================================
 PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
@@ -860,20 +851,122 @@ platform layer, media processing, WebApp logic, frontend).
 ================================================================================
 KEY DECISIONS SUMMARY (fast reference)
 ================================================================================
-(none yet — tracker not started)
+(one line per settled subsection — full detail in the writeups;
+ appendiums record subsequent amendments.)
+
+PHASE 0
+  0.1  identity 1vid1ad; self-hosted video downloader; YouTube first;
+       two-tier freemium (noob 2 / premium 5 parallel); auth email+pwd
+       + OAuth; anonymous access via Cloudflare Turnstile; dual-capable
+       CPU/GPU from day 1; absolute modularity (C.10); seven natural
+       aspects adopted (A3); public GitHub repo; MIT; v1 built
+       commercial-ready; AI-usage record = trackers.
+  0.2  Python 3.12 + uv + pyproject + uv.lock; FastAPI; PostgreSQL 16;
+       SQLAlchemy 2 + Alembic; Redis + RQ; SSE; Stripe; Authlib +
+       argon2; React 18 + TS + Vite; Tailwind + shadcn/ui; TanStack
+       Query + Zustand; React Router v6; Framer Motion; pnpm; Node 22
+       LTS; Docker deploy-time only (deployTracker); ffmpeg pinned
+       (NVENC); yt-dlp pinned; multi-stage images; Compose.
+  0.3  Y530 = dev + GPU-branch benchmark; T460s = dev + target +
+       multi-project host; EliteBook out; Kali dev; native Kali CUDA;
+       Ubuntu 24.04 target; identity set abeer + 1vid1ad + hosted
+       (same UID/GID both machines); systemd template launcher.
+  0.4  monorepo 1vid1ad; public; MIT; main-only; backend/ frontend/
+       docs/ gpt/ src/ creds/ data/ deploy/ + README/LICENSE/
+       .gitignore/.editorconfig/.env/.dockerignore; backend/app/
+       {main.py, api/, services/, database/, core/} + tests +
+       pyproject.toml + uv.lock; frontend core/{api/, state/, models/}
+       + web/{components/, pages/, routes/, styles/}; creds = secrets
+       only; .env tracked (config); data/ ignored except README;
+       .vscode/* except settings.json + extensions.json.
+  0.5  Model 1 + D-a; abeer login; /home/abeer/DevApps/1vid1ad +
+       /home/abeer/dev; data/logs/creds under repo (2775 /
+       abeer:hosted); data/pg/; Redis ephemeral; downloads/<user_id>/;
+       tmp/<user_id>/<job_id>/; port 8001; repo via GitHub, toolchain
+       via USB NVMe, DB/data local; no cloud.
+  0.6  PEP 8 / camelCase TS / hybrid frontend files; kebab-case dirs;
+       designTracker-<X.Y>-<topic_title>.txt; UTF-8 no BOM; LF; 4/2
+       indent; forward slashes; .editorconfig; Conventional Commits
+       (no scope); no branch-name pattern; sidebar-first; squash-merge;
+       no AI trailer; settings.json committed; DB snake_case plural;
+       Alembic default; URL kebab-case; /api/v1/; JSON snake_case;
+       download <title>-<quality> + -[n]; per-service logs fastapi/
+       worker/yt-dlp; daily ops digest done-ops/fail-ops (A3).
+  0.7  three classes constants/config/secrets; .env = config tracked;
+       creds/secrets.env = secrets; pydantic-settings; VITE_ = secret
+       boundary; DEVICE=cpu|gpu; ruff PLR2004; magic-number test;
+       amendment via appendium.
+  0.8  appendium procedure — T1–T5 triggers, N1–N4 non-triggers;
+       per-writeup sequential A<n>; ownership; initiation writeup
+       protocol; mirror (deferred until devTracker); retirement;
+       deferral hygiene; machine-fact; version bump boundary.
+
+PHASE 1
+  1.1  yt-dlp CLI; sync Popen + RQ; systemd template launcher; single
+       sync function; DownloadResult; hard timeout 3600 s; SIGTERM→10
+       s→KILL; on_progress callback; list args PATH; 5 tiers (480/720/
+       1080/audio / 4K premium-only); mp4 merge; default 720p; tier
+       playlists (noob single / premium ≤5, >5 trunc); no sidecars;
+       per-user cookies + Turnstile; yt-dlp default retries;
+       --print-json; 9 metadata fields; --progress-template | delimiter;
+       error_code set; transient retry 3 attempts; yt-dlp pinned
+       pyproject+uv.lock; on-demand bump.
+  1.2  platform = yt-dlp extractor_key; policy layer; services/
+       platforms/youtube.py; frozen PlatformPolicy; registry;
+       get_policy raises; ops.py; axes (tiers, playlist, cookie, error
+       patterns, filename, feature flags); simulate pre-resolve;
+       unknown → platform_unsupported; module+registry+tests to add;
+       YouTube policy populated.
+  1.3  WORKER_COUNT=10 default; config class; 1 job per worker; single
+       pool DEVICE deployment-wide; sizing heuristic; helper script;
+       Redis counter active_jobs; queued+running active; atomic INCR;
+       429 tier_cap_reached; completion hook decrement + worker_id;
+       TIER_CAP_NOOB=2 / PREMIUM=5; single FIFO; immediate enqueue; RQ
+       retry disabled; job_timeout 3660 s; FailedJobRegistry; RQ CLI;
+       worker log; no global cap; accept+queue; scaling; Restart=
+       always + 5 s; snapshot script; single host; boundary [3.10].
+  1.4  state machine queued→running→{completed/failed/cancelled/
+       timeout}; cancel-while-queued via FastAPI; one SSE stream per
+       job (state+progress); lean payloads friendly error_message; DB
+       durable; Redis pub/sub per-job channel; FastAPI publishes
+       queued; worker closure running+progress; completion hook
+       terminal; JSON message; DB refetch on connect; URL GET
+       /api/v1/jobs/{job_id}/events; session cookie registered;
+       event_token anonymous; event: state/progress; no id:; comment
+       heartbeat; terminal close; re-attach on reload; fan-out;
+       auto-reconnect; coalesce 1/s; client closes EventSource;
+       per-job stream.
+  1.5  --restrict-filenames; TITLE_MAX_LENGTH=150 via %(title).150s;
+       MAX_COLLISION_N=9999; always download -[n]; FastAPI streaming
+       download endpoint GET /api/v1/jobs/{job_id}/download; reuse
+       event_token; SSE completed carries download_url (not
+       output_path); 410 Gone after cleanup; RETENTION_HOURS=24;
+       orphan sweeper TEMP_ORPHAN_TTL_HOURS=1; discard partials; hard
+       delete on account deletion; systemd timer hourly → src/
+       cleanup.py; disk warning 80%; disk_full; quota infra
+       USER_QUOTA_BYTES=None + Redis counter; 429 quota_exceeded;
+       log-based alerts.
+
+PHASE 2
+  2.1  no post-processing beyond yt-dlp; GPU thin-use; services/
+       media/ reserved; transcode wrapper-side future; DEVICE from
+       config; postprocess_failed; worker_crash; partial cleanup on
+       failure; ops-digest derived daily (done-ops / fail-ops).
 
 ================================================================================
 STATUS
 ================================================================================
-- v1.0 skeleton generated. No decisions taken. All subsections [ ].
-- PART A ruleset carried from VoiceBuddy v1.0 with three agreed
-  integrations (C1, C2, C3).
-- Phase structure (Parts B, Phases 1-5) provisional; amendable via
-  appendium when reached.
-- Open questions for 0.x/1.x:
-    - Whether "Hosting & Infrastructure" (Phase 5) overlaps with
-      deployTracker responsibilities; resolve at first entry into
-      Phase 5.
-    - Whether "Platform Extensibility" deserves its own phase separate
-      from 1.2; resolve at first entry into Phase 1.
-- Next step: begin at 0.1.
+- v1.4.  Phase 0 settled (0.1–0.8 all [x]); Phase 1 settled (1.1–1.5
+  all [x]); Phase 2: 2.1 settled; 2.2 retired; 2.3 Output Validation —
+  the last Phase 2 subsection, open.
+- Appendiums applied through the writeups — the record is in the
+  [0.1]–[2.1] writeup files + their tracker cross-refs. CHANGES
+  APPLIED (top block) tracks structural tracker edits (v1.0 → v1.4).
+- Key deferrals still visible: commercialisation trigger ([0.1]-A.4.1);
+  benchmark tab ([0.1]-C.9.1 → [4.7] deferred); Docker + hosting →
+  deployTracker ([0.2] A1 + Phase 5 pointer); tier-based TTL / tier-
+  based quota / soft-delete grace / push alerts / transcode-as-
+  premium → dollarTracker; nginx X-Accel-Redirect → deployTracker;
+  ops_events DB table → Phase 3 if wanted; filename drift rename →
+  [2.1] appendium A1; skip-detect optimization → (deferred).
+- Next: [2.3] Output Validation (Phase 2 last subsection).
