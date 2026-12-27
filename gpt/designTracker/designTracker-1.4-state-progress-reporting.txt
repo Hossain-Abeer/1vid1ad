@@ -1,0 +1,986 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[1.4] STATE & PROGRESS REPORTING
+================================================================================
+File     : designTracker-1.4-state-progress-reporting.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [1.4]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The state & progress reporting layer between the worker ([1.3]) and the
+  frontend ([0.2]-D.6.1 EventSource). It settles the state machine and
+  event taxonomy (Part A), the worker → API plumbing (Part B), the
+  client-facing SSE endpoint contract (Part C), and the client lifecycle
+  and edge cases (Part D).
+
+SCOPE
+  Includes: state set and legal transitions (incl. cancel-while-queued);
+  event families (state changes vs streaming progress); payload per event
+  type; DB record vs SSE payload split; worker → API transport (Redis
+  pub/sub); channel naming; publisher wiring (FastAPI / worker on_progress
+  closure / worker completion hook); channel message format; failure
+  handling (dropped messages; DB refetch on connect); the SSE endpoint —
+  URL, auth (session cookie for registered; event_token for anonymous),
+  message format, payload shapes, heartbeat, reconnect/resumption,
+  terminal-already-at-subscribe; client lifecycle — re-attach on reload,
+  multiple subscribers, drop + reconnect, progress throttling, terminal
+  lifetime, per-job vs user-wide stream.
+  Explicitly excludes: the SSE transport choice itself ([0.2]-C.8.1 settled
+  SSE); frontend consumption code ([0.2]-D.6.1; Phase 4); the tier-cap 429
+  on the submission endpoint ([1.3]-B.4.1); the DB job row schema
+  (Phase 3.3/3.4); platform policy ([1.2]); the engine's own callback
+  mechanics ([1.1]-A.6.1); worker count / tier caps ([1.3]); the cancel
+  API endpoint and the active-jobs list endpoint ([3.x] API).
+
+QUESTION
+  What states and events exist, and who emits them; how do the worker's
+  progress and terminal events reach the FastAPI SSE endpoint; what is the
+  client-facing SSE contract; and what happens at the edges — re-attach,
+  reconnect, multiple subscribers, throttling, terminal-event lifetime?
+
+SETTLED FORM
+  Part A — full state machine incl. cancel-while-queued; one SSE stream
+  per job carrying state + progress events; lean payloads (friendly
+  error_message, no raw stderr, raw_line stripped); DB row = durable
+  record, SSE = live view.
+  Part B — Redis pub/sub; per-job channel `job:{job_id}:events`; FastAPI
+  publishes `queued`; worker's `on_progress` closure publishes `running` +
+  `progress`; worker's completion hook publishes terminal + writes DB row
+  + decrements counter + writes worker_id; JSON message with an `event`
+  discriminator; DB refetch on connect recovers missed events.
+  Part C — URL `GET /api/v1/jobs/{job_id}/events`; registered → session
+  cookie + ownership check; anonymous → `?token=<event_token>` per-job
+  capability returned at enqueue; `event: state` / `event: progress` SSE
+  with `data:` JSON; no `id:` lines; comment heartbeat `:\n\n` every 15 s;
+  DB refetch on every connect/reconnect; terminal → send terminal + close
+  stream.
+  Part D — page load fetches active jobs and opens SSE per job; pub/sub
+  fan-out for multiple tabs; EventSource auto-reconnect + DB refetch;
+  worker-side progress coalescing at 1/s; server closes on terminal,
+  client closes EventSource on terminal; per-job stream (≤5 active at
+  premium cap; HTTP/2 note for deploy).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [1.1]-A.1.1 settled the SSE state sequence queued → running → completed|
+  failed; [1.1]-A.3.1 settled DownloadResult.status; [1.1]-A.6.1/A.7.1
+  settled the on_progress(ProgressEvent) callback + shape; [1.1]-C.5.1
+  settled the engine never touches Redis/DB/SSE; [1.3]-C.7.1 settled the
+  emitter mapping (FastAPI → queued; worker → running + terminal);
+  [0.2]-C.8.1 settled SSE transport; [0.2]-C.7.1 Redis + RQ; [0.2]-D.6.1
+  frontend EventSource + TanStack Query cache invalidation; [0.1]-C.5.1 +
+  [0.1] A1 auth (registered + anonymous). All of these need a concrete
+  contract — the state machine, the plumbing between worker and API, the
+  SSE endpoint the client speaks to, and the edge behaviour.
+
+OBJECTIVE TIE
+  [0.1]-A.3.3   core flow "monitor progress" → progress events Part A/C
+  [0.1]-A.3.3   "receive the file" → terminal completed event with
+                output_path
+  [0.1]-C.5.1   multi-user + [0.1] A1 anonymous → C.1.1 auth model
+  [0.1]-B.5.1   per-user caps → D.6.1 per-job streams bounded by cap
+  [0.1] A3      aspects — modularity (SSE endpoint is a module in api/;
+                pub/sub channel is a module; engine stays transport-
+                agnostic); monetization-readiness (SSE is free; the
+                progress stream is a candidate premium UX in dollar);
+                progressive activation (SSE contract stable across
+                phases)
+  [1.1]-A.1.1   SSE state sequence → A.1 state machine
+  [1.1]-A.3.1   DownloadResult.status → A.1 state set
+  [1.1]-A.6.1   progress callback → B.3.1 publisher wiring
+  [1.1]-A.7.1   ProgressEvent shape → A.3.1 payload (raw_line stripped)
+  [1.1]-C.5.1   engine transport-agnostic → B.3.1 closure wiring
+  [1.1]-D.4.1   raw stderr to log, friendly message to UI → A.3.1 / C.3.1
+  [1.3]-C.7.1   emitter mapping → B.3.1
+  [1.3]-B.5.1   completion hook → B.3.1 terminal publish + DB write +
+                counter decrement + worker_id
+  [0.6] A1/A2   worker log vs yt-dlp log vs DB → A.4.1 (DB vs SSE split)
+
+IF UNDECIDED
+  The state machine's legal transitions and the cancel-while-queued case
+  would be improvised at [3.x]; the worker → API transport would be
+  invented (DB polling? pipe?); missed events would silently stall the
+  client; the anonymous SSE path would have no auth model; the SSE
+  endpoint payload shapes would not match [1.1]'s ProgressEvent; progress
+  events would flood the stream; the terminal-event → reconnect loop
+  (EventSource auto-reconnect) would cause infinite loops; multiple tabs
+  would conflict.
+
+FILTERS
+  F1  commercial-ready at foundation — anonymous + registered auth for
+      SSE; contract stable
+  F2  modularity ([0.1] A3) — SSE endpoint module; pub/sub channel module;
+      engine transport-agnostic
+  F3  DB is the durable record (already [1.3]-C.9.1); SSE is a live view
+  F4  no silent stalls — missed events recovered by DB refetch
+  F5  efficient — progress coalescing; no id:/Streams machinery
+  F6  simple — SSE comment heartbeat; default EventSource reconnect
+  F7  VoiceBuddy comparison: [1.4] is all-NEW — VoiceBuddy [1.4] was
+      Calibration training; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [1.4] is the live-reporting layer
+between the worker ([1.3]) and the frontend ([0.2]-D.6.1 EventSource).
+VoiceBuddy [1.4] was Calibration training — completely different content;
+no inheritance. All [1.4] decisions are NEW, anchored on [1.1]'s callback
+and status shapes, [1.3]'s emitter mapping and completion hook, and
+[0.2]'s SSE + Redis transport. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — STATE MACHINE & EVENT TAXONOMY
+--------------------------------------------------------------------------------
+
+1. [1.4]-A.1 — State set & legal transitions
+   Context (inline): states from [1.1]-A.3.1 are queued / running /
+   completed / failed / cancelled / timeout. Legal transitions: queued →
+   running (worker picks up); running → {completed, failed, cancelled,
+   timeout} (terminal). Open question: is cancel-while-queued legal?
+   [1.1]-A.4.1 settled cancel-while-running (SIGTERM → 10 s → SIGKILL on
+   the subprocess); cancel-while-queued needs a mechanism. User
+   expectation: "I submitted by mistake, let me cancel" — should work
+   regardless of state.
+   Options:
+     A.1.1  Full state machine — queued → running, queued → cancelled,
+            running → {completed, failed, cancelled, timeout}; terminal
+            states → nothing.
+     A.1.2  No cancel-while-queued — only running can be cancelled.
+     A.1.3  Cancel sets a flag; worker skips on pickup.
+   Recommendation: A.1.1 — full state machine; cancel-while-queued =
+   remove from Redis queue (queue.remove(job_id)) + emit cancelled +
+   counter decrement (a FastAPI-side endpoint, not the worker hook — the
+   completion hook [1.3]-B.5.1 runs only when the worker actually runs the
+   job; a queued-cancel must decrement separately). The cancel API
+   endpoint itself → [3.x].
+   SETTLED: A.1.1.
+
+2. [1.4]-A.2 — Event families
+   Context (inline): two kinds of data flow on the SSE stream — discrete
+   state-change events (queued, running, completed, failed, cancelled,
+   timeout — one per transition, ~2–3 per job) and streaming
+   ProgressEvents (percent, speed, etc. — many during running). Do they
+   share one stream or travel separately?
+   Options:
+     A.2.1  One SSE stream per job carries both — event: state + event:
+            progress; SSE's own event: field distinguishes them.
+     A.2.2  Two separate SSE streams per job — one for states, one for
+            progress.
+     A.2.3  Progress batched into the state events at intervals.
+   Recommendation: A.2.1 — one SSE stream per job; event: types
+   distinguish state from progress.
+   SETTLED: A.2.1.
+
+3. [1.4]-A.3 — Payload per event type
+   Context (inline): what each event's data: JSON carries.
+   Options:
+     A.3.1  State event: {state, job_id, timestamp} for queued/running/
+            cancelled; {state, job_id, timestamp, output_path, metadata}
+            for completed; {state, job_id, timestamp, error_code,
+            error_message} for failed/timeout (error_message is the
+            friendly message from ERROR_USER_MESSAGES, not raw stderr
+            [1.1]-D.4.1). Progress event: {percent, speed, eta_seconds,
+            downloaded_bytes, total_bytes} — raw_line stripped.
+     A.3.2  Full ProgressEvent including raw_line in SSE.
+     A.3.3  Minimal — only percent + state.
+     A.3.4  Raw stderr in failed SSE.
+   Recommendation: A.3.1 — lean, client-relevant payloads; friendly
+   message server-side from ERROR_USER_MESSAGES; raw_line and raw stderr
+   stay in logs ([1.3]-C.9.1, [1.1]-D.4.1).
+   SETTLED: A.3.1.
+
+4. [1.4]-A.4 — DB record vs SSE payload split
+   Context (inline): [1.3]-C.9.1 + B.5.1 settled the DB job row as the
+   durable record — status, error_code, error_message, worker_id,
+   output_path, metadata, timestamps. The SSE stream is the live view.
+   Confirms no duplication.
+   Options:
+     A.4.1  DB row = durable queryable record; SSE = live stream
+            (transient state transitions + progress); on terminal, SSE
+            carries the same final fields as the DB row (from the same
+            DownloadResult) — no new facts, just a live copy.
+     A.4.2  SSE carries more than DB.
+     A.4.3  DB holds terminal only; SSE holds live states.
+   Recommendation: A.4.1 — DB is the durable record; SSE is the live view;
+   same final fields, both from the same DownloadResult.
+   SETTLED: A.4.1.
+
+--------------------------------------------------------------------------------
+PART B — WORKER → API PLUMBING
+--------------------------------------------------------------------------------
+
+5. [1.4]-B.1 — Transport mechanism
+   Context (inline): the worker's on_progress callback ([1.1]-A.6.1)
+   fires ProgressEvents during download; the FastAPI SSE endpoint must
+   receive these events and relay to the client. Worker and FastAPI are
+   separate processes — IPC needed. The engine is transport-agnostic
+   ([1.1]-C.5.1); the caller (worker) wires the transport.
+   Options:
+     B.1.1  Redis pub/sub — worker publishes to channel
+            job:{job_id}:events; FastAPI SSE endpoint creates a pub/sub
+            subscription per SSE connection, forwards events; Redis
+            already a dependency ([0.2]-C.7.1).
+     B.1.2  Redis Streams — durable, replay-capable.
+     B.1.3  DB polling — FastAPI polls the DB for state changes.
+     B.1.4  Direct IPC (pipe/socket).
+   Recommendation: B.1.1 — Redis pub/sub; per-SSE-connection subscription
+   (redis.asyncio pubsub in the FastAPI SSE endpoint); Redis already
+   settled; fan-out works (multiple tabs); missed events handled by DB
+   refetch on connect (B.5.1/C.5.1).
+   SETTLED: B.1.1.
+
+6. [1.4]-B.2 — Channel naming
+   Context (inline): the pub/sub channel a job's events flow on.
+   Options:
+     B.2.1  Per-job channel job:{job_id}:events.
+     B.2.2  Per-user channel user:{user_id}:events.
+     B.2.3  Global channel events.
+   Recommendation: B.2.1 — per-job channel; pairs with D.6.1 (per-job SSE
+   stream); no filtering; no leakage.
+   SETTLED: B.2.1.
+
+7. [1.4]-B.3 — Who publishes
+   Context (inline): emitter mapping already settled ([1.3]-C.7.1) —
+   FastAPI emits queued, worker emits running + terminal states. The
+   "emit" here = publish to Redis + (for terminal) write the DB row.
+   Options:
+     B.3.1  FastAPI publishes queued at enqueue; worker's on_progress
+            wrapper publishes progress + running (the wrapper is a
+            closure wired to Redis publish, passed as the engine's
+            on_progress callback — the engine stays transport-agnostic
+            per [1.1]-C.5.1); worker's completion hook ([1.3]-B.5.1)
+            publishes the terminal state + writes the DB row + decrements
+            the counter + writes worker_id.
+     B.3.2  A dedicated publisher service.
+     B.3.3  FastAPI polls the DB and publishes.
+   Recommendation: B.3.1 — FastAPI → queued; worker's on_progress closure
+   → running + progress; worker's completion hook → terminal + DB +
+   counter + worker_id.
+   SETTLED: B.3.1.
+
+8. [1.4]-B.4 — Message format on the channel
+   Context (inline): what's written to job:{job_id}:events on each
+   publish.
+   Options:
+     B.4.1  JSON: {"event": "state"|"progress", "data": {...},
+            "timestamp": <unix>}; the SSE endpoint forwards data under the
+            corresponding event: name.
+     B.4.2  Raw ProgressEvent serialized.
+     B.4.3  Python pickle.
+   Recommendation: B.4.1 — JSON with an event discriminator; the SSE
+   endpoint reads it and emits event: <type>\ndata: <data>\n\n.
+   SETTLED: B.4.1.
+
+9. [1.4]-B.5 — Failure handling
+   Context (inline): pub/sub has no delivery guarantee — a message
+   published while no one is subscribed is lost; a slow subscriber can
+   drop messages. Mitigation: the DB row is the source of truth for the
+   current state — the SSE endpoint reads the DB row on connect, then
+   subscribes for live events.
+   Options:
+     B.5.1  DB refetch on connect — on every SSE connect, FastAPI reads
+            the DB job row → sends current state as a state event → then
+            subscribes to pub/sub for future events; missed events during
+            a disconnect are recovered by DB refetch on the next connect.
+     B.5.2  Redis Streams for durable replay.
+     B.5.3  No recovery — rely on pub/sub only.
+   Recommendation: B.5.1 — DB refetch on connect; pub/sub for live;
+   missed events recovered on reconnect (C.5.1 pattern).
+   SETTLED: B.5.1.
+
+--------------------------------------------------------------------------------
+PART C — SSE ENDPOINT CONTRACT
+--------------------------------------------------------------------------------
+
+10. [1.4]-C.1 — URL + authentication
+    Context (inline): the client-facing contract. SSE is a GET request
+    over HTTP; browser EventSource sends cookies automatically for same-
+    origin. Registered users have a session cookie ([0.2]-C.5.1).
+    Anonymous users ([0.1] A1, [1.1]-B.5.6) have no session — they need a
+    per-job capability to authorise SSE for their own job.
+    Options:
+      C.1.1  URL GET /api/v1/jobs/{job_id}/events. Registered: session
+             cookie (EventSource sends automatically) + ownership check
+             (job.user_id == session.user_id). Anonymous:
+             ?token=<event_token> query param — a random per-job
+             capability returned at enqueue; the SSE endpoint validates
+             the token against the job.
+      C.1.2  Uniform event_token for all (registered + anonymous).
+      C.1.3  Cookie only; anonymous can't SSE.
+    Recommendation: C.1.1 — registered = session cookie; anonymous =
+    event_token query param (returned in the enqueue response);
+    ownership/token validation at the SSE endpoint.
+    SETTLED: C.1.1.
+    NOTE: the anonymous event_token is a per-job capability — stored
+    client-side for the session (page reload for anonymous users loses it
+    — accepted limitation; anonymous can re-submit if needed).
+
+11. [1.4]-C.2 — SSE message format
+    Context (inline): the wire format from the endpoint to the client.
+    Options:
+      C.2.1  event: state\ndata: {"state":"running","job_id":"...",
+             "timestamp":<unix>}\n\n and event: progress\ndata:
+             {"percent":42.5,"speed":1048576,"eta_seconds":30,
+             "downloaded_bytes":5242880,"total_bytes":12345678}\n\n. No
+             id: lines (C.5.1). retry: optional (browser default ~3 s).
+      C.2.2  All events as message (default SSE event) with the type
+             inside data:.
+      C.2.3  id: lines + retry: tuned.
+    Recommendation: C.2.1 — event: state / event: progress; data: JSON;
+    no id: lines; default retry.
+    SETTLED: C.2.1.
+
+12. [1.4]-C.3 — Payload shapes per event type — confirmation of A.3.1 at
+    the wire level
+    Context (inline): confirms the exact JSON each event: carries on the
+    wire, matching A.3.1.
+    Options:
+      C.3.1  State events — queued/running/cancelled: {state, job_id,
+             timestamp}; completed: {state, job_id, timestamp,
+             output_path, metadata}; failed/timeout: {state, job_id,
+             timestamp, error_code, error_message} where error_message =
+             the friendly message from ERROR_USER_MESSAGES. Progress
+             events: {percent, speed, eta_seconds, downloaded_bytes,
+             total_bytes}.
+      C.3.2  One uniform shape for all events (superset).
+      C.3.3  Minimal per event.
+    Recommendation: C.3.1 — the wire shapes as settled in A.3.1;
+    error_message is the friendly string (raw stderr never in SSE).
+    SETTLED: C.3.1.
+
+13. [1.4]-C.4 — Heartbeat / keepalive
+    Context (inline): SSE streams can be silently dropped by proxies/load
+    balancers if idle. During a download, progress events flow (~1/s after
+    D.4.1) — natural keepalive. During queued (could be idle for minutes)
+    there are no events — a heartbeat is needed.
+    Options:
+      C.4.1  SSE comment line :\n\n every ~15 s when no events are
+             flowing — cheap; ignored by EventSource; keeps the connection
+             alive through proxies.
+      C.4.2  No heartbeat.
+      C.4.3  Heartbeat as event: ping.
+    Recommendation: C.4.1 — comment heartbeat :\n\n every 15 s when idle;
+    standard SSE pattern; EventSource ignores comments.
+    SETTLED: C.4.1.
+
+14. [1.4]-C.5 — Reconnection & resumption
+    Context (inline): the SSE spec has Last-Event-ID — the browser sends
+    it on reconnect if the server had sent id: lines. Pub/sub has no
+    history; resumption must use the DB. The simplest pattern: always
+    send the current state on connect (no id: lines needed).
+    Options:
+      C.5.1  No id: lines. On every connect/reconnect, the server reads
+             the DB row and sends the current state event first; then
+             subscribes to pub/sub for future events; missed events are
+             recovered by the DB refetch (the current state is the summary
+             of what was missed).
+      C.5.2  id: lines + Last-Event-ID + Redis Streams replay.
+      C.5.3  id: lines but no replay.
+    Recommendation: C.5.1 — DB refetch on connect; no id: lines;
+    EventSource auto-reconnect handles the rest.
+    SETTLED: C.5.1.
+
+15. [1.4]-C.6 — Terminal-already-at-subscribe
+    Context (inline): the client subscribes to a job that is already
+    terminal (e.g., page reload after completion, or reconnect after the
+    job finished during the disconnect).
+    Options:
+      C.6.1  On connect, the DB refetch (C.5.1) finds the job terminal →
+             the server sends the terminal state event → closes the
+             stream.
+      C.6.2  Keep the stream open on terminal.
+      C.6.3  404 / error.
+    Recommendation: C.6.1 — send terminal + close; the client closes the
+    EventSource on terminal event (D.5).
+    SETTLED: C.6.1.
+
+--------------------------------------------------------------------------------
+PART D — CLIENT LIFECYCLE & EDGE CASES
+--------------------------------------------------------------------------------
+
+16. [1.4]-D.1 — Re-attach to in-flight job after page reload
+    Context (inline): the user reloads the page while a job is queued/
+    running. How does the frontend find the job and re-attach?
+    Options:
+      D.1.1  On page load, the frontend fetches the user's active jobs
+             (GET /api/v1/jobs?status=queued,running — [3.1] API); for
+             each, opens the SSE endpoint (GET /api/v1/jobs/{job_id}/
+             events); the SSE endpoint reads the DB row on connect (C.5.1)
+             and sends the current state → re-attached.
+      D.1.2  Store SSE state in client storage.
+      D.1.3  No re-attach — user must resubmit.
+    Recommendation: D.1.1 — the frontend lists active jobs via the API +
+    opens SSE per job; the SSE endpoint's DB-refetch-on-connect (C.5.1)
+    does the rest. The list endpoint is [3.1]'s concern; the contract is
+    settled here.
+    SETTLED: D.1.1.
+
+17. [1.4]-D.2 — Multiple subscribers / multiple tabs
+    Context (inline): the user opens two tabs, both subscribe to the same
+    job's SSE. Does one subscriber block the other? Redis pub/sub fans
+    out to all subscribers by design.
+    Options:
+      D.2.1  Fan-out via Redis pub/sub — all subscribers get all events;
+             no special handling; each SSE endpoint has its own per-
+             connection Redis subscription (B.1.1).
+      D.2.2  Single-subscriber per job — reject a second subscriber.
+      D.2.3  Cap the subscriber count.
+    Recommendation: D.2.1 — pub/sub fan-out; multiple tabs work naturally;
+    each SSE connection subscribes independently.
+    SETTLED: D.2.1.
+
+18. [1.4]-D.3 — SSE drop + reconnect
+    Context (inline): the SSE connection drops (network hiccup, browser
+    suspend, proxy idle timeout). Browser EventSource auto-reconnects (per
+    SSE spec, after the default retry interval — ~3 s). On reconnect, the
+    server's DB refetch (C.5.1) sends the current state; missed events are
+    recovered by that refetch.
+    Options:
+      D.3.1  Standard EventSource auto-reconnect; on reconnect the server
+             sends the current state (C.5.1); missed events recovered by
+             DB refetch; if the job went terminal during the disconnect,
+             C.6.1 applies (terminal sent, stream closes).
+      D.3.2  Custom reconnect with exponential backoff.
+      D.3.3  No recovery.
+    Recommendation: D.3.1 — EventSource auto-reconnect + DB refetch on
+    connect; missed events covered.
+    SETTLED: D.3.1.
+
+19. [1.4]-D.4 — Progress-event throttling / batching
+    Context (inline): yt-dlp's --newline + --progress-template ([1.1]-
+    C.4.1) emits a progress line per update — could be 5–10/s for a fast
+    download. Each becomes a ProgressEvent callback → a Redis publish →
+    an SSE write. Too noisy. The user needs ~1/s at most for smooth
+    progress UI.
+    Options:
+      D.4.1  Worker-side coalescing — the on_progress wrapper publishes at
+             most 1 progress event per second (constant
+             PROGRESS_EMIT_INTERVAL_SECONDS = 1); drops intermediate
+             events; the last event before terminal is not dropped.
+      D.4.2  Forward all — let the client throttle.
+      D.4.3  Throttle at the SSE endpoint.
+    Recommendation: D.4.1 — worker-side coalescing at 1/s;
+    PROGRESS_EMIT_INTERVAL_SECONDS = 1 in constants.py; dropped
+    intermediate events are transient progress, not lost facts.
+    SETTLED: D.4.1.
+
+20. [1.4]-D.5 — Terminal-event lifetime
+    Context (inline): after the terminal state event (completed/failed/
+    cancelled/timeout) is emitted, does the stream stay open? Per SSE
+    spec, if the server closes the connection, the browser EventSource
+    auto-reconnects — which would re-trigger C.6.1 (send terminal + close)
+    in an infinite loop unless the client closes the EventSource.
+    Options:
+      D.5.1  Server sends the terminal state event → closes the stream;
+             the client MUST detect the terminal state and call
+             eventSource.close() (otherwise auto-reconnect → C.6.1 →
+             terminal again → infinite loop).
+      D.5.2  Keep the stream open after terminal.
+      D.5.3  Send a special event: close after the terminal event.
+    Recommendation: D.5.1 — server closes on terminal; the client closes
+    the EventSource on terminal state; no special close event (the
+    terminal state in the event is the signal).
+    SETTLED: D.5.1.
+
+21. [1.4]-D.6 — Per-job stream vs user-wide stream
+    Context (inline): does the client open one SSE per active job, or one
+    SSE for all their jobs (user-wide stream)?
+    Options:
+      D.6.1  Per-job stream — one SSE connection per active job (GET
+             /api/v1/jobs/{job_id}/events); typical user has ≤5 active
+             jobs (premium cap); browser's ~6 SSE-per-domain limit at
+             HTTP/1.1 could be tight at 5 active + normal requests;
+             HTTP/2 multiplexes better (deploy concern, not [1.4]).
+      D.6.2  User-wide stream — one SSE for all the user's jobs, events
+             tagged with job_id.
+      D.6.3  Hybrid — per-job for active, user-wide for notifications.
+    Recommendation: D.6.1 — per-job stream; simplest; pairs with B.2.1;
+    ≤5 active streams at premium cap; HTTP/2 consideration noted for
+    deployTracker.
+    SETTLED: D.6.1.
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    The full plumbing — what actually happens on a job from enqueue to
+    terminal SSE close:
+
+      Client (EventSource) ── HTTP GET /api/v1/jobs/{job_id}/events ──► FastAPI
+        ├─ auth check (session cookie + ownership OR event_token)
+        ├─ read DB row → current state (queued|running|terminal)
+        ├─ emit state event (current) on the SSE stream
+        ├─ if terminal: emit terminal → close stream (C.6.1)
+        └─ else: subscribe to Redis channel job:{job_id}:events
+                 loop: read message → emit SSE event (state|progress) →
+                       if message is terminal: emit → close stream → exit
+
+      Worker (on_progress closure) ── publish JSON ──► Redis channel
+        └─ {"event":"progress","data":{...},"timestamp":<unix>}
+           coalesced at 1/s (D.4.1)
+
+      Worker (completion hook) ── publish JSON + DB write + counter + worker_id
+        ├─ write DB row (status, error_code, error_message, worker_id,
+        │                 output_path, metadata, timestamps)
+        ├─ decrement Redis counter user:{user_id}:active_jobs
+        └─ publish {"event":"state","data":{"state":"completed"|...},
+                     "timestamp":<unix>} → Redis channel
+
+      FastAPI (enqueue, at submission) ── publish JSON + DB write + counter INCR
+        ├─ atomic INCR user:{user_id}:active_jobs; if > cap: DECR, 429
+        ├─ create DB job row (status=queued)
+        ├─ queue.enqueue(run_download, ...)
+        └─ publish {"event":"state","data":{"state":"queued",...}} →
+           Redis channel — wait: if no subscriber yet, message is lost;
+           the SSE endpoint will DB-refetch on connect (B.5.1) and see
+           status=queued anyway.
+
+    Why DB refetch on connect makes pub/sub delivery losses harmless: the
+    pub/sub is only the live feed; the DB is the source of truth for the
+    current state. Any message the SSE endpoint missed while unsubscribed
+    is summarised by the DB row at connect time. The terminal state is
+    always in the DB before the terminal publish (the completion hook
+    writes DB first, then publishes — order matters slightly: a
+    subscriber that connects between DB-write and publish gets the
+    terminal state from the DB refetch and closes; a subscriber that
+    connects before DB-write gets the still-running state, then receives
+    the terminal publish).
+
+    Why the "terminal already at subscribe" close (C.6.1) is necessary:
+    the client may subscribe AFTER the job finished (page reload after
+    completion; reconnect after finishing during disconnect). Without
+    C.6.1, the client would hang forever waiting for events that already
+    happened. With C.6.1, the DB refetch sees terminal → server sends
+    terminal event → closes stream → the client closes EventSource.
+
+    Why the client MUST close EventSource on terminal (D.5.1): SSE spec
+    says if the server closes the stream, the browser's EventSource auto-
+    reconnects after the retry interval. On reconnect: auth check → DB
+    refetch sees terminal → server sends terminal → closes → EventSource
+    auto-reconnects again → infinite loop. The client must explicitly
+    call eventSource.close() when it receives a terminal event.
+
+    Why cancel-while-queued needs a separate mechanism (A.1.1): the
+    completion hook ([1.3]-B.5.1) only runs when the worker picks up the
+    job and the engine finishes. A job cancelled while queued never gets
+    picked up — the hook never runs. The FastAPI-side cancel endpoint
+    must: (a) remove the job from the Redis queue (queue.remove(job_id));
+    (b) write the DB row status=cancelled; (c) decrement the counter;
+    (d) publish the cancelled state event. The cancel endpoint itself →
+    [3.x] API.
+
+    Why per-job channel (B.2.1) and per-job stream (D.6.1): no filtering
+    on either side; no cross-user leakage; the Redis subscription is
+    exactly one channel per connection; the client only listens to what
+    it asked for. Trade-off: browser SSE connection limit (~6 at HTTP/1.1)
+    — mitigated by HTTP/2 in deployTracker (multiplexing).
+
+    Why the anonymous event_token (C.1.1): anonymous users have no session
+    cookie and no user_id. The SSE endpoint needs to authorise the client
+    for this specific job (and no other). A random per-job token returned
+    at enqueue is the capability: knowing the token = proving you
+    submitted the job. Stored client-side in the session; page reload
+    loses it (accepted limitation — anonymous can re-submit).
+
+    Why progress coalescing at 1/s (D.4.1): yt-dlp's --newline + --progress-
+    template emits ~5–10 lines/s during a download. Each would be a
+    Redis publish + an SSE write + a client event handler. The client UI
+    needs ~1/s to feel smooth. Worker-side coalescing drops intermediate
+    events — the transient progress is not a lost fact (the DB row is
+    the record; progress is ephemeral). The last progress event before
+    terminal is not dropped so the client sees 100% before completed.
+    --------------------------------------------------------------------------
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[1.4] is ALL-NEW for 1vid1ad — VoiceBuddy [1.4] was Calibration training
+(voice pipeline) — completely different content. No SAME / ADAPTED /
+DROPPED inheritance.
+
+NEW — 1vid1ad-specific (21 settled decision points):
+  A.1–A.4   state machine & event taxonomy
+  B.1–B.5   worker → API plumbing
+  C.1–C.6   SSE endpoint contract
+  D.1–D.6   client lifecycle & edge cases
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [1.4]): SSE transport ([0.2]-C.8.1); Redis + RQ ([0.2]-
+C.7.1); frontend EventSource ([0.2]-D.6.1); DownloadResult.status
+([1.1]-A.3.1); on_progress(ProgressEvent) ([1.1]-A.6.1/A.7.1);
+engine transport-agnostic ([1.1]-C.5.1); raw stderr to log vs friendly
+message to UI ([1.1]-D.4.1); emitter mapping ([1.3]-C.7.1); completion
+hook ([1.3]-B.5.1); per-service logs (worker/yt-dlp vs DB — [1.3]-C.9.1);
+auth + anonymous ([0.1]-C.5.1 + [0.1] A1); caps ([0.1]-B.5.1).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — [1.4] is all-NEW.
+  VoiceBuddy [1.4] was Calibration training. 1vid1ad [1.4] is state &
+  progress reporting. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.1], [0.2], [1.1], [1.3]).
+
+Note 2 — Cancel-while-queued is a separate mechanism.
+  The completion hook ([1.3]-B.5.1) runs only when a worker picks up the
+  job and the engine finishes. A job cancelled while queued never gets
+  picked up. The FastAPI-side cancel endpoint must: remove the job from
+  the Redis queue (queue.remove(job_id)); write the DB row
+  status=cancelled; decrement the counter; publish the cancelled state
+  event. The cancel endpoint itself → [3.x] API.
+
+Note 3 — DB refetch on connect makes pub/sub loss harmless.
+  Pub/sub has no delivery guarantee — a message published while no one is
+  subscribed is lost. The SSE endpoint reads the DB row on connect and
+  sends the current state first, then subscribes to pub/sub for future
+  events. The DB is the source of truth for the current state; the
+  pub/sub is only the live feed. Any missed message is summarised by the
+  DB row at connect time.
+
+Note 4 — Terminal-already-at-subscribe → send terminal + close.
+  The client may subscribe AFTER the job finished (page reload after
+  completion; reconnect after finishing during disconnect). Without
+  C.6.1, the client would hang forever. With C.6.1, the DB refetch sees
+  terminal → server sends terminal event → closes stream → the client
+  closes EventSource.
+
+Note 5 — Client MUST close EventSource on terminal.
+  SSE spec: if the server closes the stream, the browser's EventSource
+  auto-reconnects. On reconnect: auth check → DB refetch sees terminal →
+  server sends terminal → closes → EventSource auto-reconnects again →
+  infinite loop. The client must explicitly call eventSource.close() when
+  it receives a terminal event. No special close event — the terminal
+  state in the event is the signal.
+
+Note 6 — Anonymous event_token is a per-job capability.
+  Anonymous users have no session cookie and no user_id. A random
+  per-job token returned at enqueue is the capability: knowing the token
+  = proving you submitted the job. Stored client-side in the session;
+  page reload loses it (accepted limitation — anonymous can re-submit).
+
+Note 7 — Progress coalescing at 1/s (worker-side).
+  yt-dlp emits ~5–10 progress lines/s during a download. Worker-side
+  coalescing drops intermediate events (PROGRESS_EMIT_INTERVAL_SECONDS =
+  1 in constants.py); transient progress is not a lost fact (the DB row
+  is the record; progress is ephemeral). The last progress event before
+  terminal is not dropped.
+
+Note 8 — Per-job channel + per-job stream.
+  No filtering on either side; no cross-user leakage; the Redis
+  subscription is exactly one channel per connection. Browser SSE
+  connection limit (~6 at HTTP/1.1) — mitigated by HTTP/2 in
+  deployTracker (multiplexing). ≤5 active streams at premium cap.
+
+Note 9 — Heartbeat as SSE comment.
+  SSE comment line :\n\n every ~15 s when idle; EventSource ignores
+  comments; keeps the connection alive through proxies. During a
+  download, progress events (~1/s) are natural keepalive.
+
+Note 10 — error_message in SSE is the friendly message, never raw
+stderr.  Raw stderr stays in logs/yt-dlp-YYYYMMDD.log ([1.1]-D.4.1);
+friendly message from ERROR_USER_MESSAGES ([1.1]-D.2.1).
+
+Note 11 — The event_token is a new concept (settled here); not a
+credential.  Per-job capability returned at enqueue; validated against
+the job at the SSE endpoint. Not persisted in the DB as a "credential" —
+it is a per-job capability (storage specifics → [3.1]/[3.3]).
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 1 — Backend: download engine & platform layer. Pipeline stage 1 —
+  reporting. Sits between the worker ([1.3]) and the frontend ([0.2]-
+  D.6.1 EventSource); above the engine ([1.1]) and platform policy
+  ([1.2]); below the API layer ([3.1] endpoints) and the frontend
+  (Phase 4).
+
+POSITION
+  Phase 1, fourth subsection. Follows [1.1] (download engine core),
+  [1.2] (platform abstraction layer), [1.3] (parallel download
+  orchestration); precedes [1.5] (storage/naming/output management).
+
+PREDECESSOR
+  [0.1] objectives (core flow "monitor progress"; multi-user + anonymous;
+  caps; aspects); [0.2] stack (SSE transport; Redis + RQ; frontend
+  EventSource); [0.6] conventions (per-service logs worker/yt-dlp vs DB);
+  [1.1] engine interface (status, on_progress, ProgressEvent, transport-
+  agnostic engine, raw stderr to log vs friendly message to UI); [1.3]
+  emitter mapping + completion hook.
+
+SUCCESSOR
+  [1.5] lifecycle (terminal states feed retention/cleanup); [3.1] API
+  (SSE endpoint itself in api/; cancel endpoint; active-jobs list
+  endpoint; event_token generation); [3.3] auth (session cookie; anonymous
+  event_token storage); [3.6] job queue (enqueue path); [3.7] tier
+  enforcement (cap check; 429); Phase 4 frontend (EventSource consumption,
+  TanStack Query cache invalidation); deployTracker (HTTP/2 multiplexing
+  note; reverse proxy).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.2] stack; [1.1] engine
+                       interface; [1.3] emitter mapping + completion
+                       hook; engineer direction (per-job channel; DB
+                       refetch on connect; anonymous event_token; cancel-
+                       while-queued).
+Processing           : settle the state machine & event taxonomy; the
+                       worker → API plumbing; the SSE endpoint contract;
+                       the client lifecycle & edge cases.
+Output               : the state & progress reporting layer's complete
+                       spec — state set & legal transitions; one SSE
+                       stream per job; lean payloads; DB-vs-SSE split;
+                       Redis pub/sub; per-job channel; JSON message with
+                       event discriminator; DB refetch on connect;
+                       URL + auth (session cookie / event_token); SSE
+                       message format; per-event payloads; comment
+                       heartbeat; reconnect via DB refetch; terminal
+                       close; re-attach on reload; fan-out for multi-tab;
+                       progress coalescing; client closes EventSource;
+                       per-job stream.
+Software / libraries : Redis pub/sub (redis.asyncio); SSE (FastAPI
+                       StreamingResponse / EventSourceResponse);
+                       browser EventSource; JSON.
+Pipeline position    : pipeline stage 1 — reporting layer between the
+                       worker and the frontend.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [1.1] settled the status enum, the progress callback, the transport-
+  agnostic engine, and the raw-stderr-vs-friendly-message split. [1.3]
+  settled the emitter mapping and the completion hook. [0.2] settled SSE
+  transport, Redis + RQ, and the frontend EventSource. [0.1] settled
+  auth (multi-user + anonymous). The state & progress reporting layer
+  between the worker and the frontend needs a concrete contract: the
+  state machine, the transport, the SSE endpoint, and the edge behaviour.
+
+Suggestions (if any)
+  Part A — state machine: full state machine incl. cancel-while-queued
+    (A.1.1); one SSE stream per job carrying both families (A.2.1); lean
+    payloads (A.3.1); DB-vs-SSE split (A.4.1).
+  Part B — plumbing: Redis pub/sub (B.1.1); per-job channel (B.2.1);
+    emitter wiring (B.3.1); JSON message with event discriminator (B.4.1);
+    DB refetch on connect (B.5.1).
+  Part C — SSE endpoint: URL + auth (C.1.1); event:/data: format (C.2.1);
+    payload shapes (C.3.1); comment heartbeat (C.4.1); no id: lines +
+    DB refetch on connect (C.5.1); terminal → close (C.6.1).
+  Part D — client lifecycle: re-attach on reload (D.1.1); multi-tab
+    fan-out (D.2.1); EventSource auto-reconnect + DB refetch (D.3.1);
+    worker-side coalescing at 1/s (D.4.1); server closes on terminal,
+    client closes EventSource (D.5.1); per-job stream (D.6.1).
+
+Recommendation
+  Adopt the chosen items. The state machine covers cancel-while-queued;
+  one SSE stream per job carries state + progress; payloads are lean with
+  the friendly error message; the DB is the durable record, the SSE is a
+  live view. The worker → API transport is Redis pub/sub on a per-job
+  channel; the worker's on_progress closure publishes running + progress
+  (coalesced at 1/s); the completion hook publishes terminal + writes the
+  DB row + decrements the counter + writes worker_id. The SSE endpoint
+  reads the DB on every connect (recovers missed events), sends the
+  current state first, then subscribes; terminal → send terminal + close.
+  Registered → session cookie + ownership; anonymous → event_token. No
+  id: lines; comment heartbeat; EventSource auto-reconnect; client closes
+  on terminal; per-job stream; fan-out handles multiple tabs.
+
+Decision + reason
+  ADOPTED — engineer confirmed Parts A–D after partwise consultation.
+  Settled content (cited by handle):
+    [1.4]-A.1  A.1.1  full state machine; cancel-while-queued via
+                        FastAPI endpoint
+    [1.4]-A.2  A.2.1  one SSE stream per job carries state + progress
+    [1.4]-A.3  A.3.1  lean payloads; friendly error_message; raw_line
+                        stripped
+    [1.4]-A.4  A.4.1  DB durable record; SSE live view
+    [1.4]-B.1  B.1.1  Redis pub/sub; per-SSE-connection subscription
+    [1.4]-B.2  B.2.1  per-job channel job:{job_id}:events
+    [1.4]-B.3  B.3.1  FastAPI → queued; worker on_progress closure →
+                        running + progress; completion hook → terminal +
+                        DB + counter + worker_id
+    [1.4]-B.4  B.4.1  JSON message with event discriminator
+    [1.4]-B.5  B.5.1  DB refetch on connect recovers missed events
+    [1.4]-C.1  C.1.1  URL + auth; session cookie (registered) /
+                        event_token (anonymous)
+    [1.4]-C.2  C.2.1  event: state / event: progress; no id: lines
+    [1.4]-C.3  C.3.1  wire payloads per A.3.1
+    [1.4]-C.4  C.4.1  SSE comment heartbeat every 15 s when idle
+    [1.4]-C.5  C.5.1  no id: lines; DB refetch on every connect/reconnect
+    [1.4]-C.6  C.6.1  terminal-at-subscribe → send terminal + close
+    [1.4]-D.1  D.1.1  page load → active jobs list → SSE per job
+    [1.4]-D.2  D.2.1  pub/sub fan-out; multi-tab works
+    [1.4]-D.3  D.3.1  EventSource auto-reconnect + DB refetch
+    [1.4]-D.4  D.4.1  worker-side coalescing at 1/s
+    [1.4]-D.5  D.5.1  server closes on terminal; client closes
+                        EventSource on terminal
+    [1.4]-D.6  D.6.1  per-job stream (≤5 active at premium cap; HTTP/2
+                        note)
+  Reason: filters — commercial-ready at foundation; modularity; DB
+  durable record; no silent stalls; efficient; simple; consistency with
+  [1.1]'s callback/status and [1.3]'s emitter mapping.
+
+Contribution to pipeline
+  Pipeline stage 1 — reporting layer between the worker ([1.3]) and the
+  frontend ([0.2]-D.6.1 EventSource). Index: state machine; SSE endpoint;
+  pub/sub plumbing; client lifecycle.
+
+Expected output
+  The state & progress reporting layer's complete spec — state machine;
+  event taxonomy; pub/sub channel + publisher wiring; SSE endpoint
+  contract (URL, auth, format, payloads, heartbeat, reconnect, terminal
+  close); client lifecycle (re-attach, multi-tab, reconnect, throttling,
+  terminal close, per-job stream). Ties to project goals (core flow
+  "monitor progress"; multi-user + anonymous; tier caps bound per-user
+  streams) and portfolio value (clean SSE contract; race-safe recovery;
+  efficient coalescing).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — State machine & event taxonomy
+  A.1.1  full state machine: queued → running; queued → cancelled;
+         running → {completed, failed, cancelled, timeout}; terminal →
+         nothing. Cancel-while-queued = remove from Redis queue
+         (queue.remove(job_id)) + emit cancelled + counter decrement —
+         FastAPI-side endpoint (the completion hook runs only when the
+         worker runs the job). Cancel endpoint → [3.x].
+  A.2.1  one SSE stream per job carries both families — event: state +
+         event: progress
+  A.3.1  payloads — state queued/running/cancelled: {state, job_id,
+         timestamp}; completed: {state, job_id, timestamp, output_path,
+         metadata}; failed/timeout: {state, job_id, timestamp,
+         error_code, error_message} (friendly message from
+         ERROR_USER_MESSAGES, not raw stderr); progress: {percent, speed,
+         eta_seconds, downloaded_bytes, total_bytes} (raw_line stripped)
+  A.4.1  DB row = durable queryable record; SSE = live view; terminal SSE
+         carries the same final fields as the DB row (same DownloadResult)
+
+Part B — Worker → API plumbing
+  B.1.1  Redis pub/sub; per-SSE-connection subscription (redis.asyncio
+         pubsub in the FastAPI SSE endpoint)
+  B.2.1  per-job channel job:{job_id}:events
+  B.3.1  FastAPI publishes queued; worker's on_progress closure publishes
+         running + progress; worker's completion hook publishes terminal
+         + writes DB row + decrements counter + writes worker_id
+  B.4.1  JSON message on the channel: {"event": "state"|"progress",
+         "data": {...}, "timestamp": <unix>}
+  B.5.1  DB refetch on connect — FastAPI reads DB job row → sends current
+         state → subscribes to pub/sub for future events; missed events
+         recovered by DB refetch on reconnect
+
+Part C — SSE endpoint contract
+  C.1.1  URL GET /api/v1/jobs/{job_id}/events; registered: session cookie
+         + ownership check (job.user_id == session.user_id); anonymous:
+         ?token=<event_token> query param — random per-job capability
+         returned at enqueue; validated against the job
+  C.2.1  event: state\ndata: {…}\n\n and event: progress\ndata: {…}\n\n;
+         no id: lines; default retry
+  C.3.1  wire shapes per A.3.1; error_message = friendly string (never
+         raw stderr)
+  C.4.1  SSE comment heartbeat :\n\n every 15 s when idle; EventSource
+         ignores comments
+  C.5.1  no id: lines; DB refetch on every connect/reconnect → current
+         state event → subscribe for future events; EventSource
+         auto-reconnect handles the rest
+  C.6.1  on connect, DB refetch finds terminal → send terminal state →
+         close stream; client must close EventSource on terminal (else
+         auto-reconnect → C.6.1 → loop)
+
+Part D — Client lifecycle & edge cases
+  D.1.1  page load: frontend fetches user's active jobs (GET /api/v1/
+         jobs?status=queued,running — [3.1]); per job opens SSE; DB-
+         refetch-on-connect re-attaches
+  D.2.1  Redis pub/sub fan-out; multiple tabs work naturally; each SSE
+         connection subscribes independently
+  D.3.1  EventSource auto-reconnect (default ~3 s); on reconnect the
+         server's DB refetch (C.5.1) sends current state; missed events
+         recovered; terminal-during-disconnect → C.6.1 applies (terminal
+         sent, stream closes)
+  D.4.1  worker-side coalescing at 1/s (PROGRESS_EMIT_INTERVAL_SECONDS =
+         1); intermediate events dropped (transient progress, not lost
+         facts); last event before terminal not dropped
+  D.5.1  server sends terminal state event → closes stream; client MUST
+         close EventSource on terminal (otherwise auto-reconnect → C.6.1
+         → loop); no special close event
+  D.6.1  per-job stream (GET /api/v1/jobs/{job_id}/events); ≤5 active
+         streams at premium cap; HTTP/2 note for deployTracker
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - PROGRESS_EMIT_INTERVAL_SECONDS = 1
+  - SSE_HEARTBEAT_INTERVAL_SECONDS = 15
+  - event_token length/format — generated at enqueue; returned in the
+    enqueue response
+  - ERROR_USER_MESSAGES — used for SSE error_message (already in
+    [1.1]-D.2.1 inventory)
+
+The three records + the SSE view (complementary)
+  logs/worker-YYYYMMDD.log   — RQ's own lines (operational)
+  logs/yt-dlp-YYYYMMDD.log   — yt-dlp raw stderr (operational)
+  DB job row                 — structured durable record (status,
+                               error_code, error_message, worker_id,
+                               output_path, metadata, timestamps)
+  SSE stream                 — live view (transient state transitions +
+                               progress; terminal SSE carries the same
+                               final fields as the DB row)
+
+Cross-references / notes
+  - [1.3]-C.7.1 emitter mapping confirmed: FastAPI → queued; worker →
+    running + terminal
+  - [1.3]-B.5.1 completion hook = the same hook that publishes terminal
+    + writes DB row + decrements counter + writes worker_id
+  - [1.1]-C.5.1 engine stays transport-agnostic — the worker's
+    on_progress closure wires to Redis publish (B.3.1)
+  - event_token for anonymous SSE — a per-job capability (new concept,
+    settled here; not a credential)
+  - Cancel-while-queued mechanism — queue.remove(job_id) + emit cancelled
+    + counter decrement (FastAPI-side endpoint; the endpoint itself →
+    [3.x])
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Cancel API endpoint (POST /api/v1/jobs/{job_id}/cancel) → [3.x] API
+  - Active-jobs list endpoint (GET /api/v1/jobs?status=…) → [3.1] API
+  - Anonymous event_token generation + storage specifics → [3.1]/[3.3]
+  - HTTP/2 multiplexing note (multiple SSE per domain at HTTP/1.1
+    limit) → deployTracker
+  - Frontend consumption code (EventSource + TanStack Query cache
+    invalidation — [0.2]-D.6.1) → Phase 4
+  - error_message friendly-message map content → [1.1]-D.2.1 inventory
+    (already noted)
+  - Order of DB write vs terminal publish in the completion hook — write
+    DB first, then publish (so a subscriber connecting between the two
+    sees the terminal from the DB refetch) — recorded as a note; the
+    exact order is a devTracker detail
+  - Cancel-while-queued: the endpoint removes from Redis queue; whether
+    a worker might have just picked up the job (race) — the endpoint
+    handles both cases (remove fails → already running → route to
+    running-cancel path) — devTracker detail
+  - EventSource per-tab limit at HTTP/1.1 (~6 per domain) — noted; HTTP/2
+    in deployTracker mitigates
+
+================================================================================
+END OF designTracker-1.4 WRITEUP
+================================================================================
