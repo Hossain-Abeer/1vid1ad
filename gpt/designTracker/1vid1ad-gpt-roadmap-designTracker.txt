@@ -1,5 +1,5 @@
 ================================================================================
-1vid1ad — designTracker v1.3
+1vid1ad — designTracker v1.4
 ================================================================================
 
 CHANGES APPLIED
@@ -690,13 +690,22 @@ PHASE 2 — BACKEND: MEDIA PROCESSING PIPELINE  (provisional; amendable)
                   rename; forward convention from [2.2] onward.  See
                   [2.1] writeup, appendium A1.
 
-[ ] 2.2  DUAL-CAPABLE FOUNDATION (CPU default + GPU branch)
-    What  : Decide how the CPU-only and GPU-enabled processing branches
-            are declared, selected, and kept in parallel.
-    Why   : Objective — dual-capable foundation; Y530 has GPU, T460s is
-            CPU-only; eventual dedicated server / native app may use GPU.
-    How   : TBD — settled at 2.2.
-    Where : pipeline stage 2 — dual-path processing branch.
+(RETIRED — 2.2 Dual-capable foundation — all content settled elsewhere:
+[0.1]-C.6.1 (dual-capable from day 1 posture); [0.2]-B.4.1 / B.5.1 (GPU
+NVENC/NVDEC + CPU software branches); [0.2]-E.3.1 (NVIDIA Container
+Toolkit; compose device reservation); [0.3]-B.2.1 / B.3.1 (native Kali
+CUDA; Y530 GPU-branch benchmark); [0.7]-A.6 (DEVICE=cpu|gpu switch);
+[2.1]-A.2.1 (thin production use; fires when a GPU-effective step
+arrives); [2.1]-B.1.1–B.4.3 (transcode hook — wrapper-side services/
+media/; reserved; DEVICE read from config; shape at encounter).  Remaining
+minor items — CPU-branch thread-saturation mechanism, GPU-branch benchmark
+procedure — → devTracker.  Recorded here per ruleset §2 retirement rule.)
+
+- v1.4 : Phase 2 re-scope continued — 2.2 (Dual-capable foundation)
+         retired (all content settled: [0.1]-C.6.1, [0.2]-B.4.1/B.5.1/
+         E.3.1, [0.3]-B.2.1/B.3.1, [0.7]-A.6, [2.1]-A.2.1/B; remaining
+         minor items → devTracker). Phase 2 now: 2.1 media
+         post-processing (settled), 2.3 output validation (open).
 
 - v1.3 : Phase 2 re-scope — 2.3 (Format selection & quality handling)
          retired (superseded by [1.1]-B.1.5/B.2.3 at Phase 1); 2.4
