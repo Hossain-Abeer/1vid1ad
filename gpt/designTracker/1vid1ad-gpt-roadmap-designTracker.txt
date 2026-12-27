@@ -64,6 +64,8 @@ design, development, and deployment alike.
 - GPT output is advisory. The engineer retains ownership and final say.
 - Substantive AI-generated material is tracked via the project's gpt/ trackers and appendiums 
 — the trackers themselves are the AI-usage record; no separate log file is required unless a project's 0.1 decides otherwise.
+- Natural aspects : read ~/gpt/gpt-others/gpt-natural_aspects.txt before
+  starting any project's [0.1]; aspects are adopted at [0.1] via appendium.
 
 --------------------------------------------------------------------------------
 1. PURPOSE & SCOPE
@@ -515,6 +517,10 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
       Appendium A1: C.5.1 amended — anonymous public access allowed via
                   Turnstile; registered users get full capability.
                   See [0.1] writeup, appendium A1.
+      Appendium A3: seven natural aspects adopted (gpt-natural_aspects.txt);
+                  Aspect 1 fuller spec (4-question check + cross-tracker);
+                  Aspects 2–7 covered by existing decisions (traceability).
+                  See [0.1] writeup, appendium A3.
 
 [x] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
     What  : Decide OS/runtimes, programming language(s), ecosystem/stack(s),

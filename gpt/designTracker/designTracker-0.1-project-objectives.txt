@@ -750,3 +750,90 @@ CHANGES
 
 
 This is my standing principle across all projects — apply it to VoiceBuddy too. Record it in VoiceBuddy's [0.1] (via appendium or however VoiceBuddy's state fits).
+
+
+
+
+
+
+
+
+
+
+================================================================================
+APPENDIUM A3 — amends [0.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [0.1] — Project objectives
+Reason   : The seven natural aspects of self-initiated projects
+           (gpt-natural_aspects.txt, ~/gpt/gpt-others/) — standing
+           postures the whole project exhibits. Adopted as project-level
+           standing obligations; shared reference document; per-aspect
+           checks apply to every subsection.
+
+CHANGES
+
+  A3.1  The seven natural aspects ADOPTED
+        Shared reference : ~/gpt/gpt-others/gpt-natural_aspects.txt
+        The seven:
+          1. ABSOLUTE MODULARITY — already recorded at C.10 via [0.1]
+             appendium A2. The natural_aspects doc provides the fuller
+             spec — adopt the 4-question per-subsection check (explicit
+             interface; no shared mutable state across modules;
+             replaceable; monetizable independently) + the cross-tracker
+             application (devTracker per-module; deployTracker per-
+             service; dollarTracker per-capability) as part of the
+             obligation.
+          2. PARALLEL CPU/GPU BRANCH DEVELOPMENT — covered by [0.1]-C.6.1
+             (dual-capable day 1); [0.2]-B.4.1/B.5.1 (GPU/CPU branches);
+             [0.2]-E.3.1 (NVIDIA Container Toolkit); [0.3]-B.3.1 (Y530
+             GPU-branch testing); [0.7]-A.6 (DEVICE switch). Aspect
+             posture recorded.
+          3. MONETIZATION-READINESS — covered by [0.1]-B.3.1 (two-tier);
+             [0.1]-D.6.1 (commercial docs before charging);
+             [1.1]-B.1.5 (4K premium gate); [1.1]-B.3.5 (tier-based
+             playlists); [1.1]-B.5.6 (Turnstile anonymous gate);
+             [0.2]-C.9.1 (Stripe). Gate-ready interfaces built at
+             design level; actual billing/ads = dollarTracker. Aspect
+             posture recorded.
+          4. PORTABILITY / ENVIRONMENT-AGNOSTICISM — covered by
+             [0.2]-A.3.1 (canonical Linux home paths); [0.5] (paths);
+             [0.6]-B.6 (path hygiene — no absolute paths in source);
+             [0.7] (config-driven). Aspect posture recorded.
+          5. LOCAL-FIRST / PRIVACY-BY-DEFAULT — covered by [0.1]-C.8.1
+             (self-host first); [0.5]-C.6.1 (no cloud policy).
+             1vid1ad nuance: the downloader inherently fetches external
+             content by explicit user request (URL submission) —
+             matches the aspect's own example; Turnstile (Cloudflare)
+             at submission is user-triggered bot verification, not
+             silent telemetry; Stripe (commercial) is user-triggered
+             billing. User data (downloads, profile, cookies) stays
+             local. Aspect posture recorded.
+          6. REPRODUCIBILITY — covered by [0.2]-E.6.1 (ffmpeg pinned);
+             [0.2]-E.7.1 (yt-dlp pinned); [1.1]-D.6.1 (yt-dlp pin via
+             pyproject + uv.lock); [1.1]-D.7.1 (on-demand bump).
+             1vid1ad nuance: the downloader's source content is
+             non-deterministic (external YouTube state); deps/versions
+             are deterministic. Aspect posture recorded.
+          7. PROGRESSIVE CAPABILITY ACTIVATION — covered by [0.1]-A.4.1
+             (phase trajectory); [0.1]-C.8.1 (hosting trajectory);
+             [0.1]-C.9.1 (benchmark tab deferred); [0.7]-A.6 (DEVICE
+             switch); [1.1]-B.8.2 (no scope list; features at
+             encounter). Aspect posture recorded.
+
+  A3.2  Standing obligation
+        The aspects are NOT a checklist to tick once — they are
+        STANDING OBLIGATIONS. Every decision in every tracker is checked
+        against them. If an aspect is not honoured, stop and redesign
+        before proceeding. The per-aspect checks in
+        gpt-natural_aspects.txt apply.
+
+  A3.3  Earlier subsections verified — no contradiction
+        Every settled decision in 0.2–1.2 was scanned against the seven
+        aspects; no contradiction found. Earlier writeups need no
+        modification. Aspect postures are honoured through the decisions
+        cited in A3.1.
+
+================================================================================
+END APPENDIUM A3
+================================================================================
