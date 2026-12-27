@@ -1222,5 +1222,32 @@ END APPENDIUM A3
 
 
 ================================================================================
+APPENDIUM A4 — amends [1.1]
+================================================================================
+Appended : 2026-12-27
+Amends   : [1.1] — Download engine core (D.4 user-facing vs log-only
+           errors)
+Reason   : [0.6] appendium A2 renamed the service log download → yt-dlp
+           (log filenames name the emitting component). The [1.1]-D.4.1
+           reference to logs/download-YYYYMMDD.log updates accordingly.
+
+CHANGES
+
+  A4.1  D.4.1 log path — logs/download-YYYYMMDD.log →
+        logs/yt-dlp-YYYYMMDD.log
+        Was : "raw stderr excerpt → logs/download-YYYYMMDD.log + job
+               record"
+        Now : "raw stderr excerpt → logs/yt-dlp-YYYYMMDD.log + job
+               record"
+        The decision itself is unchanged (raw stderr to log + job
+        record; friendly message to UI); only the log filename updates
+        per [0.6] appendium A2.
+
+================================================================================
+END APPENDIUM A4
+================================================================================
+
+
+================================================================================
 END OF designTracker-1.1 WRITEUP
 ================================================================================

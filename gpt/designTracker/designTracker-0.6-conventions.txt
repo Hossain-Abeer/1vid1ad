@@ -1282,5 +1282,77 @@ OPEN ITEMS / CARRIED FORWARD
   - Further log services — land as their services land (per D.7.2).
 
 ================================================================================
+APPENDIUM A1 — amends [0.6]
+================================================================================
+Appended : 2026-12-27
+Amends   : [0.6] — Conventions (D.7.2 per-service log naming)
+Reason   : `queue` was misleading — the content is RQ worker output (job
+           pickup, done/failed, exceptions), not Redis queue output;
+           `worker` is accurate. Redis's own log is Redis's own concern
+           (not duplicated into our logs/).
+
+CHANGES
+
+  A1.1  D.7.2 service list — `queue` renamed to `worker`
+        Was : per-service log files logs/<service>-YYYYMMDD.log for
+              services: api, queue, download.
+        Now : services: api, worker, download.
+              - api      : FastAPI server output
+              - worker   : RQ worker's own output (job pickup, done/failed,
+                           exceptions) — renamed from `queue`
+              - download : yt-dlp engine raw stderr
+        Redis's own log — not in our logs/ (Redis writes its own log where
+        Redis is configured).
+
+  A1.2  Downstream reference: [1.3]-C.9.1 — logs/worker-YYYYMMDD.log
+        (was logs/queue-YYYYMMDD.log). [1.1]-D.4.1
+        `logs/download-YYYYMMDD.log` unchanged.
+
+  A1.3  Worker IDs in the worker log — RQ default
+        RQ's own log carries the worker ID in its start/stop lines
+        (rq:worker:hostname.pid). Per-job lines carry job_id + function
+        only — no worker ID per line. Per-job traceability to a worker
+        is via the DB job row: the completion hook ([1.3]-B.5.1) writes
+        `worker_id` (RQ `get_current_job().worker_name`) alongside the
+        status/error_code. No per-worker log files; no custom RQ log
+        format.
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
+APPENDIUM A2 — amends [0.6]
+================================================================================
+Appended : 2026-12-27
+Amends   : [0.6] — Conventions (D.7.2 per-service log naming)
+Reason   : Log filenames name the emitting component — `api` → `fastapi`,
+           `download` → `yt-dlp`. `worker` (RQ worker) already accurate.
+           Consistent naming: each service log names the actual process
+           emitting it.
+
+CHANGES
+
+  A2.1  D.7.2 service list — api → fastapi, download → yt-dlp
+        Was : services: api, worker, download.
+        Now : services: fastapi, worker, yt-dlp.
+              - fastapi : FastAPI server output (was api)
+              - worker  : RQ worker's own output (unchanged from A1)
+              - yt-dlp  : yt-dlp engine raw stderr (was download)
+
+  A2.2  Downstream references:
+        - [1.1]-D.4.1 — logs/download-YYYYMMDD.log →
+          logs/yt-dlp-YYYYMMDD.log ([1.1] appendium A4 records this).
+        - [1.3]-C.9.1 — logs/worker-YYYYMMDD.log (unchanged from A1).
+        - [1.3] writeup (not yet written) — will use fastapi / worker /
+          yt-dlp.
+
+================================================================================
+END APPENDIUM A2
+================================================================================
+
+
+================================================================================
 END OF designTracker-0.6 WRITEUP
 ================================================================================

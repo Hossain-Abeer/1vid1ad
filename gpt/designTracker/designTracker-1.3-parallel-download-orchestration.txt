@@ -1,0 +1,1322 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[1.3] PARALLEL DOWNLOAD ORCHESTRATION
+================================================================================
+File     : designTracker-1.3-parallel-download-orchestration.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [1.3]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  Parallel download orchestration — the layer above the engine ([1.1]) and
+  the platform policy ([1.2]). It settles how many RQ workers run and
+  where the count is configured (Part A), the tier cap enforcement
+  mechanics behind [0.1]-B.5.1 (Part B), the job lifecycle from enqueue to
+  RQ-level completion (Part C), and the boundary behaviour — capacity,
+  scaling, crash recovery, monitoring (Part D).
+
+SCOPE
+  Includes: worker pool sizing & configuration (default count, config
+  home, per-worker concurrency, GPU-branch worker handling, sizing
+  heuristic, deploy-time launcher wiring); tier cap enforcement mechanics
+  (counter store, definition of "active", atomic check-and-increment,
+  user-facing at cap, counter decrement + worker_id to DB, rapid
+  submission, cap values, anonymous boundary); queue behaviour & job
+  lifecycle (ordering, scheduling, RQ-vs-wrapper retry, job_timeout
+  alignment, worker crash recovery, FailedJobRegistry, job-state emitter
+  mapping, queue visibility, worker observability/logs); capacity,
+  scaling & failure (bounded-queue policy, full-capacity behaviour,
+  self-consumption scaling path, commercial scaling, worker crash-restart,
+  monitoring, cluster posture, boundary with rate limiting).
+  Explicitly excludes: per-IP rate limiting (anonymous) → [3.10]; the
+  actual cap numbers (2/5 — settled [0.1]-B.5.1); engine retry behaviour
+  ([1.1]-D.3.1); SSE payload shape ([1.4]); 4K gate check (FastAPI before
+  enqueue → [3.7]); the launcher file itself (devTracker — [1.1]-A.1.1
+  settled launcher type); Dockerisation (deployTracker); the engine's
+  own timeout ([1.1]-A.4.1); platform policy ([1.2]); the download
+  lifecycle (resume, retention, cleanup) → [1.5].
+
+QUESTION
+  How many workers run and where is the count configured; how exactly do
+  tier caps enforce; what happens to a job from enqueue to RQ-level
+  completion; and what happens at the boundary — full capacity, scaling,
+  crash recovery, monitoring?
+
+SETTLED FORM
+  Part A — `WORKER_COUNT = 10` default; identical on Y530 and T460s;
+  constant default in `constants.py` + `.env` override (config class);
+  1 job per worker (RQ default fork model); single pool, `DEVICE`
+  deployment-wide; sizing heuristic documented (`MB_PER_WORKER ≈ 50`,
+  `MBPS_PER_DOWNLOAD ≈ 5–10`); helper script `src/start_workers.sh`
+  reads `WORKER_COUNT` and runs `systemctl start rq-worker@{1..N}`.
+  Part B — Redis counter `user:{user_id}:active_jobs` as source of truth;
+  active = queued + running; atomic INCR check-and-increment at FastAPI
+  before enqueue; HTTP 429 + structured JSON at cap (`tier_cap_reached`);
+  RQ completion hook decrements + writes `worker_id` to the DB job row;
+  atomic INCR handles rapid submission; `TIER_CAP_NOOB=2`,
+  `TIER_CAP_PREMIUM=5` constants; anonymous per-IP → [3.10].
+  Part C — single FIFO queue, no priority; immediate enqueue only;
+  RQ-level retry disabled (wrapper retry only); RQ `job_timeout = 3600 +
+  60 = 3660 s` (engine's 3600 s authoritative); work-horse death →
+  `FailedJobRegistry`, no auto-requeue; FailedJobRegistry default TTL +
+  DB job row as durable record; FastAPI emits `queued`, worker emits
+  `running` + terminal states; RQ CLI for operator; RQ's own lines →
+  `logs/worker-YYYYMMDD.log`, structured status in DB, raw stderr in
+  `logs/yt-dlp-YYYYMMDD.log`.
+  Part D — no global queue cap; accept + queue at full capacity; scaling
+  = `WORKER_COUNT` env change (same host) → another host on same Redis;
+  commercial scaling = `.env` change; systemd `Restart=always` +
+  `RestartSec=5`; snapshot script `src/rq-snapshot.sh` →
+  `logs/rq-snapshot-<YYYYMMDD-HHMMSS>.log`; single host today,
+  multi-host ready, Kubernetes deferred; boundary with [3.10].
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [1.1]-A.1.1 settled RQ workers + systemd template launcher + **worker
+  count → [1.3]** + "each worker runs one job at a time" + illustrative
+  10. [0.1]-B.5.1 settled per-user caps 2/5. [0.2]-C.7.1 settled Redis +
+  RQ. [0.2]-C.10.1 settled Redis-backed rate limiter + DB tier lookup.
+  [1.1]-A.4.1 settled hard timeout 3600 s. [1.1]-D.3.1 settled wrapper-
+  level retry. [1.1]-A.3.1 settled `DownloadResult.status`. [0.6]-D.7.2 +
+  A1 + A2 settled per-service logs (`fastapi`, `worker`, `yt-dlp`). [1.1]
+  left the worker count, the tier-cap mechanics, the queue lifecycle and
+  the boundary behaviour to [1.3]. This subsection settles them.
+
+OBJECTIVE TIE
+  [0.1]-B.5.1   caps 2/5 per user → Part B mechanics
+  [0.1]-B.5     user chooses within cap → Part B
+  [0.1]-B.3     freemium → tier lookup in Part B.7.1
+  [0.1] A3      aspects — modularity (worker config is a module; pool is
+                a configurable module); parallel CPU/GPU (DEVICE
+                deployment-wide; single pool); monetization-readiness
+                (tier caps are the direct monetization axis; counter +
+                gate; 4K gate at [3.7]); reproducibility (WORKER_COUNT
+                config-driven; constants in constants.py);
+                progressive activation (scale via config, not rework)
+  [0.1]-C.8.1   hosting trajectory → scaling path Part D
+  [0.2]-A.3.1   canonical parity → 10 workers identical on both machines
+  [0.3]-B.3.1   Y530 GPU-branch testing → DEVICE=gpu on Y530
+  [0.7]-A.6     DEVICE switch → Part A.4
+  [1.1]-A.1.1   RQ + systemd template → Part A.1/A.6
+  [1.1]-A.4.1   hard timeout 3600 s → Part C.4 alignment
+  [1.1]-D.3.1   wrapper-level retry → Part C.3 single retry layer
+  [0.6] A1/A2   per-service logs → Part C.9
+
+IF UNDECIDED
+  Worker count and its configuration home would be invented at devTracker;
+  the tier cap could be enforced non-atomically (race condition — two
+  rapid submissions both pass); the cap's meaning (queued vs running)
+  could be read inconsistently; RQ's default 180 s job_timeout would
+  silently kill every long download (the engine's 3600 s never applies);
+  RQ-level retry could double with the wrapper retry (3×3 = 9 attempts);
+  work-horse deaths could silently lose jobs; the user at cap would get
+  an unclear error; capacity/scaling behaviour would be ad hoc; the
+  operator would have no diagnostic snapshot for GPT handover.
+
+FILTERS
+  F1  commercial-ready at foundation — tier caps, scaling path, crash
+      recovery, monitoring all config-driven
+  F2  modularity ([0.1] A2/C.10) — worker config is a module; pool is
+      configurable; counter is a Redis key; snapshot is a script
+  F3  race-safety — atomic counter; no double-accept at cap
+  F4  honest failure — FailedJobRegistry; no silent job loss; clear 429
+  F5  reproducibility — WORKER_COUNT, job_timeout, caps as constants +
+      config; deterministic
+  F6  progressive activation — scale via `.env` edit, not rework
+  F7  VoiceBuddy comparison: [1.3] is all-NEW — VoiceBuddy's [1.3] was
+      Inference Interface (model service contract); no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [1.3] sits above the engine
+([1.1]) and the platform policy ([1.2]). VoiceBuddy [1.3] was Inference
+Interface — completely different content; no inheritance. All [1.3]
+decisions are NEW, anchored on [0.1], [0.2], [0.6], [0.7], and [1.1]'s
+settled interface. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — WORKER POOL SIZING & CONFIGURATION
+--------------------------------------------------------------------------------
+
+1. [1.3]-A.1 — Default worker count (T460s self-consumption host; Y530
+   dev)
+   Context (inline): N RQ workers = N concurrent downloads ([1.1]-A.1.1).
+   T460s: i5, 20 GB RAM; Y530: i7, 16 GB RAM. Bound by: RAM (~30–50 MB
+   per worker base + ~10–30 MB per job), network bandwidth (primary at
+   download stage), ffmpeg CPU cores (secondary — mp4 merge Phase 1,
+   transcode Phase 2). Self-consumption loads are small; commercial scale
+   may grow.
+   Options:
+     A.1.1  WORKER_COUNT = 10 default; identical on Y530 and T460s
+            (parity per [1.1]-A.1.1); env var overrides.
+     A.1.2  WORKER_COUNT = 5.
+     A.1.3  WORKER_COUNT = 20.
+     A.1.4  Per-machine default (different counts).
+   Recommendation: A.1.1 — matches illustrative 10 from [1.1]-A.1.1;
+   ~500 MB RAM total headroom against 20 GB / 16 GB; plenty at self-
+   consumption scale; bandwidth & ffmpeg bound before RAM.
+   SETTLED: A.1.1.
+
+2. [1.3]-A.2 — Configuration home for the worker count
+   Context (inline): where does N live? [0.7] taxonomy: same across
+   machines/environments → constant; differs per environment → config.
+   WORKER_COUNT — same 10 at self-consumption on both machines, but the
+   commercial server may differ → config class: constant default in code
+   + `.env` override.
+   Options:
+     A.2.1  DEFAULT_WORKER_COUNT = 10 constant in constants.py +
+            WORKER_COUNT in `.env` (config class); launcher reads `.env`.
+     A.2.2  Hard-coded 10.
+     A.2.3  Required `.env` value, no default.
+   Recommendation: A.2.1 — config class per [0.7]; constant default;
+   override via `.env`; scaling = env change, not rework (aspect 7).
+   SETTLED: A.2.1.
+
+3. [1.3]-A.3 — Per-worker concurrency
+   Context (inline): RQ default is 1 job per worker (fork model — the
+   worker forks a work horse per job). Multi-job-per-worker requires
+   async/threads — non-standard for RQ. [1.1]-A.1.1 already stated "each
+   worker runs one job at a time."
+   Options:
+     A.3.1  1 job per worker (RQ default fork model).
+     A.3.2  Custom multi-job-per-worker (async / threads).
+     A.3.3  Burst mode / job batches.
+   Recommendation: A.3.1 — RQ default; matches [1.1]-A.1.1; crash
+   isolation; "N workers = N concurrent downloads" is the model.
+   SETTLED: A.3.1.
+
+4. [1.3]-A.4 — GPU-branch worker handling
+   Context (inline): GPU branch (ffmpeg NVENC/NVDEC — [0.2]-B.4.1) via
+   DEVICE=cpu|gpu ([0.7]-A.6). Y530 dev tests GPU branch ([0.3]-B.3.1).
+   Commercial GPU host: DEVICE=gpu. Question: single pool with per-
+   deployment DEVICE — or a separate GPU pool pulling from the same Redis
+   queue?
+   Options:
+     A.4.1  Single pool; DEVICE is deployment-wide (one `.env` per
+            machine); Y530 dev sets DEVICE=gpu to test GPU branch (all
+            workers GPU); commercial GPU host sets DEVICE=gpu.
+     A.4.2  Separate GPU worker pool (rq-worker-gpu@.service,
+            RQ_QUEUE=gpu); CPU + GPU pools coexist.
+     A.4.3  Per-worker DEVICE (heterogeneous pool on one machine).
+   Recommendation: A.4.1 — single pool; DEVICE per deployment; Y530 dev
+   tests GPU branch by setting DEVICE=gpu; commercial GPU host sets
+   DEVICE=gpu; no separate pool until a mixed-workload need appears.
+   SETTLED: A.4.1.
+
+5. [1.3]-A.5 — Resource budget & sizing heuristic
+   Context (inline): worker count bound by (1) RAM — ~30–50 MB base +
+   ~10–30 MB per job; (2) network bandwidth — primary at download; (3)
+   CPU cores — ffmpeg merge (Phase 1) / transcode (Phase 2). At self-
+   consumption scale, none tight with 10 workers. A documented heuristic
+   records the assumption for future scale decisions.
+   Options:
+     A.5.1  Sizing heuristic documented: WORKER_COUNT ≤ min(RAM_budget /
+            MB_PER_WORKER, CPU_CORES, BANDWIDTH_budget /
+            MBPS_PER_DOWNLOAD); constants MB_PER_WORKER ≈ 50,
+            MBPS_PER_DOWNLOAD ≈ 5–10 (configurable); commercial sizing
+            recalcs.
+     A.5.2  No heuristic; calibrate empirically.
+     A.5.3  Hard RAM cap only.
+   Recommendation: A.5.1 — heuristic documents the assumption; constants
+   in constants.py per [0.7] (amendment evidence via appendium if
+   changed); commercial server recalcs.
+   SETTLED: A.5.1.
+
+6. [1.3]-A.6 — Deploy-time wiring — how N workers are started
+   Context (inline): [1.1]-A.1.1 settled systemd template
+   rq-worker@.service — same file, same command, same User=, same
+   EnvironmentFile= on both machines. systemd template's %i is the
+   instance id; systemd does not read `.env` for the count. Three ways
+   to start N instances from a config value.
+   Options:
+     A.6.1  Helper script src/start_workers.sh (committed) reads
+            WORKER_COUNT from `.env`, runs `systemctl start
+            rq-worker@{1..N}`; on count change, re-run script (stop old,
+            start new).
+     A.6.2  rq-workers.target with Wants=rq-worker@1..N; count = number
+            of symlinks; count change = edit target + daemon-reload.
+     A.6.3  Supervisor systemd unit rq-worker-pool.service running a
+            script that reads `.env` and forks N `rq worker` children.
+     A.6.4  Manual `systemctl start rq-worker@{1..10}` — count typed by
+            hand.
+   Recommendation: A.6.1 — helper script reads WORKER_COUNT from `.env`,
+   starts N instances of the systemd template; committed to repo
+   (identical on both machines); count change = edit `.env` + re-run
+   script; systemd template per [1.1]-A.1.1 kept.
+   SETTLED: A.6.1.
+
+--------------------------------------------------------------------------------
+PART B — TIER CAP ENFORCEMENT MECHANICS
+--------------------------------------------------------------------------------
+
+Context (inline): [0.1]-B.5.1 settled caps 2 (noob) / 5 (premium), per
+user, user chooses within cap. [1.1]-A.1.1 settled cap enforcement at
+FastAPI before enqueue + "Redis/DB counter of that user's active jobs".
+[0.2]-C.10.1 settled Redis-backed rate limiter + DB tier lookup.
+[1.1]-A.3.1 settled DownloadResult.status (completed/failed/cancelled/
+timeout). [1.1]-A.1.1 settled "12 jobs from 12 users → 10 run, 2 queued".
+This part settles the mechanics behind those statements.
+
+7. [1.3]-B.1 — Where "active jobs per user" is tracked
+   Context (inline): the cap check happens at FastAPI before enqueue;
+   needs a fast per-user active-job count. Redis is already settled
+   ([0.2]-C.10.1) for rate limiting; the DB has the job record
+   ([0.4]-E.3.1 → database/ models). Redis = fast counter, DB = durable
+   record. Can use one or both.
+   Options:
+     B.1.1  Redis counter as source of truth (user:{user_id}:active_jobs
+            int); DB holds job records for history/audit (read-only for
+            cap check).
+     B.1.2  DB query each submission (SELECT COUNT(*) … WHERE status IN
+            ('queued','running')).
+     B.1.3  Both — Redis counter for the fast path, DB as reconciliation.
+   Recommendation: B.1.1 — Redis counter is the source of truth for the
+   cap check; DB job record is the durable history (updated on terminal
+   state per [1.1]-A.3.1); Redis INCR/DECR is atomic; Redis already
+   settled.
+   SETTLED: B.1.1.
+
+8. [1.3]-B.2 — What "active" means
+   Context (inline): the cap is "concurrent downloads per user"
+   ([0.1]-B.5.1 "max of [2 for noob] & [5 for premium]"). States: queued
+   (waiting for a worker) vs running (worker picked it up). Does the cap
+   count queued + running, or only running?
+   Options:
+     B.2.1  Active = queued + running; a user's cap covers all their
+            in-flight jobs (queued + running).
+     B.2.2  Active = running only; queued unlimited.
+     B.2.3  Active = running + first N queued.
+   Recommendation: B.2.1 — active = queued + running; a user with 2
+   in-flight (noob) is at cap; the next submission is rejected (B.4);
+   prevents queue flooding by one user; matches user expectation ("I can
+   have 2 downloads at a time").
+   SETTLED: B.2.1.
+
+9. [1.3]-B.3 — Cap check at submission (FastAPI before enqueue)
+   Context (inline): [1.1]-A.1.1 settled the location: FastAPI before
+   `queue.enqueue`. The check reads the user's tier ([0.2]-C.10.1 → DB
+   tier lookup) and the current active count (B.1.1 → Redis counter). If
+   count < cap → allow + INCR; else → reject (B.4).
+   Options:
+     B.3.1  Atomic check-and-increment: `if redis.incr(user_active) <=
+            cap: enqueue; else: redis.decr(user_active); reject` — atomic
+            via Redis.
+     B.3.2  Non-atomic: read count, check, increment (separate ops).
+     B.3.3  Use Redis WATCH/MULTI transaction.
+   Recommendation: B.3.1 — INCR-first, check-≤cap, DECR-on-fail; race-
+   safe; the classic atomic-counter pattern.
+   SETTLED: B.3.1.
+
+10. [1.3]-B.4 — What the user sees at cap
+    Context (inline): the user submits a URL; they are at cap. The user
+    must be told clearly and offered a path forward (wait for a slot /
+    cancel an in-flight job).
+    Options:
+      B.4.1  HTTP 429 Too Many Requests with a JSON body {error_code:
+             "tier_cap_reached", limit: N, active: M, tier: "noob" |
+             "premium"}; friendly message "you have N active downloads
+             (your limit); wait for one to finish or upgrade".
+      B.4.2  Enqueue anyway; extra jobs wait beyond cap.
+      B.4.3  HTTP 200 with job status "rejected".
+      B.4.4  Silent drop / no response.
+    Recommendation: B.4.1 — 429 with structured JSON; user message
+    includes limit + active + tier; UI shows upgrade path (dollarTracker
+    link if commercial phase); the error_code is a new code in the
+    ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES map.
+    SETTLED: B.4.1.
+
+11. [1.3]-B.5 — Counter decrement on terminal state
+    Context (inline): the counter increments at enqueue (B.3.1). It must
+    decrement when the job reaches a terminal state — completed / failed
+    / cancelled / timeout ([1.1]-A.3.1). Where does that happen? The
+    worker finishes the job; the result is written; a hook runs to DECR
+    the counter.
+    Options:
+      B.5.1  Worker on-completion hook (RQ success / failure callbacks)
+             decrements the Redis counter; timeout/cancel also land here
+             (DownloadResult.status covers all four).
+      B.5.2  FastAPI decrements on user cancel; worker decrements on
+             completion.
+      B.5.3  Periodic reconciliation (cron / scheduler counts terminal
+             jobs in DB vs Redis).
+    Recommendation: B.5.1 — RQ on-completion / on-failure hook
+    decrements; plus optional periodic reconciliation as a (deferred)
+    backstop (B.5.3) if drift is ever observed; timeout/cancel already
+    flow through the same terminal hook (DownloadResult.status).
+    SETTLED: B.5.1.
+    ALSO (from [0.6] appendium A1 A1.3): the same completion hook writes
+    worker_id (RQ get_current_job().worker_name) to the DB job row
+    alongside status/error_code — per-job traceability to a worker via
+    the DB, not via per-line log content.
+
+12. [1.3]-B.6 — Rapid-submission edge case
+    Context (inline): user (noob, cap 2) sends 6 requests in rapid
+    succession. Atomic INCR (B.3.1) means: request 1 → INCR=1 ≤ 2 →
+    accept; request 2 → INCR=2 ≤ 2 → accept; request 3 → INCR=3 > 2 →
+    DECR → reject (429); requests 4–6 → same → reject. Net: 2 accepted,
+    4 rejected. The atomic pattern handles it; the decision is to
+    confirm and document.
+    Options:
+      B.6.1  Atomic INCR handles it — first 2 accepted, rest 429; no
+             special-case needed.
+      B.6.2  Rate-limit the submission endpoint (e.g. 1/s per user) —
+             layered on top.
+      B.6.3  Batch-accept up to cap, reject rest — read count once,
+             accept (cap - count).
+    Recommendation: B.6.1 — atomic INCR handles rapid submission; first
+    cap-worth accepted, rest 429; no special-case; B.6.2 is (deferred) —
+    submission rate limit could be added at [3.10] if real-world abuse
+    is observed.
+    SETTLED: B.6.1.
+
+13. [1.3]-B.7 — Cap values per tier — confirmation
+    Context (inline): [0.1]-B.5.1 settled 2 (noob) / 5 (premium). Tier
+    lookup from DB ([0.2]-C.10.1). This confirms the values are constants
+    in constants.py (per [0.7]) and the cap check reads them.
+    Options:
+      B.7.1  TIER_CAP_NOOB = 2, TIER_CAP_PREMIUM = 5 constants in
+             constants.py; tier from DB; cap = lookup by tier.
+      B.7.2  Caps in DB (per-tier config rows).
+      B.7.3  Caps per-user (user-specific overrides).
+    Recommendation: B.7.1 — constants in constants.py; tier from DB; a
+    tier-cap change is a [0.1]-B.5.1 amendment + constant change
+    (appendium evidence per [0.7]-D.6).
+    SETTLED: B.7.1.
+
+14. [1.3]-B.8 — Anonymous users — out of scope here
+    Context (inline): [0.1] appendium A1 settled anonymous public access
+    via Turnstile, "rate-limited per IP". Anonymous has no account → no
+    per-user cap. The cap is a per-user concern; anonymous rate limiting
+    is the rate-limit layer ([3.10]). Confirm this stays out of [1.3]-B.
+    Options:
+      B.8.1  Out of scope — per-user cap only applies to registered
+             users; anonymous per-IP rate limit → [3.10].
+      B.8.2  Anonymous cap in [1.3].
+    Recommendation: B.8.1 — out of scope; anonymous handling lands at
+    [3.10]; the anonymous path doesn't hit B.3.1's counter (no user_id);
+    Turnstile + per-IP limit cover it.
+    SETTLED: B.8.1.
+
+--------------------------------------------------------------------------------
+PART C — QUEUE BEHAVIOUR & JOB LIFECYCLE
+--------------------------------------------------------------------------------
+
+Context (inline): [1.1]-A.1.1 settled RQ workers + Redis queue + BLPOP +
+worker forks a work horse per job + "12 jobs, 10 workers → 10 run, 2
+queued". [1.1]-A.4.1 settled hard timeout 3600 s (wrapper-level). [1.1]-
+D.3.1 settled wrapper-level retry on transient error codes. [1.1]-A.3.1
+settled DownloadResult.status. [1.2]-D.1.1 settled pre-resolve simulate
+pass before download. [0.6]-D.7.2 + A1 + A2 settled per-service logs
+(fastapi, worker, yt-dlp). [0.2]-C.7.1 Redis + RQ.
+
+15. [1.3]-C.1 — Queue ordering & priority
+    Context (inline): RQ's Redis queue is FIFO. [0.1]-B.3.1 settled two
+    tiers (noob / premium) but the tier axis is the cap (2/5), not
+    priority. Is there a premium-priority queue?
+    Options:
+      C.1.1  Single FIFO queue; no priority; tier affects cap only.
+      C.1.2  Two queues: premium (higher priority) + noob; workers drain
+             premium first.
+      C.1.3  Per-user queues — each user gets a fair share.
+    Recommendation: C.1.1 — single FIFO; tier value already covered (cap,
+    4K, no ads, playlists); priority is a (deferred) feature if user
+    research ever shows demand.
+    SETTLED: C.1.1.
+
+16. [1.3]-C.2 — Scheduling — immediate enqueue only
+    Context (inline): no delayed/scheduled jobs in 1vid1ad's settled
+    scope ([0.1]-A.3.3 core flow = submit → download → receive). No cron-
+    style, no "schedule for later".
+    Options:
+      C.2.1  Immediate enqueue only (queue.enqueue(...) on submit); no
+             scheduling; no delayed jobs.
+      C.2.2  Scheduled downloads (user picks a time).
+      C.2.3  Enqueue with scheduled_time field (always "now" today).
+    Recommendation: C.2.1 — immediate enqueue; no scheduling; feature at
+    encounter per [1.1]-B.8.2 if ever requested.
+    SETTLED: C.2.1.
+
+17. [1.3]-C.3 — RQ-level retry vs wrapper-level retry
+    Context (inline): [1.1]-D.3.1 settled wrapper-level retry — inside
+    the engine, transient error codes (network, rate_limited) retry up to
+    3 attempts with backoff before the job reports failed. RQ has its own
+    job-level retry (Retry — re-runs the whole job). Two retry layers;
+    must not double-retry or fight each other.
+    Options:
+      C.3.1  RQ-level retry disabled (max_retries=0); only the
+             wrapper-level retry ([1.1]-D.3.1) runs; a job that fails
+             after wrapper retries is final failed.
+      C.3.2  RQ-level retry enabled (max_retries=2) on top of wrapper
+             retry.
+      C.3.3  RQ-level retry only; wrapper-level removed.
+    Recommendation: C.3.1 — RQ retry disabled; wrapper-level retry is the
+    only retry; a job that exhausts wrapper retries is final failed;
+    avoids double-retry (3×3 = 9 attempts); the wrapper's backoff is the
+    settled design.
+    SETTLED: C.3.1.
+
+18. [1.3]-C.4 — RQ job_timeout alignment with the engine's hard timeout
+    Context (inline): RQ has a default job_timeout of 180 s — a job
+    running longer is killed by RQ. [1.1]-A.4.1 settled a wrapper-level
+    hard timeout of 3600 s (the engine's own SIGTERM → 10 s → SIGKILL on
+    the yt-dlp subprocess). If RQ's 180 s fires first, RQ kills the work
+    horse at 3 minutes — the engine never gets to apply its 3600 s
+    timeout. RQ timeout must be ≥ engine timeout so the engine's timeout
+    is the authoritative one.
+    Options:
+      C.4.1  RQ job_timeout = DOWNLOAD_TIMEOUT_SECONDS + margin (e.g.
+             3660 s — 3600 + 60 s grace for cleanup/pre-resolve/ffmpeg);
+             engine's 3600 s timeout is authoritative.
+      C.4.2  RQ timeout = 3600 s.
+      C.4.3  RQ timeout = 180 s (default).
+      C.4.4  RQ timeout = None (no RQ timeout).
+    Recommendation: C.4.1 — RQ job_timeout = DOWNLOAD_TIMEOUT_SECONDS +
+    RQ_JOB_TIMEOUT_MARGIN_SECONDS (3600 + 60 = 3660 s); constant
+    RQ_JOB_TIMEOUT_MARGIN_SECONDS = 60 in constants.py; the margin covers
+    pre-resolve (~1–2 s) + cleanup; the engine's 3600 s timeout is
+    authoritative; RQ is the safety net.
+    SETTLED: C.4.1.
+
+19. [1.3]-C.5 — Worker crash recovery (RQ job-loss detection)
+    Context (inline): RQ detects when a work horse dies mid-job (worker
+    process killed, OOM, host crash) — the job's heartbeat stops. RQ's
+    behaviour: it moves the job to FailedJobRegistry with "Work-horse
+    terminated unexpectedly" — it does not auto-requeue by default.
+    Options:
+      C.5.1  RQ default — work-horse death → FailedJobRegistry; no auto-
+             requeue; operator inspects / retries manually; log records
+             the crash.
+      C.5.2  Auto-requeue on worker crash (Retry on WorkerDeath
+             exception).
+      C.5.3  Never detect — job lost silently.
+    Recommendation: C.5.1 — RQ default: work-horse death →
+    FailedJobRegistry; no auto-requeue; the crash is logged
+    (logs/worker-YYYYMMDD.log); the user's SSE stream gets a failure
+    event; the operator retries manually if the URL is salvageable; a
+    crash loop is avoided (aspect 1 failure isolation — one bad job does
+    not flood the queue).
+    SETTLED: C.5.1.
+
+20. [1.3]-C.6 — FailedJobRegistry & dead-letter handling
+    Context (inline): RQ's FailedJobRegistry is the built-in dead-letter
+    store — failed jobs land there with their exception + traceback.
+    [1.1]-A.3.1's DownloadResult is the job's outcome; RQ's registry is
+    the job-level record. RQ default: failed jobs expire from the
+    registry after 1 year (Redis TTL). The user-facing record is the DB
+    job row.
+    Options:
+      C.6.1  RQ FailedJobRegistry default (expire 1 yr); the DB job row
+             (status + error_code + error_message, updated on terminal
+             state) is the durable user-facing record; failed jobs are
+             not auto-retried; rq-dashboard or CLI inspection for
+             operators.
+      C.6.2  Custom dead-letter queue (new Redis queue for failed jobs).
+      C.6.3  Failed jobs deleted from RQ registry immediately.
+    Recommendation: C.6.1 — RQ FailedJobRegistry default (1 yr TTL) as the
+    operator trail; the DB job row (status + error_code + error_message +
+    worker_id) as the durable user-facing record; no custom dead-letter;
+    operator inspects via RQ CLI / rq-dashboard if adopted; the DB row is
+    what [1.4] reads for SSE.
+    SETTLED: C.6.1.
+
+21. [1.3]-C.7 — Job-state transitions & who emits the queued event
+    Context (inline): [1.1]-A.1.1 settled the SSE state sequence queued →
+    running → completed|failed. The states come from the job lifecycle.
+    Who emits queued — the enqueue call (FastAPI, at submission), or a
+    subscriber watching the queue? Who emits running — the worker when it
+    picks up? Who emits completed|failed — the worker on terminal state?
+    Options:
+      C.7.1  FastAPI emits queued on enqueue (synchronous, immediately in
+             the response + the SSE event); worker emits running at job
+             start (via on_progress first event or a wrapper hook);
+             worker emits completed / failed / cancelled / timeout on
+             terminal ([1.1]-A.3.1 status).
+      C.7.2  A separate watcher process polls RQ job states.
+      C.7.3  Only worker emits events (no queued event).
+    Recommendation: C.7.1 — FastAPI emits queued at enqueue; worker emits
+    running at start + terminal states; the exact SSE payload shape is
+    [1.4]'s decision; the mechanism is the settled emitter mapping.
+    SETTLED: C.7.1.
+
+22. [1.3]-C.8 — Queue-state visibility — what can the user/operator see
+    Context (inline): the user has their SSE stream (per job — [0.2]-
+    C.8.1). The operator (engineer) may want a view of the queue: how
+    many jobs queued, running, failed. Options: RQ's CLI (rq info, rq
+    stats), rq-dashboard (a web UI), or nothing beyond the DB.
+    Options:
+      C.8.1  RQ CLI (rq info, rq stats) for the operator — no dashboard;
+             DB queries for user-facing history.
+      C.8.2  rq-dashboard web UI on a separate port.
+      C.8.3  No visibility beyond the DB.
+    Recommendation: C.8.1 — RQ CLI for the operator; no dashboard; DB as
+    the durable record; rq-dashboard is (deferred) if operations ever
+    need a UI.
+    SETTLED: C.8.1.
+
+23. [1.3]-C.9 — Worker-level observability — logs
+    Context (inline): [0.6]-D.7.2 (as amended by appendiums A1 + A2)
+    settled per-service logs logs/<service>-YYYYMMDD.log with services:
+    fastapi, worker, yt-dlp. What does the worker log contain? RQ prints
+    worker start/stop, job start/finish, errors. (Read further: the two
+    kinds of log lines and where the structured record lives.)
+    Options:
+      C.9.1  RQ worker stdout/stderr → logs/worker-YYYYMMDD.log (RQ's own
+             log lines — worker start/stop, job pickup, terminal); the
+             engine's own stderr goes to logs/yt-dlp-YYYYMMDD.log
+             ([1.1]-D.4.1); structured status in the DB job row.
+      C.9.2  RQ's own lines + one structured line per job (status,
+             error_code, duration, output_path) into the worker log.
+      C.9.3  No RQ logging (silent workers).
+    Recommendation: C.9.1 — worker log = RQ's own lines; yt-dlp log =
+    engine's stderr ([1.1]-D.4.1); structured status in the DB job row;
+    per [0.6]-D.7.2 + A1 + A2; systemd's journald also captures stdout
+    for the unit — the file log is the curated record.
+    SETTLED: C.9.1.
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    RQ = "Redis Queue" — a Python job-queue library (pip install rq). It
+    provides Queue, Worker, Job, FailedJobRegistry etc. — there is no
+    separate "Redis Queue daemon"; an RQ worker is one OS process started
+    by the library (rq worker) that pulls jobs from Redis and forks a
+    work horse per job ([1.1]-A.1.1). The "pool" is just the set of N
+    rq worker processes all pulling from the same Redis queue.
+
+    The three records of a job — distributed, complementary:
+      | Where                        | What                        | Durability |
+      | logs/worker-YYYYMMDD.log     | RQ's own lines — pickup,    | ephemeral, |
+      |                              | done/failed, exception      | operational|
+      |                              | class; worker IDs in the    |            |
+      |                              | start/stop lines            |            |
+      | logs/yt-dlp-YYYYMMDD.log     | yt-dlp raw stderr — the     | ephemeral, |
+      |                              | actual error text           | operational|
+      | DB job row                   | structured: status,         | DURABLE,   |
+      |                              | error_code, error_message,  | queryable, |
+      |                              | worker_id, output_path,     | user-facing|
+      |                              | metadata, started_at,       |            |
+      |                              | finished_at, elapsed_seconds|            |
+
+    Two kinds of log lines — different authors, different purposes:
+      | RQ's own log (C.9.1, chosen) | Structured line (C.9.2, rejected) |
+      | Author: RQ library           | Author: our worker wrapper        |
+      | Purpose: operational — what  | Purpose: audit — what our domain  |
+      | the worker did               | says happened                     |
+      | Vocabulary: RQ's — job id,   | Vocabulary: ours — status,        |
+      | function name, done/failed,  | error_code ([1.1]-A.3.1 / D.2.1)  |
+      | exception class              |                                   |
+      | Content: "default: <job_id>  | Content: "job_id=abc status=      |
+      | (run_download) done" /       | failed error_code=network"        |
+      | "failed" + traceback         |                                   |
+      | Shape: free-form human text  | Shape: fixed fields; our schema   |
+      | — changes across RQ versions |                                   |
+
+    Why the structured line adds nothing new: our structured record
+    already exists in the DB job row — status, error_code, error_message,
+    worker_id written on terminal state ([1.3]-B.5.1 / [1.1]-A.3.1). The
+    DB is the durable, queryable, user-facing record. Writing a second
+    copy into the worker log duplicates the DB — that is the "mess": two
+    records of the same fact, no single source of truth. Rule of thumb:
+    a log line is for the operator debugging the process; the DB row is
+    for the system querying the job. Our structured status belongs in
+    the DB, not in a log line.
+
+    Worker IDs — RQ's default: RQ's worker log lines at INFO include the
+    worker id in the start/stop lines (rq:worker:hostname.pid: started…),
+    but per-job lines carry job_id + function only — no worker ID per
+    line. All N workers append to the same logs/worker-YYYYMMDD.log →
+    lines interleave → you cannot tell from a per-job line alone which
+    worker handled it. Solution: the completion hook ([1.3]-B.5.1) writes
+    worker_id (RQ get_current_job().worker_name) to the DB job row
+    alongside status/error_code. No per-worker log files; no custom RQ
+    log format.
+
+    .log vs .txt — convention, not format (both plain text):
+      | .log                          | .txt                            |
+      | machine-generated, runtime    | human-written, documentation    |
+      | operational output (append)   | prose / notes / trackers        |
+      | logrotate, log viewers, ELK   | IDEs, humans, doc readers       |
+      | rotation expected             | no rotation expected            |
+    Our split: tracker writeups + appendiums → .txt; runtime logs → .log.
+    The .log files are fastapi, worker, yt-dlp (emitting-process names;
+    per [0.6] A1 + A2) + the timestamped rq-snapshot log (on-demand).
+
+    Why the service log is named "worker", not "redisqueue": RQ is a
+    library, not a daemon — its log lines come from the worker process.
+    A redisqueue-YYYYMMDD.log and a worker-YYYYMMDD.log would capture the
+    same lines from the same source. And Redis's own server log
+    (redis-server.log, where Redis is configured) is a separate thing,
+    not ours to duplicate into our logs/. Naming rule: every service log
+    names the actual process emitting it — fastapi, worker, yt-dlp.
+    --------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+PART D — CAPACITY, SCALING & FAILURE
+--------------------------------------------------------------------------------
+
+Context (inline): [1.3]-A settled WORKER_COUNT = 10, env override,
+systemd template + helper script; [1.3]-B settled tier cap mechanics
+(atomic INCR, 429 at cap, decrement on completion); [1.3]-C settled FIFO,
+RQ retry disabled, RQ job_timeout = 3660 s, FailedJobRegistry default,
+emitter mapping, RQ CLI visibility, worker log. [1.1]-A.4.1 hard timeout.
+[0.2]-E.2.1 Docker Compose (Kubernetes deferred). Aspects: modularity,
+monetization-readiness, progressive activation. This part settles
+boundary behaviour — full capacity, scaling path, crash recovery.
+
+24. [1.3]-D.1 — Bounded-queue policy
+    Context (inline): the queue is a Redis list — unbounded by default.
+    Per-user cap ([1.3]-B) limits one user's jobs to 2 or 5. But N users
+    × cap = unbounded global queue depth. Question: cap queue depth
+    globally (DoS-guard), or rely on per-user caps + per-IP rate limit
+    ([3.10])?
+    Options:
+      D.1.1  No global queue cap — per-user cap ([1.3]-B) + per-IP rate
+             limit ([3.10]) bound the depth; unbounded queue drains as
+             workers free.
+      D.1.2  Global queue cap — reject enqueue when queue depth >
+             MAX_QUEUE_DEPTH (e.g. 100) → 503.
+      D.1.3  Queue cap + per-user cap both.
+    Recommendation: D.1.1 — no global cap; per-user caps already bound
+    per-user depth; per-IP rate limit ([3.10]) bounds anonymous;
+    commercial scale adds machine-level capacity before queue depth
+    becomes the constraint; D.1.2 is (deferred) if real queue-growth
+    pressure is ever observed.
+    SETTLED: D.1.1.
+
+25. [1.3]-D.2 — Full-capacity behaviour
+    Context (inline): what the user sees when all workers are busy. The
+    job is still accepted (enqueue succeeds; queue holds it) — the user's
+    SSE stream shows queued. Per [1.1]-A.1.1: "12 jobs, 10 workers → 10
+    run, 2 queued; no error, no rejection — unless a bounded-queue policy
+    exists ([3.10])."
+    Options:
+      D.2.1  Accept + queue — enqueue always succeeds; user sees queued;
+             running when a worker picks up; no HTTP error.
+      D.2.2  Reject with 503 at full capacity.
+      D.2.3  Accept but show an ETA estimate.
+    Recommendation: D.2.1 — accept + queue; no error; the user sees
+    queued → running; no ETA estimation (deferred — hard to compute).
+    SETTLED: D.2.1.
+
+26. [1.3]-D.3 — Self-consumption scaling path
+    Context (inline): 10 workers default ([1.3]-A.1.1). When is more
+    needed? When users consistently see queued with idle time = "queue is
+    backing up". Steps: (a) raise WORKER_COUNT in `.env` (same host, re-
+    run helper script); (b) add another machine on the same Redis (T460s
+    + another host — Redis broker shared).
+    Options:
+      D.3.1  (a) WORKER_COUNT env change → helper script → N more workers
+             on T460s; (b) add a second host's workers pointing at the
+             same Redis — horizontal scale.
+      D.3.2  Always 10 workers; no scale path.
+      D.3.3  Move to a bigger host before scaling worker count.
+    Recommendation: D.3.1 — WORKER_COUNT env change (same host) → helper
+    script; multi-host readiness documented (workers on any host point at
+    the same Redis — [1.1]-A.1.1 settled "another machine on the same
+    Redis" as the scale mechanism). No rework — aspect 7 (progressive
+    activation).
+    SETTLED: D.3.1.
+
+27. [1.3]-D.4 — Commercial scaling — config change only
+    Context (inline): commercial server has different specs (more RAM,
+    more cores, dedicated bandwidth, possibly GPU). Worker count on that
+    server is a config value. No code changes; no new mechanism.
+    Options:
+      D.4.1  WORKER_COUNT in the commercial server's `.env` — the sizing
+             heuristic ([1.3]-A.5.1) recalcs for the server's specs;
+             helper script starts N workers; commercial scaling = a `.env`
+             edit.
+      D.4.2  Commercial server needs a new launcher.
+      D.4.3  Commercial adds a different worker pool type.
+    Recommendation: D.4.1 — commercial scaling is a WORKER_COUNT change
+    on the commercial server's `.env`; the sizing heuristic recalcs;
+    helper script; the systemd template launcher stays the same.
+    SETTLED: D.4.1.
+
+28. [1.3]-D.5 — Worker crash-restart
+    Context (inline): a worker process crashes (OOM, Python exception in
+    the worker loop, host hiccup). systemd unit has Restart= directive.
+    The RQ worker must come back and rejoin the pool.
+    Options:
+      D.5.1  systemd Restart=always on rq-worker@.service; RestartSec=5;
+             a crashed worker restarts and rejoins the pool; a job it was
+             running lands in FailedJobRegistry (C.5.1).
+      D.5.2  Restart=on-failure.
+      D.5.3  No restart — operator restarts manually.
+    Recommendation: D.5.1 — Restart=always + RestartSec=5 in the systemd
+    template unit; a crashed worker rejoins the pool automatically; its
+    in-flight job lands in FailedJobRegistry (C.5.1); the pool self-
+    heals; the operator inspects failed jobs via RQ CLI.
+    SETTLED: D.5.1.
+
+29. [1.3]-D.6 — Monitoring & hygiene
+    Context (inline): [1.3]-C.8.1 settled RQ CLI for the operator + DB as
+    the record + rq-dashboard deferred. Queue-depth visibility = rq info;
+    stuck-worker visibility = rq info; failed-job inspection = rq info /
+    FailedJobRegistry. No metrics/dashboard infrastructure at self-
+    consumption. Engineer raised: tee'd snapshot for GPT handover.
+    Options:
+      D.6.1  RQ CLI (rq info, rq stats) for queue depth + worker state;
+             DB queries for job history; no dashboard; no metrics
+             exporter.
+      D.6.2  rq-dashboard web UI.
+      D.6.3  Prometheus/Grafana metrics.
+      D.6.1' (accepted)  RQ CLI + DB queries + snapshot script
+             src/rq-snapshot.sh → logs/rq-snapshot-<YYYYMMDD-HHMMSS>.log,
+             full diagnostic bundle, secrets redacted; on-demand;
+             periodic timer (deferred).
+    Recommendation: D.6.1' — RQ CLI + DB + snapshot script; timestamped
+    full bundle for GPT handover; on-demand; periodic timer deferred.
+    SETTLED: D.6.1'.
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    rq info / rq stats are one-shot snapshots (not streaming) — tee'ing
+    on demand gives a point-in-time capture. Fine for investigation; the
+    operator runs it when a malfunction occurs. A single rq info alone is
+    thin for GPT handover — the full diagnostic picture is multiple
+    sources.
+
+    Two shapes:
+      - plain tee — operator runs `rq info | tee logs/rq-info-YYYYMMDD.log`
+        → minimal; only what was run.
+      - snapshot script — src/rq-snapshot.sh (committed; parity on both
+        machines — [0.1]-A.3.1; src/ helper dir per [0.4]-D.5.1) runs a
+        bundle and tees everything into one file → single file, full
+        context, pastes cleanly into GPT.
+
+    What the snapshot bundles (for GPT handover):
+      - rq info — worker list, queue depth, failed count
+      - rq stats — RQ statistics
+      - systemctl status 'rq-worker@*' — worker unit state
+      - journalctl -u 'rq-worker@*' --since "1h ago" — recent journald
+      - recent DB job rows (failed + running + queued) — small Python/
+        psql query
+      - config values from .env — WORKER_COUNT, RQ_JOB_TIMEOUT_SECONDS,
+        DOWNLOAD_TIMEOUT_SECONDS — secrets redacted
+      - host facts — hostname, uptime, redis PING, disk usage
+      - tails of logs/worker-YYYYMMDD.log + logs/yt-dlp-YYYYMMDD.log
+        (last N lines)
+
+    Naming: logs/rq-snapshot-<YYYYMMDD-HHMMSS>.log — timestamped (multiple
+    snapshots per day distinct; on-demand = not daily-append). .log —
+    operational, machine-generated (the .log/.txt split holds). The
+    YYYYMMDD prefix keeps the [0.6]-D.7.2 date convention visible; the
+    -HHMMSS suffix distinguishes per-invocation snapshots. Not a "service"
+    log — it is a diagnostic snapshot, on-demand; a new pattern
+    (timestamped) rather than the daily-append service-log pattern; lives
+    in logs/ alongside the service logs.
+
+    Periodic timer? — a systemd timer running the snapshot every N
+    minutes would leave an automatic trail. (deferred) — noisy at self-
+    consumption; on-demand is enough; revisit if the operator wants a
+    trail.
+    --------------------------------------------------------------------------
+
+30. [1.3]-D.7 — No cluster today → horizontal-scale-ready
+    Context (inline): [0.2]-E.2.1 settled Docker Compose; Kubernetes
+    (deferred) — revisit only if multi-host needed. At self-consumption
+    scale: single host (T460s) + Redis local. Commercial: may grow to
+    multiple hosts — workers on any host pointing at the same Redis.
+    Options:
+      D.7.1  Single host today (T460s) + Redis local; multi-host path =
+             workers on any host pointing at the same Redis ([1.1]-A.1.1);
+             Kubernetes still (deferred); [0.2]-E.2.1 Compose is the
+             deploy vehicle.
+      D.7.2  Move to Kubernetes early.
+      D.7.3  Never multi-host.
+    Recommendation: D.7.1 — single host today; multi-host = workers on
+    any host on the same Redis (the settled scale mechanism from
+    [1.1]-A.1.1); Kubernetes stays (deferred) at [0.2]-E.2.1; Compose is
+    the deploy vehicle (deployTracker); no rework when scale demands
+    multi-host.
+    SETTLED: D.7.1.
+
+31. [1.3]-D.8 — Interaction with [3.10] rate limiting
+    Context (inline): [0.1] appendium A1 settled anonymous public access
+    "rate-limited per IP". [0.2]-C.10.1 settled Redis-backed rate limiter
+    + DB tier lookup. [1.3]-B.8.1 settled anonymous per-IP rate limit →
+    [3.10]. This part confirms the boundary — [1.3] handles per-user
+    caps; [3.10] handles per-IP rate limiting + submission rate limits +
+    bounded-queue if adopted.
+    Options:
+      D.8.1  Clear boundary — [1.3] = per-user cap mechanics; [3.10] =
+             per-IP rate limits, submission rate limits, bounded-queue if
+             adopted.
+      D.8.2  Merge rate limiting into [1.3].
+    Recommendation: D.8.1 — boundary confirmed; [3.10] owns rate limiting
+    + any bounded-queue policy; [1.3] owns per-user cap + worker pool.
+    SETTLED: D.8.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[1.3] is ALL-NEW for 1vid1ad — VoiceBuddy [1.3] was Inference Interface
+(model service contract). Completely different content. No SAME / ADAPTED
+/ DROPPED inheritance.
+
+NEW — 1vid1ad-specific (31 settled decision points):
+  A.1–A.6   worker pool sizing & configuration
+  B.1–B.8   tier cap enforcement mechanics
+  C.1–C.9   queue behaviour & job lifecycle
+  D.1–D.8   capacity, scaling & failure
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [1.3]): RQ + systemd template launcher ([1.1]-A.1.1); per-user
+caps 2/5 ([0.1]-B.5.1); Redis + RQ ([0.2]-C.7.1); Redis-backed rate
+limiter + DB tier lookup ([0.2]-C.10.1); hard timeout 3600 s
+([1.1]-A.4.1); wrapper-level retry ([1.1]-D.3.1); DownloadResult.status
+([1.1]-A.3.1); per-service logs fastapi/worker/yt-dlp ([0.6]-D.7.2 + A1
++ A2); yt-dlp raw stderr log ([1.1]-D.4.1 + A4); DEVICE switch
+([0.7]-A.6); Y530 GPU-branch testing ([0.3]-B.3.1); pre-resolve simulate
+pass ([1.2]-D.1.1); Docker Compose + Kubernetes deferred ([0.2]-E.2.1);
+canonical parity ([0.2]-A.3.1); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+Note 1 — [1.3] is all-NEW.
+  VoiceBuddy [1.3] was Inference Interface. 1vid1ad [1.3] is parallel
+  download orchestration. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.1], [0.2], [0.6], [0.7], [1.1], [1.2]).
+
+Note 2 — RQ = Redis Queue.
+  A Python job-queue library (pip install rq). Provides Queue, Worker,
+  Job, FailedJobRegistry etc. — no separate daemon; an RQ worker is one
+  OS process started by the library (rq worker). The pool = the set of N
+  rq worker processes all pulling from the same Redis queue. The worker
+  log is named "worker" (not "redisqueue") because the log lines come
+  from the worker process; RQ is a library, not a log-emitting daemon;
+  Redis's own server log is a separate thing.
+
+Note 3 — Service-log naming.
+  Log filenames name the emitting process: fastapi, worker, yt-dlp (per
+  [0.6] appendiums A1 + A2; [1.1] appendium A4). The rename trail: [0.6]-
+  D.7.2 settled api/queue/download → A1 queue→worker → A2 api→fastapi,
+  download→yt-dlp.
+
+Note 4 — Three records of a job — distributed, complementary.
+  worker log = RQ's own lines (operational); yt-dlp log = raw stderr
+  (operational); DB job row = structured status/error_code/error_message/
+  worker_id/metadata/timestamps (durable, queryable, user-facing). Not
+  duplicates — complementary views. The earlier "mess" concern was only
+  about writing the structured status into the log line (which would
+  duplicate the DB). Rule of thumb: a log line is for the operator
+  debugging the process; the DB row is for the system querying the job.
+
+Note 5 — Worker IDs.
+  RQ default: worker IDs in its start/stop lines only (rq:worker:hostname
+  .pid); per-job lines carry job_id + function only — no worker ID per
+  line; all N workers append to the same worker log → lines interleave.
+  Solution: the completion hook ([1.3]-B.5.1) writes worker_id (RQ
+  get_current_job().worker_name) to the DB job row alongside status/
+  error_code. No per-worker log files; no custom RQ log format.
+
+Note 6 — .log vs .txt.
+  Both plain text; the distinction is conventional: .log = machine-
+  generated runtime output (append-only; logrotate, log viewers); .txt =
+  human-written documentation (tracker writeups, appendiums). Our split
+  is correct: trackers → .txt; runtime logs → .log. The rq-snapshot log
+  is timestamped (on-demand diagnostic, not daily-append service log).
+
+Note 7 — Snapshot script (D.6.1').
+  src/rq-snapshot.sh (committed; parity on both machines) → logs/
+  rq-snapshot-<YYYYMMDD-HHMMSS>.log. Full bundle for GPT handover: rq
+  info, rq stats, systemctl status 'rq-worker@*', journalctl -u
+  'rq-worker@*' (1h), recent DB job rows, config values (secrets
+  redacted), host facts, log tails. On-demand; periodic systemd timer
+  (deferred). Single file, full context, pastes cleanly into GPT.
+
+Note 8 — RQ job_timeout vs engine timeout.
+  RQ default 180 s would silently kill every long download (the engine's
+  3600 s never applies). RQ job_timeout = DOWNLOAD_TIMEOUT_SECONDS +
+  RQ_JOB_TIMEOUT_MARGIN_SECONDS (3600 + 60 = 3660 s); the margin covers
+  pre-resolve (~1–2 s) + cleanup; the engine's 3600 s timeout is
+  authoritative; RQ is the safety net.
+
+Note 9 — Single retry layer.
+  RQ-level retry disabled (max_retries=0); only the wrapper-level retry
+  ([1.1]-D.3.1) runs. Double-retry would be 3×3 = 9 attempts and fight
+  the wrapper's backoff. A job that exhausts wrapper retries is final
+  failed.
+
+Note 10 — Atomic cap enforcement.
+  Redis INCR-first, check-≤cap, DECR-on-fail — race-safe; the classic
+  atomic-counter pattern. Active = queued + running (a user at cap has 2
+  or 5 in-flight jobs, not 2 running + more queued). Rapid submission (6
+  noob requests) → first 2 accepted, rest 429 — handled by atomicity, no
+  special case.
+
+Note 11 — Tier cap constants.
+  TIER_CAP_NOOB = 2, TIER_CAP_PREMIUM = 5 in constants.py; tier from DB;
+  cap = lookup by tier. A tier-cap change is a [0.1]-B.5.1 amendment +
+  constant change (appendium evidence per [0.7]-D.6).
+
+Note 12 — Worker count is config class.
+  DEFAULT_WORKER_COUNT = 10 constant in constants.py + WORKER_COUNT in
+  .env (config class per [0.7]); helper script reads .env and starts N
+  systemd template instances; identical on Y530 and T460s (parity); scale
+  = env change, not rework (aspect 7).
+
+Note 13 — GPU-branch workers.
+  Single pool; DEVICE deployment-wide (one .env per machine); Y530 dev
+  sets DEVICE=gpu to test GPU branch; commercial GPU host sets
+  DEVICE=gpu; no separate GPU pool until a mixed-workload need appears.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 1 — Backend: download engine & platform layer. Pipeline stage 1 —
+  orchestration. The orchestration layer sits above the engine ([1.1])
+  and the platform policy ([1.2]); below it the API ([3.1]) and the
+  queue/worker layer ([3.6] job queue handling).
+
+POSITION
+  Phase 1, third subsection. Follows [1.1] (download engine core) and
+  [1.2] (platform abstraction layer); precedes [1.4] (download state &
+  progress reporting), [1.5] (storage/naming/output management).
+
+PREDECESSOR
+  [0.1] objectives (caps 2/5; freemium; hosting trajectory; aspects);
+  [0.2] stack (Redis + RQ; rate limiter; Compose; parity); [0.3] (Y530
+  GPU-branch testing); [0.6] conventions (per-service logs fastapi/
+  worker/yt-dlp); [0.7] config policy (config class; constants);
+  [1.1] engine interface (run_download, DownloadResult, ProgressEvent,
+  timeout 3600 s, wrapper retry, error_code set); [1.2] pre-resolve
+  simulate pass.
+
+SUCCESSOR
+  [1.4] state & progress reporting (SSE payload from the emitter mapping
+  C.7.1; job states queued → running → completed|failed); [1.5] lifecycle
+  (resume, retention, cleanup); [3.1] API (submission endpoint — calls
+  the cap check B.3.1; returns 429 at cap B.4.1); [3.6] job queue
+  handling (enqueue; the RQ mechanics settled here); [3.7] tier
+  enforcement (4K gate; tier lookup B.7.1); [3.10] rate limiting (per-IP
+  anonymous; submission rate limit; bounded-queue if adopted); devTracker
+  (helper script src/start_workers.sh; systemd template
+  rq-worker@.service; snapshot script src/rq-snapshot.sh); deployTracker
+  (Docker Compose; multi-host); dollarTracker (tier caps — monetization
+  axis).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.2] stack; [0.6] conventions;
+                       [0.7] config policy; [1.1] engine interface;
+                       [1.2] platform policy; engineer direction (snapshot
+                       for GPT handover; log naming).
+Processing           : settle the worker pool sizing & configuration; the
+                       tier cap enforcement mechanics; the queue
+                       behaviour & job lifecycle; the capacity, scaling &
+                       failure behaviour.
+Output               : the orchestration layer's complete spec — worker
+                       count + config home + launcher; atomic tier-cap
+                       counter + 429 at cap + completion-hook decrement +
+                       worker_id; FIFO + RQ retry disabled + job_timeout
+                       3660 s + FailedJobRegistry + emitter mapping + RQ
+                       CLI; no global cap + accept-and-queue + config-only
+                       scaling + Restart=always + snapshot script + single
+                       host + boundary with [3.10].
+Software / libraries : Redis; RQ (Redis Queue); systemd (template unit,
+                       Restart=always); Python 3.12.
+Pipeline position    : pipeline stage 1 — orchestration layer above the
+                       engine and the platform policy.
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [1.1] left the worker count, the tier-cap mechanics, the queue lifecycle
+  and the boundary behaviour to [1.3]. Anchors: RQ + systemd template
+  ([1.1]-A.1.1); per-user caps 2/5 ([0.1]-B.5.1); Redis + RQ ([0.2]-
+  C.7.1); rate limiter + DB tier lookup ([0.2]-C.10.1); hard timeout 3600 s
+  ([1.1]-A.4.1); wrapper-level retry ([1.1]-D.3.1); DownloadResult.status
+  ([1.1]-A.3.1); per-service logs fastapi/worker/yt-dlp ([0.6]-D.7.2 + A1
+  + A2); DEVICE switch ([0.7]-A.6); pre-resolve simulate pass ([1.2]-
+  D.1.1); Compose + Kubernetes deferred ([0.2]-E.2.1); aspects ([0.1]
+  A3). Engineer direction during consultation: snapshot for GPT handover;
+  log naming by emitting process (fastapi, worker, yt-dlp).
+
+Suggestions (if any)
+  Part A — worker pool: 10 default identical (A.1.1); config home (A.2.1);
+    1 job per worker (A.3.1); single pool, DEVICE deployment-wide (A.4.1);
+    sizing heuristic (A.5.1); helper script reads WORKER_COUNT (A.6.1).
+  Part B — tier caps: Redis counter (B.1.1); active = queued + running
+    (B.2.1); atomic INCR (B.3.1); 429 + JSON (B.4.1); completion hook
+    decrement + worker_id to DB (B.5.1); atomic handles rapid (B.6.1);
+    cap constants (B.7.1); anonymous out of scope (B.8.1).
+  Part C — queue lifecycle: single FIFO (C.1.1); immediate enqueue
+    (C.2.1); RQ retry disabled (C.3.1); job_timeout 3660 s (C.4.1);
+    FailedJobRegistry no auto-requeue (C.5.1); FailedJobRegistry + DB
+    (C.6.1); emitter mapping (C.7.1); RQ CLI (C.8.1); worker log = RQ's
+    own lines + DB structured + yt-dlp log raw stderr (C.9.1).
+  Part D — capacity/scaling: no global cap (D.1.1); accept + queue
+    (D.2.1); self-consumption scaling (D.3.1); commercial scaling
+    (D.4.1); Restart=always + RestartSec=5 (D.5.1); snapshot script
+    (D.6.1'); single host + multi-host ready (D.7.1); boundary with
+    [3.10] (D.8.1).
+
+Recommendation
+  Adopt the chosen items. Worker count 10 config-driven via .env, started
+  by a helper script over the systemd template; tier caps enforced
+  atomically in Redis (INCR-first), 429 at cap with structured JSON,
+  decremented by the RQ completion hook which also writes worker_id to
+  the DB; single FIFO queue, RQ retry disabled (wrapper retry only),
+  RQ job_timeout 3660 s (engine's 3600 s authoritative), FailedJobRegistry
+  no auto-requeue, emitter mapping FastAPI→queued / worker→running+
+  terminal, RQ CLI for the operator, worker log = RQ's own lines with the
+  structured record in the DB and raw stderr in the yt-dlp log; no global
+  queue cap, accept-and-queue at full capacity, config-only scaling,
+  systemd Restart=always, snapshot script for GPT handover, single host
+  today with multi-host readiness, boundary with [3.10].
+
+Decision + reason
+  ADOPTED — engineer confirmed Parts A–D after partwise consultation.
+  Settled content (cited by handle):
+    [1.3]-A.1  A.1.1   WORKER_COUNT = 10 default; identical on Y530 and
+                        T460s; env override
+    [1.3]-A.2  A.2.1   DEFAULT_WORKER_COUNT = 10 constant + WORKER_COUNT
+                        in .env (config class); launcher reads .env
+    [1.3]-A.3  A.3.1   1 job per worker (RQ default fork model)
+    [1.3]-A.4  A.4.1   single pool; DEVICE deployment-wide
+    [1.3]-A.5  A.5.1   sizing heuristic; MB_PER_WORKER ≈ 50;
+                        MBPS_PER_DOWNLOAD ≈ 5–10
+    [1.3]-A.6  A.6.1   src/start_workers.sh reads WORKER_COUNT; systemctl
+                        start rq-worker@{1..N}; systemd template kept
+    [1.3]-B.1  B.1.1   Redis counter user:{user_id}:active_jobs source of
+                        truth; DB job record for history/audit
+    [1.3]-B.2  B.2.1   active = queued + running
+    [1.3]-B.3  B.3.1   atomic INCR check-and-increment at FastAPI before
+                        enqueue
+    [1.3]-B.4  B.4.1   HTTP 429 + JSON {error_code: "tier_cap_reached",
+                        limit, active, tier}
+    [1.3]-B.5  B.5.1   RQ completion hook decrements + writes worker_id
+                        to DB job row; periodic reconciliation (deferred)
+    [1.3]-B.6  B.6.1   atomic INCR handles rapid submission; submission
+                        rate limit (deferred) → [3.10]
+    [1.3]-B.7  B.7.1   TIER_CAP_NOOB = 2, TIER_CAP_PREMIUM = 5 constants;
+                        tier from DB
+    [1.3]-B.8  B.8.1   anonymous per-IP rate limit out of scope → [3.10]
+    [1.3]-C.1  C.1.1   single FIFO queue; no priority
+    [1.3]-C.2  C.2.1   immediate enqueue only; no scheduling
+    [1.3]-C.3  C.3.1   RQ-level retry disabled; wrapper-level retry only
+    [1.3]-C.4  C.4.1   RQ job_timeout = 3660 s (3600 + 60 margin);
+                        engine's 3600 s authoritative
+    [1.3]-C.5  C.5.1   work-horse death → FailedJobRegistry; no auto-
+                        requeue; logged
+    [1.3]-C.6  C.6.1   FailedJobRegistry default (1 yr TTL); DB job row
+                        durable record
+    [1.3]-C.7  C.7.1   FastAPI emits queued; worker emits running +
+                        terminal
+    [1.3]-C.8  C.8.1   RQ CLI for operator; no dashboard
+    [1.3]-C.9  C.9.1   worker log = RQ's own lines; structured status in
+                        DB; raw stderr in yt-dlp log
+    [1.3]-D.1  D.1.1   no global queue cap; per-user caps + per-IP rate
+                        limit ([3.10]) bound depth
+    [1.3]-D.2  D.2.1   accept + queue at full capacity; no ETA
+                        estimation (deferred)
+    [1.3]-D.3  D.3.1   self-consumption scaling = WORKER_COUNT env
+                        change; multi-host = same Redis
+    [1.3]-D.4  D.4.1   commercial scaling = .env change; sizing heuristic
+                        recalcs
+    [1.3]-D.5  D.5.1   systemd Restart=always + RestartSec=5; crashed
+                        worker rejoins; in-flight job → FailedJobRegistry
+    [1.3]-D.6  D.6.1'  RQ CLI + DB + snapshot script src/rq-snapshot.sh →
+                        logs/rq-snapshot-<YYYYMMDD-HHMMSS>.log; full
+                        bundle; secrets redacted; on-demand; timer
+                        (deferred)
+    [1.3]-D.7  D.7.1   single host today; multi-host = same Redis;
+                        Kubernetes deferred; Compose deploy vehicle
+    [1.3]-D.8  D.8.1   boundary: [1.3] per-user cap; [3.10] rate limits
+  Reason: filters — commercial-ready at foundation; modularity; race-
+  safety; honest failure; reproducibility; progressive activation.
+
+Contribution to pipeline
+  Pipeline stage 1 — orchestration layer above the engine ([1.1]) and the
+  platform policy ([1.2]). Index: worker pool; tier cap check at
+  submission; queue lifecycle; capacity/scaling/failure.
+
+Expected output
+  The orchestration layer's complete spec — worker count + config home +
+  launcher; atomic tier-cap counter + 429 at cap + completion-hook
+  decrement + worker_id; FIFO + RQ retry disabled + job_timeout 3660 s +
+  FailedJobRegistry + emitter mapping + RQ CLI; no global cap + accept-
+  and-queue + config-only scaling + Restart=always + snapshot script +
+  single host + boundary with [3.10]. Ties to project goals (freemium
+  tiering; multi-user; commercial scaling) and portfolio value (clean
+  orchestration; race-safe caps; honest failure; diagnostic snapshot).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Worker pool sizing & configuration
+  A.1.1  WORKER_COUNT = 10 default; identical on Y530 and T460s (parity);
+         env var overrides
+  A.2.1  DEFAULT_WORKER_COUNT = 10 constant in constants.py; WORKER_COUNT
+         in .env (config class per [0.7]); launcher reads .env
+  A.3.1  1 job per worker (RQ default fork model)
+  A.4.1  single pool; DEVICE deployment-wide (one .env per machine);
+         Y530 dev sets DEVICE=gpu to test GPU branch; commercial GPU host
+         sets DEVICE=gpu
+  A.5.1  sizing heuristic: WORKER_COUNT ≤ min(RAM_budget / MB_PER_WORKER,
+         CPU_CORES, BANDWIDTH_budget / MBPS_PER_DOWNLOAD);
+         MB_PER_WORKER ≈ 50; MBPS_PER_DOWNLOAD ≈ 5–10; constants;
+         commercial sizing recalcs
+  A.6.1  src/start_workers.sh reads WORKER_COUNT from .env, runs
+         `systemctl start rq-worker@{1..N}`; committed (parity via
+         GitHub); count change = edit .env + re-run script; systemd
+         template kept ([1.1]-A.1.1)
+
+Part B — Tier cap enforcement mechanics
+  B.1.1  Redis counter `user:{user_id}:active_jobs` as source of truth;
+         DB job record for history/audit (read-only for cap check)
+  B.2.1  active = queued + running; user at cap = 2 or 5 in-flight jobs
+  B.3.1  atomic check-and-increment at FastAPI before enqueue:
+         `if redis.incr(user_active) <= cap: enqueue; else:
+         redis.decr(user_active); reject`
+  B.4.1  HTTP 429 + JSON {error_code: "tier_cap_reached", limit: N,
+         active: M, tier: "noob" | "premium"}; friendly message "you have
+         N active downloads (your limit); wait for one to finish or
+         upgrade"
+  B.5.1  RQ on-completion / on-failure hook decrements the Redis counter;
+         timeout/cancel land here too (DownloadResult.status covers all
+         four); same hook writes worker_id (RQ
+         get_current_job().worker_name) to the DB job row; periodic
+         reconciliation (deferred)
+  B.6.1  atomic INCR handles rapid submission — first cap-worth accepted,
+         rest 429; submission rate limit (deferred) → [3.10]
+  B.7.1  TIER_CAP_NOOB = 2, TIER_CAP_PREMIUM = 5 constants in
+         constants.py; tier from DB; cap = lookup by tier
+  B.8.1  anonymous per-IP rate limit out of scope → [3.10]; anonymous
+         path doesn't hit the counter (no user_id)
+
+Part C — Queue behaviour & job lifecycle
+  C.1.1  single FIFO queue; no priority; tier affects cap only
+  C.2.1  immediate enqueue only; no scheduling
+  C.3.1  RQ-level retry disabled (max_retries=0); only the wrapper-level
+         retry ([1.1]-D.3.1); job that exhausts wrapper retries is final
+         failed
+  C.4.1  RQ job_timeout = DOWNLOAD_TIMEOUT_SECONDS +
+         RQ_JOB_TIMEOUT_MARGIN_SECONDS (3600 + 60 = 3660 s); engine's
+         3600 s timeout authoritative; margin covers pre-resolve +
+         cleanup
+  C.5.1  work-horse death → FailedJobRegistry; no auto-requeue; logged
+         (logs/worker-YYYYMMDD.log); user's SSE gets a failure event;
+         operator retries manually
+  C.6.1  RQ FailedJobRegistry default (1 yr TTL) as operator trail; DB
+         job row (status + error_code + error_message + worker_id) as
+         durable user-facing record; no custom dead-letter; operator
+         inspects via RQ CLI
+  C.7.1  FastAPI emits queued at enqueue; worker emits running at start +
+         terminal states (completed/failed/cancelled/timeout); SSE
+         payload shape → [1.4]
+  C.8.1  RQ CLI (rq info, rq stats) for operator; no dashboard; DB
+         queries for user-facing history; rq-dashboard (deferred)
+  C.9.1  RQ's own lines → logs/worker-YYYYMMDD.log; structured status in
+         the DB job row; raw stderr → logs/yt-dlp-YYYYMMDD.log
+         ([1.1]-D.4.1 + A4); per [0.6]-D.7.2 + A1 + A2
+
+Part D — Capacity, scaling & failure
+  D.1.1  no global queue cap; per-user caps + per-IP rate limit ([3.10])
+         bound depth; global cap (deferred)
+  D.2.1  accept + queue at full capacity; user sees queued → running; no
+         ETA estimation (deferred)
+  D.3.1  self-consumption scaling: WORKER_COUNT env change → helper
+         script; multi-host = workers on the same Redis; no rework
+  D.4.1  commercial scaling: WORKER_COUNT in commercial server's .env;
+         sizing heuristic recalcs; same launcher
+  D.5.1  systemd Restart=always + RestartSec=5 on rq-worker@.service;
+         crashed worker rejoins; in-flight job → FailedJobRegistry; pool
+         self-heals
+  D.6.1' RQ CLI + DB queries + snapshot script src/rq-snapshot.sh →
+         logs/rq-snapshot-<YYYYMMDD-HHMMSS>.log; bundle: rq info, rq
+         stats, systemctl status 'rq-worker@*', journalctl -u
+         'rq-worker@*' (1h), recent DB job rows, config values (secrets
+         redacted), host facts, log tails; on-demand; periodic timer
+         (deferred)
+  D.7.1  single host today (T460s) + Redis local; multi-host = workers on
+         any host on the same Redis; Kubernetes stays (deferred);
+         Compose is the deploy vehicle
+  D.8.1  boundary: [1.3] = per-user cap mechanics; [3.10] = per-IP rate
+         limits, submission rate limits, bounded queue if adopted
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - DEFAULT_WORKER_COUNT = 10
+  - WORKER_COUNT — config (.env override; config class)
+  - MB_PER_WORKER ≈ 50
+  - MBPS_PER_DOWNLOAD ≈ 5–10
+  - TIER_CAP_NOOB = 2
+  - TIER_CAP_PREMIUM = 5
+  - RQ_JOB_TIMEOUT_MARGIN_SECONDS = 60
+  - RQ_JOB_TIMEOUT = DOWNLOAD_TIMEOUT_SECONDS + margin = 3660
+  - RQ_WORKER_RESTART_SEC = 5
+  - rq-snapshot timestamp format YYYYMMDD-HHMMSS
+  - ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES — + tier_cap_reached entry
+    (API-level; [1.1]-D.2.1 pattern)
+
+The three records of a job (complementary, not duplicates)
+  logs/worker-YYYYMMDD.log   — RQ's own lines (pickup, done/failed,
+                               exception class; worker IDs in start/stop
+                               lines)
+  logs/yt-dlp-YYYYMMDD.log   — yt-dlp raw stderr
+  DB job row                 — structured: status, error_code,
+                               error_message, worker_id, output_path,
+                               metadata, started_at, finished_at,
+                               elapsed_seconds (DURABLE, queryable,
+                               user-facing)
+
+Cross-references / amendments
+  - [0.6] appendium A1 — queue → worker — applied
+  - [0.6] appendium A2 — api → fastapi, download → yt-dlp — applied
+  - [1.1] appendium A4 — log path logs/yt-dlp-YYYYMMDD.log — applied
+  - worker_id in DB job row — [1.3]-B.5.1 completion hook — recorded
+    here
+  - RQ job_timeout alignment — engine's 3600 s authoritative ([1.1]-A.4.1)
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - Submission rate limit (B.6.2) → [3.10]
+  - Bounded-queue policy (D.1.2) → (deferred)
+  - ETA estimation (D.2.3) → (deferred)
+  - rq-dashboard / Prometheus (D.6.2/3) → (deferred) to commercial
+  - Periodic snapshot timer → (deferred)
+  - Anonymous per-IP rate limit → [3.10]
+  - 4K gating before enqueue → [3.7]
+  - Helper script src/start_workers.sh + systemd template
+    rq-worker@.service files → devTracker (design settled here; files
+    land there)
+  - Snapshot script src/rq-snapshot.sh → devTracker
+  - SSE payload shape → [1.4]
+  - Worker-pool interplay with pre-resolve simulate pass ([1.2]-D.1.1 —
+    ~1–2 s per job before the download) — noted; worker slot occupied
+    during pre-resolve; no separate decision
+  - Submission endpoint 429 response shape (B.4.1) → [3.1] API contract
+  - Tier lookup mechanics (DB) → [3.4]/[3.7]
+
+================================================================================
+END OF designTracker-1.3 WRITEUP
+================================================================================

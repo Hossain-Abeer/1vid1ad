@@ -1,5 +1,5 @@
 ================================================================================
-1vid1ad — designTracker v1.1
+1vid1ad — designTracker v1.2
 ================================================================================
 
 CHANGES APPLIED
@@ -16,6 +16,14 @@ CHANGES APPLIED
          Companion .txt writeups to be filled per subsection as we reach
          each. Phase structure (Part B, Phases 1-5) provisional; amendable
          via appendium.
+
+- v1.2 : Phase 5 (Hosting & Infrastructure Design) removed from
+         designTracker — content is deployTracker's domain (deployment +
+         hosting & infrastructure + Dockerisation) and dollarTracker's
+         (commercial-phase "more"). Hosting-trajectory decision remains
+         at [0.1]-C.8.1; commercialisation trigger at [0.1]-A.4.1.
+         designTracker Phases end at 4 (pipeline design). Replaced with
+         a pointer block.
 
 - v1.1 : PART A ruleset updates —
            (R1) §6 step 2: "confirm/amend/reject" → "confirm / reject /
@@ -575,6 +583,14 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
     Why   : Consistent readability, tooling, and review.
     How   : TBD — settled at 0.6.
     Where : meta-conventions.
+      Appendium A1: D.7.2 service list — `queue` renamed to `worker` (RQ
+                  worker output; Redis log not duplicated); worker IDs via
+                  DB job row (completion hook), not per-line. See [0.6]
+                  writeup, appendium A1.
+      Appendium A2: D.7.2 service list — `api` → `fastapi`, `download` →
+                    `yt-dlp` (log filenames name the emitting component).
+                    Services now: fastapi, worker, yt-dlp. See [0.6] writeup,
+                    appendium A2.
 
 [x] 0.7  CONSTANTS & CONFIG POLICY
     What  : Centralization of constants; no magic numbers; amendment evidence.
@@ -602,6 +618,9 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
     Where : pipeline stage 1 — download core.
       Appendium A3: error_code set extended with `platform_unsupported`
                   ([1.2]-D.5.1). See [1.1] writeup, appendium A3.
+    Appendium A4: D.4.1 log path — logs/download-YYYYMMDD.log →
+                  logs/yt-dlp-YYYYMMDD.log ([0.6] appendium A2 rename).
+                  See [1.1] writeup, appendium A4.
 
 [ ] 1.2  PLATFORM ABSTRACTION LAYER
     What  : Decide the adapter interface enabling later platforms beyond
@@ -784,38 +803,25 @@ PHASE 4 — FRONTEND  (provisional; amendable)
 
 
 ================================================================================
-PHASE 5 — HOSTING & INFRASTRUCTURE DESIGN  (provisional; amendable)
+HOSTING & INFRASTRUCTURE → deployTracker (+ dollarTracker "more")
 ================================================================================
 
-[ ] 5.1  HOSTING TOPOLOGY
-    What  : Decide the trajectory — internal-network self-host → self-owned
-            real-IP server / paid host → native app path.
-    Why   : Objectives — self-consumption first, commercialize if satisfied.
-    How   : TBD — settled at 5.1.
-    Where : infrastructure layer — hosting.
+Hosting & infrastructure decisions are deployTracker's domain — hosting
+topology, server spec & provisioning, network exposure, native app path
+— plus Dockerisation ([0.2]-A.4.2: Docker at deployment only, per the
+[0.2] appendium A1 collapse). The commercial-phase "more" (commercial
+server provisioning, paid-host plan, native app distribution) is
+dollarTracker's.
 
-[ ] 5.2  SERVER SPECIFICATION & PROVISIONING APPROACH
-    What  : Decide server hardware spec (buy / build) or paid-host plan,
-            and the provisioning path.
-    Why   : Learning goal — build & admin own servers; also commercial
-            readiness.
-    How   : TBD — settled at 5.2.
-    Where : infrastructure layer — server.
+Anchor: [0.1]-C.8.1 hosting trajectory — internal-network self-host →
+self-owned real-IP server or paid host → native app if growth.
+Commercialisation trigger: [0.1]-A.4.1 (self-use first; commercialise on
+engineer's judgment).
 
-[ ] 5.3  NETWORK EXPOSURE & REAL-IP SETUP
-    What  : Decide real-IP, dedicated bandwidth, firewall, DNS/domain
-            approach.
-    Why   : External access is required for commercial release.
-    How   : TBD — settled at 5.3.
-    Where : infrastructure layer — network.
+See 1vid1ad-gpt-roadmap-deployTracker.txt when generated.
 
-[ ] 5.4  NATIVE APP PATH
-    What  : Decide cross-platform native app approach and when it
-            activates (if growth/profit triggers it).
-    Why   : Objective — native app possible if growth when released
-            commercially.
-    How   : TBD — settled at 5.4.
-    Where : infrastructure layer — distribution channel (future).
+designTracker Phases end at 4 (pipeline design — download engine &
+platform layer, media processing, WebApp logic, frontend).
 
 
 ================================================================================
