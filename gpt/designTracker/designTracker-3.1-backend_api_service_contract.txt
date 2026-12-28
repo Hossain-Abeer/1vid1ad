@@ -1470,3 +1470,51 @@ CHANGES
 ================================================================================
 END APPENDIUM A3
 ================================================================================
+
+================================================================================
+APPENDIUM A4 — amends [3.1]
+================================================================================
+Appended : 2026-12-28
+Amends   : [3.1] — Backend API & service contract (A.3.1 error envelope)
+Reason   : [3.9] settled the Stripe billing mechanics. The API-level
+           error_code set gains billing_unavailable (503) from [3.9]-
+           D.3.1 and billing_not_configured (400) from [3.9]-A.5.1.
+
+CHANGES
+
+  A4.1  A.3.1 — API-level error_code set extended
+        Was : the API-level set included tier_cap_reached;
+              quota_exceeded; rate_limited; service_unavailable;
+              quality_requires_premium; quality_unavailable;
+              ad_required; job_not_completed; not_found; auth
+              errors; Turnstile errors; validation_error (normalised
+              422).
+        Now : the API-level set is extended with:
+                billing_unavailable — 503 Service Unavailable; from
+                  [3.9]-D.3.1; body {error_code: "billing_unavailable",
+                  error_message: "billing is temporarily unavailable —
+                  try again"}; the Stripe API failure on the checkout/
+                  portal endpoints
+                billing_not_configured — 400 Bad Request; from [3.9]-
+                  A.5.1; body {error_code: "billing_not_configured",
+                  error_message: "no billing account — subscribe
+                  first"}; the portal-session call when the user has
+                  no stripe_customer_id
+              Envelope shape unchanged: {error_code, error_message,
+              …per-code extras}.
+              The job-terminal error_code set ([1.1]-D.2.1 +
+              appendiums) is unaffected — these are API-level.
+              Note: Stripe-side validation errors → 500 (logged;
+              config issue — [3.9]-D.3.1); 500 is not a new code —
+              the generic server-error path.
+
+  A4.2  Constants — ERROR_USER_MESSAGES gets the two new entries
+        ([3.9]-A.5.1 / D.3.1; in constants.py per [0.7]).
+
+  A4.3  Boundary note — the API-level error_code set and the job-
+        terminal error_code set remain distinct categories. No
+        merging.
+
+================================================================================
+END APPENDIUM A4
+================================================================================

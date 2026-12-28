@@ -1,0 +1,1293 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.9] SUBSCRIPTION & BILLING
+================================================================================
+File     : designTracker-3.9-subscription_billing.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.9]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The Stripe integration mechanics — the subscription/billing mechanism
+  that turns the premium tier on and off: the Stripe object storage and
+  integration model (Part A), the webhook handling — signature, dedupe,
+  dispatch, the tier update (Part B), entitlement and lifecycle —
+  tier mapping, grace, cancellation, account deletion, the billing-
+  records mechanism (Part C), and config, errors, the client tier
+  refresh, and the dollarTracker boundary (Part D). Mechanism only —
+  pricing, account setup, tax, refunds, revenue are dollar's.
+
+SCOPE
+  Includes: Stripe object storage (stripe_customer_id;
+  subscription_id; subscription_status columns on the user row);
+  subscription status → tier mapping (active + trialing + past_due →
+  premium; others → noob); config (STRIPE_PRICE_ID;
+  BILLING_RETURN_BASE_URL; the fixed success/cancel paths); customer
+  lazy-creation at first checkout; the portal-without-customer error;
+  services/billing/ module structure; the webhook event set
+  (customer.subscription.created | updated | deleted); signature
+  verification; event dedupe (stripe_events table); tier update
+  mechanics; order of operations; webhook response codes; entitlement
+  confirm (fresh read, no invalidation); payment-failure grace (past_due
+  → premium; Stripe's retry schedule); cancel_at_period_end semantics;
+  account deletion while subscribed (immediate Stripe cancel);
+  billing-records mechanism; config keys confirm; webhook auth confirm;
+  checkout/portal error shapes; client-side tier refresh; boundary with
+  dollarTracker.
+  Explicitly excludes: pricing decisions ([0.1]-B.3.1 — $5/mo; dollar
+  may amend); Stripe account setup; live keys; tax; refunds; revenue
+  reporting (dollarTracker); ToS / privacy content (dollarTracker /
+  commercial); the tier-check logic ([3.7] settled); the ad gate
+  ([3.8] settled); the POST /jobs pipeline ([3.6] settled); the API-
+  level error envelope shape ([3.1]-A.3.1 settled — [3.9] adds codes);
+  the Idempotency-Key server handler pattern ([3.6]-A.2.1 settled —
+  [3.9] reuses); the client-side billing UI ([4.6]); the client query
+  keys ([3.5] settled); rate limiting ([3.10]); deployment
+  (deployTracker).
+
+QUESTION
+  How does the Stripe integration work — what Stripe objects are stored
+  and how; which webhook events are handled and how are they verified,
+  deduped, and processed; what are the entitlement and lifecycle
+  semantics — status → tier, payment-failure grace, cancellation,
+  account deletion, billing records; and what are the config keys,
+  error shapes, client-refresh note, and the dollarTracker boundary?
+
+SETTLED FORM
+  Part A — three columns on the user row (stripe_customer_id varchar
+  nullable unique; subscription_id varchar nullable unique;
+  subscription_status varchar nullable); status → tier mapping —
+  active + trialing + past_due → premium; others → noob; config
+  STRIPE_PRICE_ID + BILLING_RETURN_BASE_URL (success = <base>/profile?
+  billing=success; cancel = <base>/profile?billing=cancel); customer
+  lazy-created on first checkout-session call (metadata user_id);
+  portal with no customer → 400 billing_not_configured;
+  services/billing/ per-concern modules — checkout.py, portal.py,
+  webhook.py, subscription.py (status → tier pure function).
+  Part B — three events (customer.subscription.created | updated |
+  deleted); signature verification via construct_event; invalid → 400;
+  dedupe via stripe_events table (event_id PK, event_type, processed_at);
+  lookup by stripe_customer_id → derive tier from status → write tier
+  + subscription_id + subscription_status atomically; order: verify →
+  parse → dedupe check → process → insert stripe_events → 200; failure
+  → 500 (retry); signature fail → 400.
+  Part C — webhook writes the fields; the API reads tier fresh per
+  request (no cache, no hook, no invalidation); past_due → premium —
+  Stripe's retry schedule is the grace; retries exhausted → deleted →
+  noob; subscription_status exposed to the UI for a payment-failed
+  prompt; cancel_at_period_end → tier unchanged until deleted;
+  account deletion cancels the Stripe subscription immediately (Stripe
+  failure → 500, don't delete); billing records — Stripe is the source
+  of truth; locally the three columns + stripe_events; no invoice
+  mirror table.
+  Part D — config keys: secrets STRIPE_API_KEY + STRIPE_WEBHOOK_SECRET;
+  config STRIPE_PRICE_ID + BILLING_RETURN_BASE_URL; webhook auth —
+  Stripe-Signature + STRIPE_WEBHOOK_SECRET; no session cookie; Stripe
+  API failure → 503 billing_unavailable; Stripe validation error → 500
+  (logged); portal no customer → 400 billing_not_configured; the client
+  invalidates ['users','me'] on return from Stripe; GET /users/me
+  response gains subscription_status; boundary — [3.9] = mechanism;
+  dollar = pricing / account setup / live keys / tax / refunds /
+  revenue / ToS / coupons / portal config.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.1]-B.3.1 settled the premium tier ($5/mo; two-tier freemium);
+  [0.1]-B.6.1 settled lean premium v1; [0.1]-D.6.1 scheduled the
+  billing-records mechanism to Phase 3 (billing); [0.2]-C.9.1 settled
+  Stripe (Checkout + Customer Portal + subscriptions); [0.2]-C.3.1
+  PostgreSQL 16; [0.2]-C.4.1 SQLAlchemy 2 + Alembic; [0.4]-E.3.1 3.9 →
+  services/billing/; [0.7]-B.5.1 SecretStr; fail-fast; [0.7] inventory
+  STRIPE_API_KEY + STRIPE_WEBHOOK_SECRET (secret class); [1.5]-C.4.1
+  hard delete on account deletion — the subscription gap; [1.3]-B.7.1
+  tier from DB; [3.1]-A.3.1 + appendiums A1–A3 the API-level error
+  envelope + set; [3.1]-A.4.1 FastAPI defaults; [3.1]-A.6.1 the
+  Idempotency-Key pattern — "billing will need it"; [3.1]-B.8.1 settled
+  the three billing endpoints + webhook signature auth; [3.1]-B.7.1 +
+  [3.4]-A.3.1 GET /users/me (tier in the response); [3.2]-B.4.1 client
+  Idempotency-Key; [3.4]-A.1.1 the user row column set; [3.4]-B.3.1 no
+  tier-change hook; [3.5]-A.3.1 query keys — ['users','me'];
+  [3.5]-B.1.1 /users/me query is the auth source of truth; [3.6]-A.2.1
+  the Idempotency-Key server handler pattern; [3.7]-A.3.1 tier read per
+  request — fresh; [3.7]-D.4.1 "[3.9] webhook writes the tier field; no
+  cache, no hook, no invalidation"; [3.7]-C.4.1 the 429 extras carry
+  the tier; [3.8]-C.3.1 premium skips the ad check (tier is the input).
+  [3.9] settles the Stripe integration — the checkout/portal flow, the
+  webhook, the entitlement, the lifecycle, the config/errors, the client
+  refresh, the boundary.
+
+OBJECTIVE TIE
+  [0.1]-B.3.1   premium $5/mo → the subscription mechanism
+  [0.1]-B.6.1   lean premium v1 → tier = premium → 4K + 5 parallel +
+                no ads — the entitlement
+  [0.1]-D.6.1   billing-records mechanism → C.5.1 (Stripe is the source
+                of truth; locally the three columns + stripe_events)
+  [0.1] A3      aspects — see WHERE
+  [0.2]-C.9.1   Stripe — Checkout + Customer Portal + subscriptions →
+                A (integration) + B (webhook)
+  [0.4]-E.3.1   3.9 → services/billing/ → A.6.1 (per-concern modules)
+  [0.7]-B.5.1   SecretStr; fail-fast → D.1.1 (STRIPE_API_KEY +
+                STRIPE_WEBHOOK_SECRET as secrets)
+  [0.7] inventory STRIPE_API_KEY + STRIPE_WEBHOOK_SECRET → D.1.1
+  [1.5]-C.4.1   hard delete on account deletion → C.4.1 (cancel the
+                subscription first)
+  [3.1]-A.3.1   error envelope → D.3.1 (billing_unavailable;
+                billing_not_configured) + appendium to [3.1]-A.3.1
+  [3.1]-A.4.1   FastAPI defaults → D.3.1 (503; 500; 400)
+  [3.1]-A.6.1   Idempotency-Key "billing will need it" → B.3.1 (event
+                dedupe — the billing equivalent)
+  [3.1]-B.8.1   three billing endpoints; webhook signature auth →
+                A.3.1 (checkout-session; portal-session); B.2.1
+                (webhook signature); D.2.1 (confirm)
+  [3.1]-B.7.1   GET /users/me → D.4.1 (subscription_status added)
+  [3.4]-A.1.1   the user row column set → A.1.1 (three Stripe columns)
+  [3.4]-A.3.1   GET /users/me response shape → D.4.1 (+
+                subscription_status)
+  [3.4]-B.3.1   no tier-change hook → C.1.1 (confirm; fresh read)
+  [3.5]-A.3.1   query keys ['users','me'] → D.4.1 (invalidate on
+                return from Stripe)
+  [3.5]-B.1.1   /users/me query is the auth source of truth → D.4.1
+  [3.6]-A.2.1   the Idempotency-Key server handler pattern → B.3.1
+                (event dedupe — the same idea; a separate table)
+  [3.7]-A.3.1   tier read per request — fresh → C.1.1 (confirm)
+  [3.7]-D.4.1   "[3.9] webhook writes the tier field" → B.4.1 (the
+                tier update mechanics)
+  [3.8]-C.3.1   premium skips the ad check → C.1.1 (the entitlement
+                drives the ad-free behaviour)
+
+IF UNDECIDED
+  The Stripe integration would be improvised at devTracker — where the
+  customer_id is stored; what the webhook events are; the signature
+  verification; the dedupe; the tier update; the grace; the
+  cancellation; the account-deletion subscription handling. The
+  [3.7]-D.4.1 slot ("[3.9] webhook writes the tier field") would have
+  no filler. The [3.1]-B.8.1's three billing endpoints would call
+  Stripe with no settled object model. The [0.1]-D.6.1 billing-records
+  mechanism would be an empty promise. A user's account deletion while
+  subscribed would continue billing — a real harm. A webhook retry
+  would double-process. A past_due would either revoke access
+  mid-grace or never revoke.
+
+FILTERS
+  F1  commercial-ready at foundation — the revenue path is real;
+      checkout → subscription → webhook → tier → gates
+  F2  modularity ([0.1] A3) — services/billing/ per-concern modules;
+      the subscription status → tier derivation is a pure function
+  F3  consistency with [0.2]-C.9.1 (Stripe); [3.1]-B.8.1 (the three
+      endpoints; webhook signature auth); [3.7]-D.4.1 (the tier field
+      write); [3.7]-A.3.1 (fresh read); [3.4]-A.1.1 (the row columns);
+      [3.5]-A.3.1 (the query key); [1.5]-C.4.1 (account deletion)
+  F4  honesty — the webhook is the entitlement sync point; Stripe is
+      the source of truth; the past_due grace is Stripe's schedule
+  F5  local-first — the only cloud dependency is Stripe
+      (user-triggered billing — aspect 5's user-triggered allowance)
+  F6  reproducibility — the dedupe is deterministic (event_id PK);
+      the status → tier mapping is a pure function
+  F7  progressive activation — test mode at self-consumption; live
+      keys at commercial; a new tier = a new price + the tier field
+  F8  VoiceBuddy comparison — [3.9] is all-NEW; VoiceBuddy [3.9] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [3.9] fills the billing slot
+[3.7]-D.4.1 confirmed ("[3.9] webhook writes the tier field") and the
+[3.1]-B.8.1 endpoint mechanics ([3.1]-B.8.1: "[3.9] owns mechanics").
+It sits above [3.7] (tier enforcement) and [3.8] (ad gate); below
+[3.10] rate limiting; above Phase 4 [4.6] billing UI. Anchors: [0.1]-
+B.3.1/B.6.1/D.6.1; [0.2]-C.9.1/C.3.1/C.4.1; [0.4]-E.3.1; [0.7]-B.5.1
++ inventory; [1.5]-C.4.1; [3.1]-A.3.1/A.4.1/A.6.1/B.7.1/B.8.1;
+[3.1] appendiums A1–A3; [3.2]-B.4.1; [3.4]-A.1.1/A.3.1/B.3.1; [3.5]-
+A.3.1/B.1.1; [3.6]-A.2.1; [3.7]-A.3.1/D.4.1; [3.8]-C.3.1. VoiceBuddy
+[3.9] was different content — [3.9] is all-NEW; no inheritance. Each
+part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — STRIPE INTEGRATION MODEL & STORAGE
+--------------------------------------------------------------------------------
+
+1. [3.9]-A.1 — Stripe object storage on the user row
+
+  Teaching: [3.4]-A.1.1 settled the user row column set (email;
+  email_verified; password_hash; google_id; github_id; cookies_blob;
+  tier; parallel_downloads; default_quality; timestamps) — no Stripe
+  columns. The webhook needs a way to find the user from a Stripe
+  customer/subscription; the portal needs the customer ID; support/
+  debugging wants the subscription state. Stripe's objects: Customer
+  (one per user); Subscription (one active); Price (the plan).
+
+  Options:
+    A.1.1  Three columns on the user row — stripe_customer_id varchar
+           nullable unique; subscription_id varchar nullable unique;
+           subscription_status varchar nullable; read with the existing
+           row fetch; tier remains the entitlement column (A.2). One
+           row read; unique constraints; nullable for never-subscribed
+           users; webhook finds the user by customer_id; portal reads
+           customer_id.
+    A.1.2  Separate stripe_subscriptions table. Extensible to history;
+           more joins; over-engineered for one active subscription per
+           user.
+    A.1.3  No subscription storage — query the Stripe API per request.
+           No DB writes; every request hits Stripe; fails when Stripe
+           is down.
+
+  Recommendation: A.1.1 — three columns on the user row; nullable;
+  unique where applicable; the existing row fetch reads them.
+  SETTLED: A.1.1.
+
+2. [3.9]-A.2 — Which Stripe subscription statuses map to tier = premium
+
+  Teaching: [3.7]-A.3.1 settled the tier enum Literal["noob","premium"];
+  [3.7]-A.3.1 settled the tier read per request from the user row.
+  Stripe subscription statuses: active; trialing; past_due; canceled;
+  unpaid; incomplete; incomplete_expired; paused. The webhook sets the
+  tier from the status — the mapping is the entitlement rule.
+
+  Options:
+    A.2.1  active + trialing + past_due → premium; everything else →
+           noob — past_due gives Stripe's retry grace (default ~3 weeks
+           of retries). Honest: the user paid for the current period;
+           a failed renewal doesn't revoke it mid-grace; Stripe's retry
+           schedule is the natural grace window.
+    A.2.2  active + trialing only → premium; past_due → noob.
+           Immediate downgrade on renewal failure; harsher; user loses
+           access during Stripe retries.
+    A.2.3  active only → premium. Excludes trialing — no trial settled
+           ([0.1]-B.6.1), but the mapping is complete with it.
+
+  Recommendation: A.2.1 — active + trialing + past_due → premium;
+  others → noob; past_due is the grace (C.2 confirms).
+  SETTLED: A.2.1.
+
+3. [3.9]-A.3 — Price ID and return-URL config
+
+  Teaching: [0.7] inventory lists STRIPE_API_KEY, STRIPE_WEBHOOK_SECRET
+  (secrets). Two config values are needed: the Stripe Price ID for the
+  premium plan (a Stripe object ID, not secret) and the return URLs for
+  the Checkout session (success/cancel — Stripe redirects the browser
+  there). [0.7]-C.6's .env shape — one file, two readers.
+
+  Options:
+    A.3.1  STRIPE_PRICE_ID (config, non-secret) + BILLING_RETURN_BASE_
+           URL (config, non-secret) — success = <base>/profile?billing=
+           success, cancel = <base>/profile?billing=cancel; dev base
+           http://localhost:5173, deploy base http://<host>:8001. One
+           price config; one base URL + fixed paths; dollar changes the
+           price via config; no hardcoding.
+    A.3.2  Two URL config keys — BILLING_SUCCESS_URL + BILLING_CANCEL_
+           URL. More explicit; two keys; more config surface.
+    A.3.3  Hard-code the price + URLs. Price change = code change.
+
+  Recommendation: A.3.1 — STRIPE_PRICE_ID + BILLING_RETURN_BASE_URL in
+  .env; fixed paths appended.
+  SETTLED: A.3.1.
+
+4. [3.9]-A.4 — Stripe customer creation timing
+
+  Teaching: a Stripe Customer object is needed for the Checkout session
+  and the Portal. Most users never subscribe — creating a customer for
+  everyone is wasted. The lazy-create option creates on the first
+  checkout-session call; Stripe charges nothing per customer.
+
+  Options:
+    A.4.1  Lazy-create on the first POST /api/v1/billing/checkout-
+           session — if stripe_customer_id is NULL: create the Customer
+           (metadata user_id), store the ID; then create the Checkout
+           Session. No customer for never-subscribed users; standard
+           pattern; one Stripe call at upgrade time.
+    A.4.2  Create the Customer at user registration ([3.3]). Every user
+           gets a customer; registration hits Stripe; wasted objects.
+    A.4.3  Create on the first webhook. The webhook has no customer yet
+           — chicken-and-egg.
+
+  Recommendation: A.4.1 — lazy-create on first checkout; metadata
+  user_id for webhook correlation.
+  SETTLED: A.4.1.
+
+5. [3.9]-A.5 — Portal when no customer exists
+
+  Teaching: POST /api/v1/billing/portal-session ([3.1]-B.8.1) creates
+  a Stripe Customer Portal session for the customer. A user with
+  stripe_customer_id IS NULL has never subscribed — there is no portal
+  to show.
+
+  Options:
+    A.5.1  400 billing_not_configured — {error_code:
+           "billing_not_configured", error_message: "no billing
+           account — subscribe first"}; new API-level code (appendium
+           to [3.1]-A.3.1). Honest; the user never subscribed; the UI
+           shows the upgrade button instead.
+    A.5.2  Create a customer on demand. A customer for a portal that
+           shows nothing.
+    A.5.3  404. Wrong semantics — the user exists.
+
+  Recommendation: A.5.1 — 400 billing_not_configured; new API-level
+  code.
+  SETTLED: A.5.1.
+
+6. [3.9]-A.6 — Module structure within services/billing/
+
+  Teaching: [0.4]-E.3.1 settled 3.9 → services/billing/. The concerns:
+  checkout-session creation; portal-session creation; webhook processing;
+  subscription/tier derivation. Per-concern modules vs one service
+  module vs two (stripe + webhook).
+
+  Options:
+    A.6.1  Per-concern modules — checkout.py (create session; lazy-
+           create customer); portal.py (create portal session);
+           webhook.py (signature; dedupe; dispatch); subscription.py
+           (status → tier derivation; the tier update). Matches [3.2]-
+           A.4.1's per-domain layout; each concern its own testable
+           unit.
+    A.6.2  One service.py. One file; grows; weaker boundary.
+    A.6.3  stripe.py (Stripe API wrapper) + webhook.py (event handling).
+           Integration vs handling split; the tier derivation has no
+           home.
+
+  Recommendation: A.6.1 — per-concern modules; subscription.py holds the
+  status → tier pure function.
+  SETTLED: A.6.1.
+
+--------------------------------------------------------------------------------
+PART B — WEBHOOK HANDLING
+--------------------------------------------------------------------------------
+
+7. [3.9]-B.1 — Which Stripe events to handle
+
+  Teaching: [3.1]-B.8.1 settled the webhook endpoint POST /api/v1/
+  billing/webhook — Stripe signature auth, not session cookie. Stripe
+  fires many event types; the entitlement needs subscription state
+  changes. checkout.session.completed fires alongside customer.
+  subscription.created (redundant); invoice events add noise —
+  subscription.updated fires on payment success/failure too.
+
+  Options:
+    B.1.1  Three events — customer.subscription.created; customer.
+           subscription.updated; customer.subscription.deleted; all
+           state transitions covered by the subscription object's
+           status field. Minimal set; the subscription object carries
+           the status; no redundancy; invoice events unnecessary.
+    B.1.2  All — + checkout.session.completed; invoice.paid; invoice.
+           payment_failed. Redundant — checkout → subscription.created;
+           invoice → subscription.updated; more handlers, same outcome.
+    B.1.3  Only customer.subscription.deleted. Misses creation/updates
+           — no premium ever granted.
+
+  Recommendation: B.1.1 — the three subscription events; the status
+  field covers all transitions.
+  SETTLED: B.1.1.
+
+8. [3.9]-B.2 — Signature verification
+
+  Teaching: [3.1]-B.8.1 settled the webhook auth — Stripe signature,
+  not session cookie. Stripe sends a Stripe-Signature header;
+  stripe.Webhook.construct_event(payload, sig_header, secret) verifies
+  it against STRIPE_WEBHOOK_SECRET (a secret from [0.7] inventory). An
+  invalid signature means the request is not from Stripe.
+
+  Options:
+    B.2.1  Confirm — stripe.Webhook.construct_event verifies; invalid
+           signature → 400; no session cookie; no ownership check.
+           Standard; the Stripe SDK does it; 400 tells Stripe the
+           payload was rejected.
+    B.2.2  Skip verification. Anyone can forge webhooks → forge tier
+           changes.
+    B.2.3  Custom HMAC. Reimplements Stripe's verification.
+
+  Recommendation: B.2.1 — confirm; construct_event; invalid → 400.
+  SETTLED: B.2.1.
+
+9. [3.9]-B.3 — Idempotency / dedupe
+
+  Teaching: Stripe retries webhooks (up to 3 days by default) on non-2xx
+  or timeout. The same event may arrive multiple times. A repeated
+  subscription.updated is harmless if the handler is idempotent (same
+  status → same write) — but repeated work, repeated logs, and any non-
+  idempotent step (e.g. customer creation) would break. Stripe
+  recommends storing processed event IDs.
+
+  Options:
+    B.3.1  DB table stripe_events — event_id PK; event_type;
+           processed_at; check before processing; insert after
+           successful processing; skip if event_id already there.
+           Durable; survives restarts; standard Stripe pattern; one row
+           per event.
+    B.3.2  No dedupe — rely on handler idempotency. Simpler; repeated
+           work; logs spam; a non-idempotent step would break.
+    B.3.3  Redis key stripe:event:{event_id} with TTL. Faster; ephemeral
+           (lost on Redis restart → re-process); TTL must exceed
+           Stripe's 3-day retry window.
+
+  Recommendation: B.3.1 — stripe_events table; check-then-process-then-
+  insert; durable.
+  SETTLED: B.3.1.
+
+10. [3.9]-B.4 — Tier update mechanics (the [3.7]-D.4.1 slot)
+
+  Teaching: [3.7]-D.4.1 settled "[3.9] webhook writes the tier field on
+  the user row; [3.7] reads fresh per request; no cache, no
+  invalidation". The webhook: look up the user by stripe_customer_id
+  (from the event's customer field) → derive the tier from the
+  subscription status (A.2.1) → write tier; subscription_id;
+  subscription_status on the user row.
+
+  Options:
+    B.4.1  Lookup by stripe_customer_id → derive tier from status
+           (A.2.1) → write all three fields (tier; subscription_id;
+           subscription_status) atomically; the tier derivation is a
+           pure function subscription_status_to_tier(status) in
+           subscription.py. One place; all three columns stay
+           consistent; the pure function is testable.
+    B.4.2  Write only tier. Loses the Stripe state — no
+           subscription_status for the past_due UI prompt (C.2).
+    B.4.3  Write to a separate table. More joins; contradicts A.1.1.
+
+  Recommendation: B.4.1 — lookup by customer_id; derive tier from
+  status; write tier + subscription_id + subscription_status.
+  SETTLED: B.4.1.
+
+11. [3.9]-B.5 — Order of operations in webhook processing
+
+  Teaching: the steps: receive → verify signature → parse event →
+  dedupe check → process → mark processed → respond. A failure mid-way
+  needs to leave the state clean and let Stripe retry (500) — or mark
+  processed early and risk losing the update.
+
+  Options:
+    B.5.1  Verify → parse → dedupe check (return 200 if already
+           processed) → process → insert stripe_events → 200; on
+           processing failure → 500 (Stripe retries); on signature fail
+           → 400. Standard Stripe-recommended order; a processing
+           failure retries; the dedupe insert only after success.
+    B.5.2  Verify → parse → mark processed → process → 200. A failure
+           after mark → the event never reprocesses — lost update.
+    B.5.3  Verify → process → mark → 200 (no dedupe check). No dedupe
+           — repeated work.
+
+  Recommendation: B.5.1 — verify → parse → dedupe check → process →
+  insert → 200; failure → 500; signature → 400.
+  SETTLED: B.5.1.
+
+12. [3.9]-B.6 — Webhook response codes
+
+  Teaching: Stripe retries on non-2xx. 400 on bad signature tells Stripe
+  the payload was rejected (no retry). 500 on processing failure signals
+  retry. 200 ends the retry loop.
+
+  Options:
+    B.6.1  200 on success (body {received: true}); 400 on bad signature;
+           500 on processing failure (Stripe retries). Standard;
+           retries happen for transient failures; bad signatures don't
+           retry.
+    B.6.2  Always 200 — never retry. A processing failure would be
+           silently lost.
+    B.6.3  200 / 400 only — no 500. Processing failures would not
+           retry.
+
+  Recommendation: B.6.1 — 200 success; 400 bad signature; 500 processing
+  failure (retry).
+  SETTLED: B.6.1.
+
+--------------------------------------------------------------------------------
+PART C — ENTITLEMENT & LIFECYCLE
+--------------------------------------------------------------------------------
+
+13. [3.9]-C.1 — Tier update semantics (confirm)
+
+  Teaching: [3.7]-A.3.1 settled the tier read per request from the user
+  row; [3.7]-D.4.1 settled the webhook writes the tier; A.2.1 settled
+  the status → tier mapping; B.4.1 settled the three-column write.
+  Confirm the entitlement is exactly this — no additional state.
+
+  Options:
+    C.1.1  Confirm — the webhook writes tier (from status per A.2.1) +
+           subscription_id + subscription_status; the API reads the
+           tier fresh per request ([3.7]-A.3.1); no cache, no hook, no
+           invalidation. Consistent with [3.7]-A.3.1 / D.4.1.
+    C.1.2  Add a grace-period column or entitlement table. Over-
+           engineered — A.2.1's past_due covers the grace.
+
+  Recommendation: C.1.1 — confirm; the webhook writes the fields; the
+  API reads fresh.
+  SETTLED: C.1.1.
+
+14. [3.9]-C.2 — Payment-failure handling (confirm the grace)
+
+  Teaching: A.2.1 maps past_due → premium — the grace during Stripe's
+  retry schedule (default ~3 weeks of retries before Stripe cancels).
+  The question: any additional machinery? Notification? A UI prompt? The
+  subscription_status column is on the user row (B.4.1) — the frontend
+  can read it from GET /users/me (D.4).
+
+  Options:
+    C.2.1  Confirm — no additional grace machinery; past_due → premium
+           per A.2.1; when Stripe gives up (retries exhausted) →
+           customer.subscription.deleted → tier = noob;
+           subscription_status exposed to the UI for a "payment failed
+           — update payment method" prompt (D.4). Stripe's retry
+           schedule is the grace; no timers; the UI prompt is Phase 4.
+    C.2.2  Add an email notification on payment failure. Needs email
+           delivery ([3.3]-B.5.1 — SMTP); deferred to commercial.
+    C.2.3  Immediate downgrade on past_due. Contradicts A.2.1.
+
+  Recommendation: C.2.1 — confirm; no extra machinery; the UI prompt via
+  subscription_status; email notification deferred.
+  SETTLED: C.2.1.
+
+15. [3.9]-C.3 — cancel_at_period_end semantics
+
+  Teaching: the Stripe Customer Portal lets a user cancel — Stripe sets
+  cancel_at_period_end = true by default (the subscription stays active
+  until the period ends, then customer.subscription.deleted fires). The
+  status stays active → tier stays premium (A.2.1) until the deleted
+  event. The portal's own config (whether it offers immediate vs
+  period-end) is Stripe Dashboard — dollar's.
+
+  Options:
+    C.3.1  Confirm — cancel_at_period_end on an active subscription does
+           not change the tier (status is active → premium); the tier
+           changes when customer.subscription.deleted fires at period
+           end; no app-side cancel endpoint ([3.1]-B.8.1 settled only
+           three billing endpoints); the portal config is Stripe-side
+           (dollar's). Honest: the user paid for the period; no app
+           machinery.
+    C.3.2  App-side cancel endpoint with explicit timing. Contradicts
+           [3.1]-B.8.1's endpoint inventory.
+    C.3.3  Immediate downgrade on cancel_at_period_end. Contradicts
+           Stripe's semantics — the user paid.
+
+  Recommendation: C.3.1 — confirm; tier follows subscription_status;
+  tier changes on the deleted event; no app-side cancel.
+  SETTLED: C.3.1.
+
+16. [3.9]-C.4 — Account deletion while subscribed (fills [1.5]-C.4.1's
+    gap)
+
+  Teaching: [1.5]-C.4.1 settled hard delete on account deletion (user
+  dirs + cascade DB rows); [3.1]-B.9.1 settled DELETE /api/v1/users/me
+  with re-auth ([3.3]-E.2.1). If the user has an active Stripe
+  subscription, deleting the DB row without cancelling Stripe means
+  continued billing — the gap.
+
+  Options:
+    C.4.1  On DELETE /users/me: if stripe_customer_id and an active
+           subscription → cancel the Stripe subscription immediately via
+           the Stripe API → then hard delete per [1.5]-C.4.1; if the
+           Stripe cancel fails → 500 (don't delete; the user retries).
+           No continued billing; the user is gone — no premium to use;
+           refund policy is dollar's.
+    C.4.2  Block deletion while subscribed — "cancel your subscription
+           first". Extra step; the user may not find the portal.
+    C.4.3  Delete without cancelling. Continued billing — bad.
+
+  Recommendation: C.4.1 — immediate Stripe cancel on deletion; then hard
+  delete; Stripe failure → 500.
+  SETTLED: C.4.1.
+
+17. [3.9]-C.5 — Billing-records mechanism ([0.1]-D.6.1)
+
+  Teaching: [0.1]-D.6.1 scheduled the "billing records mechanism" to
+  Phase 3 (billing). What records do we keep? Stripe is the
+  authoritative billing record (invoices, receipts, payment history in
+  the Stripe Dashboard — dollar's access). Locally: the entitlement
+  state + the processed event log.
+
+  Options:
+    C.5.1  Stripe is the source of truth for billing records; locally:
+           stripe_customer_id + subscription_id + subscription_status
+           on the user row (A.1.1) + the stripe_events table (B.3.1) —
+           the entitlement record + the processed-event log; no
+           separate invoice/receipt table. Stripe holds the invoices;
+           we hold the entitlement state; the audit trail is the event
+           log; no duplicate records.
+    C.5.2  Mirror Stripe invoices into a local table. Duplicates
+           Stripe; sync machinery; no need.
+    C.5.3  No records beyond tier. Loses the event log (dedupe) and the
+           subscription state.
+
+  Recommendation: C.5.1 — Stripe is the billing record; local = the
+  three columns + the stripe_events table; the [0.1]-D.6.1 mechanism is
+  satisfied.
+  SETTLED: C.5.1.
+
+--------------------------------------------------------------------------------
+PART D — CONFIG, ERRORS & BOUNDARY
+--------------------------------------------------------------------------------
+
+18. [3.9]-D.1 — Config keys (confirm + additions)
+
+  Teaching: [0.7] inventory has STRIPE_API_KEY and STRIPE_WEBHOOK_SECRET
+  (secrets, in creds/secrets.env). A.3.1 added STRIPE_PRICE_ID and
+  BILLING_RETURN_BASE_URL (config, .env). Confirm the full set — no
+  other keys.
+
+  Options:
+    D.1.1  Confirm the set — secrets: STRIPE_API_KEY;
+           STRIPE_WEBHOOK_SECRET; config: STRIPE_PRICE_ID;
+           BILLING_RETURN_BASE_URL; no other keys; no secrets in .env.
+           Matches [0.7] inventory + A.3.1.
+    D.1.2  Add more keys. No basis.
+
+  Recommendation: D.1.1 — confirm; four keys total (two secrets, two
+  config).
+  SETTLED: D.1.1.
+
+19. [3.9]-D.2 — Webhook auth (confirm)
+
+  Teaching: [3.1]-B.8.1 settled the webhook uses Stripe signature auth,
+  not session cookie; B.2.1 confirmed construct_event verification.
+
+  Options:
+    D.2.1  Confirm — Stripe-Signature header + STRIPE_WEBHOOK_SECRET;
+           no session cookie; no ownership check. Matches [3.1]-B.8.1 +
+           B.2.1.
+    D.2.2  Add session auth too. Wrong — Stripe doesn't have a session.
+
+  Recommendation: D.2.1 — confirm.
+  SETTLED: D.2.1.
+
+20. [3.9]-D.3 — Checkout/portal error shapes
+
+  Teaching: the checkout-session and portal-session endpoints call the
+  Stripe API. Failure modes: Stripe API down → 503; Stripe rejects
+  (invalid price; invalid customer) → 500 (a server/config problem, not
+  the user's); the portal when no customer → 400 billing_not_configured
+  (A.5.1). [3.1]-A.3.1's envelope; [3.1] appendium A1's
+  service_unavailable pattern.
+
+  Options:
+    D.3.1  Stripe API failure → 503 billing_unavailable ({error_code:
+           "billing_unavailable", error_message: "billing is
+           temporarily unavailable — try again"}); Stripe-side
+           validation error → 500 (logged; config issue); portal with
+           no customer → 400 billing_not_configured (A.5.1). New API-
+           level code billing_unavailable (appendium to [3.1]-A.3.1);
+           matches the service_unavailable pattern.
+    D.3.2  All errors → 500. Loses the distinction; the client can't
+           retry sensibly.
+    D.3.3  502 Bad Gateway for Stripe failures. More specific; less
+           common in app-level APIs.
+
+  Recommendation: D.3.1 — 503 billing_unavailable; 500 for Stripe
+  validation errors; 400 billing_not_configured for the portal.
+  SETTLED: D.3.1.
+
+21. [3.9]-D.4 — Client-side tier refresh
+
+  Teaching: [3.5]-A.3.1 settled query keys — ['users','me']; [3.5]-
+  B.1.1 settled the /users/me query is the auth source of truth. The
+  webhook updates the tier server-side; the client-side tier display
+  needs refreshing after the user returns from Stripe. [3.4]-A.3.1's
+  GET /users/me response includes tier — D.4 also adds
+  subscription_status to it.
+
+  Options:
+    D.4.1  The frontend invalidates ['users','me'] on return from Stripe
+           (the success URL); a rare race (webhook not yet processed)
+           resolves on the next refetch; GET /users/me's response gains
+           subscription_status (from A.1.1) so the UI can show a
+           past_due prompt (C.2.1). Standard; no polling; no push; the
+           UI prompt for past_due works.
+    D.4.2  Poll /users/me periodically. Wasteful.
+    D.4.3  SSE notification of tier changes. New stream; over-
+           engineered for a rare event.
+
+  Recommendation: D.4.1 — invalidate on return; subscription_status in
+  the GET /users/me response; no polling, no push.
+  SETTLED: D.4.1.
+
+22. [3.9]-D.5 — Boundary with dollarTracker (confirm)
+
+  Teaching: the pre-split discussion confirmed the boundary —
+  designTracker: the Stripe integration + webhook + tier update +
+  records mechanism; dollarTracker: pricing (the $5 — [0.1]-B.3.1
+  amendable); account setup; live keys; tax; refunds; revenue; ToS;
+  coupons; the Stripe Dashboard/portal config.
+
+  Options:
+    D.5.1  Confirm — designTracker [3.9] = the billing mechanism;
+           dollarTracker = the business (pricing; account setup; live
+           keys; tax; refunds; revenue; ToS; coupons; portal config).
+           Same boundary as [3.7] / [3.8].
+    D.5.2  Move the pricing into [3.9]. Contradicts the boundary.
+
+  Recommendation: D.5.1 — confirm; the boundary holds.
+  SETTLED: D.5.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.9] is ALL-NEW for 1vid1ad — VoiceBuddy [3.9] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (22 settled decision points):
+  A.1–A.6   Stripe integration model & storage (three columns; status
+            → tier; config; customer lazy-create; portal no-customer;
+            per-concern modules)
+  B.1–B.6   webhook handling (three events; signature; dedupe; tier
+            update; order; response codes)
+  C.1–C.5   entitlement & lifecycle (confirm fresh read; grace;
+            cancel_at_period_end; account deletion; billing records)
+  D.1–D.5   config, errors & boundary (four config keys; webhook auth;
+            error shapes; client refresh; dollar boundary)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.9]): [0.1]-B.3.1 (premium $5/mo); [0.1]-B.6.1 (lean
+premium); [0.1]-D.6.1 (billing records mechanism); [0.2]-C.9.1
+(Stripe — Checkout + Portal + subscriptions); [0.2]-C.3.1 (PostgreSQL
+16); [0.2]-C.4.1 (SQLAlchemy 2 + Alembic); [0.4]-E.3.1 (services/
+billing/); [0.7]-B.5.1 (SecretStr; fail-fast); [0.7] inventory
+(STRIPE_API_KEY; STRIPE_WEBHOOK_SECRET); [1.5]-C.4.1 (hard delete on
+account deletion); [1.3]-B.7.1 (tier from DB); [3.1]-A.3.1 +
+appendiums A1–A3 (API-level error envelope + set); [3.1]-A.4.1
+(FastAPI defaults); [3.1]-A.6.1 (Idempotency-Key); [3.1]-B.8.1 (three
+billing endpoints; webhook signature auth); [3.1]-B.7.1 + [3.4]-
+A.3.1 (GET /users/me; tier in the response); [3.2]-B.4.1 (client
+Idempotency-Key); [3.4]-A.1.1 (user row column set); [3.4]-B.3.1 (no
+tier-change hook); [3.5]-A.3.1 (['users','me'] key); [3.5]-B.1.1
+(/users/me query is auth source of truth); [3.6]-A.2.1 (Idempotency-
+Key server handler pattern); [3.7]-A.3.1 (fresh tier read); [3.7]-
+D.4.1 ("[3.9] webhook writes the tier field"); [3.7]-C.4.1 (429 extras
+carry tier); [3.8]-C.3.1 (premium skips the ad check); aspects ([0.1]
+A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.9] is all-NEW.
+  VoiceBuddy [3.9] was different content. 1vid1ad [3.9] is
+  subscription & billing. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.1], [0.2], [0.4], [0.7], [1.5], [3.1], [3.4], [3.5],
+  [3.6], [3.7], [3.8]).
+
+Note 2 — Design vs dollar — the [3.9] discussion.
+  Before the split, the question arose whether [3.9] belongs in
+  designTracker or dollarTracker. Verdict: designTracker — the
+  mechanism is design; the business is dollar's. Same pattern as
+  [3.7] and [3.8].
+  Anchors from designTracker that point here: [3.1]-B.8.1 ("[3.9] owns
+  mechanics" — the three billing endpoints); [3.7]-D.4.1 ("the [3.9]
+  webhook writes the tier field"); [3.1]-A.6.1 ("billing will need
+  [the Idempotency-Key pattern] at [3.9]"); [0.1]-D.6.1 (billing
+  records mechanism → Phase 3); [0.2]-C.9.1 (Stripe integration).
+  The ruleset §0 "billing" under dollarTracker is the PUSH (account
+  setup; live keys; tax; refunds; revenue) — same reading as [3.8]'s
+  "ads" (vendor = dollar; mechanism = design).
+  The boundary: designTracker [3.9] = the billing mechanism;
+  dollarTracker = pricing / account setup / live keys / tax /
+  refunds / revenue / ToS / coupons / portal config.
+
+Note 3 — Three Stripe columns on the user row.
+  [3.9]-A.1.1 — stripe_customer_id varchar nullable unique;
+  subscription_id varchar nullable unique; subscription_status varchar
+  nullable. Read with the existing row fetch. The tier column remains
+  the entitlement column (A.2.1). Appendium to [3.4] (the [3.4]-A.1.1
+  column set extended).
+
+Note 4 — Status → tier mapping.
+  [3.9]-A.2.1 — active + trialing + past_due → premium; everything
+  else → noob. past_due is the grace — Stripe's retry schedule
+  (default ~3 weeks) — not an app-side timer. When Stripe's retries
+  exhaust → customer.subscription.deleted → tier = noob.
+
+Note 5 — Config keys — four total.
+  Secrets (creds/secrets.env): STRIPE_API_KEY; STRIPE_WEBHOOK_SECRET.
+  Config (.env, tracked, non-secret): STRIPE_PRICE_ID;
+  BILLING_RETURN_BASE_URL. The success/cancel paths are fixed
+  (<base>/profile?billing=success | cancel); the dev base is
+  http://localhost:5173; the deploy base is http://<host>:8001. The
+  price value is dollar's.
+
+Note 6 — Customer lazy-create.
+  [3.9]-A.4.1 — on the first POST /api/v1/billing/checkout-session: if
+  stripe_customer_id IS NULL: create the Customer (metadata user_id),
+  store the ID; then create the Checkout Session. No customer for
+  never-subscribed users.
+
+Note 7 — Portal when no customer.
+  [3.9]-A.5.1 — 400 billing_not_configured ("no billing account —
+  subscribe first"); new API-level code (appendium to [3.1]-A.3.1).
+
+Note 8 — Webhook event set — three.
+  [3.9]-B.1.1 — customer.subscription.created; customer.subscription.
+  updated; customer.subscription.deleted. The subscription object's
+  status field covers all transitions. checkout.session.completed and
+  the invoice events are redundant (checkout → subscription.created;
+  invoice → subscription.updated).
+
+Note 9 — Signature verification.
+  [3.9]-B.2.1 — stripe.Webhook.construct_event(payload, sig_header,
+  secret) against STRIPE_WEBHOOK_SECRET; invalid → 400; no session
+  cookie; no ownership check. [3.1]-B.8.1 confirmed.
+
+Note 10 — Dedupe via stripe_events table.
+  [3.9]-B.3.1 — DB table stripe_events (event_id PK; event_type;
+  processed_at); check before processing; insert after successful
+  processing; skip if event_id already there. Durable. The billing
+  equivalent of [3.6]-A.2.1's Idempotency-Key server handler pattern.
+
+Note 11 — Tier update mechanics — the [3.7]-D.4.1 slot filled.
+  [3.9]-B.4.1 — lookup by stripe_customer_id → derive tier from status
+  (A.2.1) → write tier + subscription_id + subscription_status
+  atomically. The tier derivation is a pure function
+  subscription_status_to_tier(status) in subscription.py.
+
+Note 12 — Order of operations.
+  [3.9]-B.5.1 — verify → parse → dedupe check → process → insert
+  stripe_events → 200; on processing failure → 500 (Stripe retries);
+  on signature fail → 400.
+  [3.9]-B.6.1 — 200 {received: true}; 400 bad signature; 500
+  processing failure.
+
+Note 13 — Entitlement confirm.
+  [3.9]-C.1.1 — the webhook writes tier + subscription_id +
+  subscription_status; the API reads the tier fresh per request
+  ([3.7]-A.3.1); no cache, no hook, no invalidation.
+
+Note 14 — Grace and cancellation.
+  [3.9]-C.2.1 — no additional grace machinery; past_due → premium per
+  A.2.1; retries exhausted → deleted → noob; subscription_status
+  exposed to the UI for a "payment failed — update payment method"
+  prompt; email notification deferred to commercial.
+  [3.9]-C.3.1 — cancel_at_period_end on an active subscription does not
+  change the tier; tier changes when customer.subscription.deleted
+  fires at period end; no app-side cancel endpoint ([3.1]-B.8.1
+  settled only three billing endpoints); the portal config is Stripe-
+  side (dollar's).
+
+Note 15 — Account deletion while subscribed — the [1.5]-C.4.1 gap
+filled.
+  [3.9]-C.4.1 — on DELETE /users/me: if stripe_customer_id and an
+  active subscription → cancel the Stripe subscription immediately via
+  the Stripe API → then hard delete per [1.5]-C.4.1; if the Stripe
+  cancel fails → 500 (don't delete; the user retries). No continued
+  billing.
+
+Note 16 — Billing-records mechanism.
+  [3.9]-C.5.1 — Stripe is the source of truth for billing records;
+  locally the three columns (A.1.1) + the stripe_events table (B.3.1)
+  — the entitlement record + the processed-event log; no invoice
+  mirror table. The [0.1]-D.6.1 mechanism is satisfied.
+
+Note 17 — Error shapes.
+  [3.9]-D.3.1 — Stripe API failure → 503 billing_unavailable ("billing
+  is temporarily unavailable — try again"); Stripe-side validation
+  error → 500 (logged; config issue); portal with no customer → 400
+  billing_not_configured. Two new API-level codes (appendium to [3.1]-
+  A.3.1).
+
+Note 18 — Client-side tier refresh.
+  [3.9]-D.4.1 — the frontend invalidates ['users','me'] on return from
+  Stripe (the success URL); a rare race (webhook not yet processed)
+  resolves on the next refetch; GET /users/me's response gains
+  subscription_status (appendium to [3.4]) so the UI can show a
+  past_due prompt.
+
+Note 19 — Boundary with dollarTracker.
+  [3.9]-D.5.1 — designTracker [3.9] = the billing mechanism;
+  dollarTracker = pricing; account setup; live keys; tax; refunds;
+  revenue; ToS; coupons; portal config. Same boundary as [3.7] / [3.8].
+
+Note 20 — Pending appendiums triggered by [3.9].
+  [3.4] appendium — A.1.1 user row columns + stripe_customer_id +
+  subscription_id + subscription_status; A.3.1 GET /users/me response
+  + subscription_status (A.1.1, D.4.1).
+  [3.1] appendium A4 — A.3.1 API-level set + billing_unavailable (503)
+  + billing_not_configured (400) (A.5.1, D.3.1).
+
+Note 21 — Aspects honoured.
+  Modularity — services/billing/ per-concern modules; subscription.py
+  pure function.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — this is the revenue path: checkout →
+  subscription → webhook → tier → gates.
+  Portability — no absolute paths; Stripe keys in creds/secrets.env;
+  no hardcoded price.
+  Local-first — the only cloud dependency is Stripe (user-triggered
+  billing — aspect 5's user-triggered allowance, same as Turnstile).
+  Reproducibility — the dedupe is deterministic (event_id PK); the
+  status → tier mapping is a pure function.
+  Progressive activation — test mode at self-consumption; live keys at
+  commercial; a new tier = a new price + the tier field.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — subscription & billing.
+  Sits above [3.7] (tier enforcement) and [3.8] (ad gate); below [3.10]
+  rate limiting; above Phase 4 [4.6] billing UI. The webhook fills the
+  entitlement slot [3.7]-D.4.1 confirmed.
+
+POSITION
+  Phase 3, ninth subsection. Follows [3.1] (service contract), [3.2]
+  (bridge), [3.3] (auth), [3.4] (profile), [3.5] (session & state),
+  [3.6] (queue handling), [3.7] (tier enforcement), [3.8] (ad serving
+  integration). Precedes [3.10] (rate limiting).
+
+PREDECESSOR
+  [0.1] (premium $5/mo; lean premium; billing-records mechanism;
+  aspects); [0.2] (Stripe; PostgreSQL; SQLAlchemy); [0.4]-E.3.1
+  (services/billing/); [0.7]-B.5.1 (SecretStr; fail-fast); [0.7]
+  inventory (STRIPE_API_KEY; STRIPE_WEBHOOK_SECRET); [1.5]-C.4.1 (hard
+  delete on account deletion); [1.3]-B.7.1 (tier from DB); [3.1]-
+  A.3.1/A.4.1/A.6.1/B.7.1/B.8.1 (error envelope; statuses;
+  Idempotency-Key; GET /users/me; three billing endpoints); [3.1]
+  appendiums A1–A3 (API-level set); [3.2]-B.4.1 (client Idempotency-
+  Key); [3.4]-A.1.1/A.3.1/B.3.1 (row columns; GET /users/me;
+  no tier-change hook); [3.5]-A.3.1/B.1.1 (query keys; auth source of
+  truth); [3.6]-A.2.1 (Idempotency-Key server handler pattern);
+  [3.7]-A.3.1/D.4.1 (fresh read; the tier write slot); [3.8]-C.3.1
+  (premium skips the ad check).
+
+SUCCESSOR
+  [3.10] rate limiting (per-IP for anonymous; submission rate limit;
+  login rate limit); Phase 4 [4.6] billing UI (the upgrade button; the
+  portal link; the past_due prompt; the invalidate on return);
+  devTracker (services/billing/ modules; the three columns migration
+  on the user row; the stripe_events table migration; ERROR_USER_
+  MESSAGES entries; STRIPE_PRICE_ID + BILLING_RETURN_BASE_URL in
+  .env); deployTracker (Stripe webhook endpoint URL registered in
+  the Stripe Dashboard — dollar's; HTTPS for the webhook); dollarTracker
+  (pricing; account setup; live keys; tax; refunds; revenue; ToS;
+  coupons; portal config; Stripe Dashboard product/price
+  configuration).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] (premium $5/mo; lean premium; billing-
+                       records mechanism; aspects); [0.2]-C.9.1
+                       (Stripe); [0.4]-E.3.1 (services/billing/);
+                       [0.7] inventory (Stripe secrets); [1.5]-C.4.1
+                       (account deletion); [3.1]-A.3.1/A.4.1/A.6.1/
+                       B.7.1/B.8.1 + appendiums A1–A3 (envelope;
+                       statuses; Idempotency-Key; three billing
+                       endpoints); [3.4]-A.1.1/A.3.1 (row columns; GET
+                       /users/me); [3.5]-A.3.1 (query key);
+                       [3.7]-A.3.1/D.4.1 (fresh read; the tier write
+                       slot); [3.8]-C.3.1 (premium skips the ad
+                       check); engineer direction (confirm all
+                       recommendations).
+Processing           : settle the Stripe object storage (three
+                       columns); the status → tier mapping; the
+                       config (price + return URLs); customer lazy-
+                       create; the portal no-customer error; the
+                       services/billing/ module structure; the
+                       webhook event set; signature verification;
+                       event dedupe; the tier update mechanics; the
+                       order of operations; the webhook response
+                       codes; entitlement confirm; the grace (past_due
+                       → premium); cancel_at_period_end; account
+                       deletion while subscribed; the billing-records
+                       mechanism; the config keys confirm; webhook
+                       auth confirm; checkout/portal error shapes;
+                       the client-side tier refresh; the dollar
+                       boundary.
+Output               : the [3.9] spec — the billing mechanism: the
+                       Stripe integration; the webhook; the
+                       entitlement & lifecycle; the config, errors &
+                       boundary.
+Software / libraries : Stripe SDK (stripe-python — checkout;
+                       portal; Webhook.construct_event); FastAPI (the
+                       three billing endpoints; the webhook endpoint);
+                       PostgreSQL (user row columns; stripe_events
+                       table); SQLAlchemy 2 + Alembic (the migrations);
+                       Pydantic (validation).
+Pipeline position    : pipeline stage 3 — subscription & billing
+                       (Phase 3, ninth subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.7]-D.4.1 settled "[3.9] webhook writes the tier field" — the
+  entitlement slot; [3.1]-B.8.1 settled the three billing endpoints
+  and "[3.9] owns mechanics"; [3.1]-A.6.1 noted the Idempotency-Key
+  pattern "billing will need at [3.9]"; [0.1]-D.6.1 scheduled the
+  billing-records mechanism to Phase 3; [0.2]-C.9.1 settled Stripe.
+  [3.9] settles the Stripe integration — the object storage, the
+  webhook, the entitlement, the lifecycle, the config/errors, the
+  client refresh, the boundary. The [3.9] pre-split discussion
+  confirmed the boundary — designTracker: the mechanism; dollarTracker:
+  the business.
+
+Suggestions (if any)
+  Part A — Stripe model: three columns on the user row (A.1.1);
+    status → tier mapping (A.2.1); config price + return URLs (A.3.1);
+    customer lazy-create (A.4.1); portal no-customer error (A.5.1);
+    per-concern modules (A.6.1).
+  Part B — webhook: three events (B.1.1); signature (B.2.1); dedupe
+    table (B.3.1); tier update mechanics (B.4.1); order of operations
+    (B.5.1); response codes (B.6.1).
+  Part C — entitlement & lifecycle: confirm fresh read (C.1.1); grace
+    confirm (C.2.1); cancel_at_period_end (C.3.1); account deletion
+    (C.4.1); billing records (C.5.1).
+  Part D — config, errors & boundary: four config keys (D.1.1);
+    webhook auth confirm (D.2.1); error shapes (D.3.1); client
+    refresh (D.4.1); dollar boundary (D.5.1).
+
+Recommendation
+  Adopt the chosen items. Three Stripe columns on the user row
+  (stripe_customer_id; subscription_id; subscription_status);
+  active + trialing + past_due → premium; others → noob; config
+  STRIPE_PRICE_ID + BILLING_RETURN_BASE_URL (fixed success/cancel
+  paths); customer lazy-created on first checkout (metadata user_id);
+  portal with no customer → 400 billing_not_configured; per-concern
+  services/billing/ modules. Webhook — three subscription events;
+  signature via construct_event (invalid → 400); dedupe via
+  stripe_events table; lookup by stripe_customer_id → derive tier →
+  write the three columns atomically; order: verify → parse → dedupe
+  → process → insert → 200 (failure → 500; signature → 400). The
+  webhook writes the fields; the API reads tier fresh; past_due is
+  the grace (Stripe's retry schedule); cancel_at_period_end keeps the
+  tier until the deleted event; account deletion cancels the Stripe
+  subscription immediately (Stripe failure → 500, don't delete);
+  billing records = Stripe as source of truth + the three columns +
+  stripe_events. Config — four keys (two secrets, two config). Errors
+  — 503 billing_unavailable; 500 Stripe validation errors; 400
+  billing_not_configured. The client invalidates ['users','me'] on
+  return from Stripe; GET /users/me gains subscription_status.
+  Boundary — [3.9] = mechanism; dollar = pricing / account setup /
+  live keys / tax / refunds / revenue / ToS / coupons / portal config.
+
+Decision + reason
+  ADOPTED — engineer confirmed all four parts (A, B, C, D) after
+  consultation.
+  Settled content (cited by handle):
+    [3.9]-A.1  A.1.1  three columns on the user row —
+                        stripe_customer_id varchar nullable unique;
+                        subscription_id varchar nullable unique;
+                        subscription_status varchar nullable
+    [3.9]-A.2  A.2.1  active + trialing + past_due → premium;
+                        others → noob
+    [3.9]-A.3  A.3.1  STRIPE_PRICE_ID + BILLING_RETURN_BASE_URL;
+                        success = <base>/profile?billing=success;
+                        cancel = <base>/profile?billing=cancel
+    [3.9]-A.4  A.4.1  lazy-create on first checkout-session —
+                        Customer with metadata user_id
+    [3.9]-A.5  A.5.1  400 billing_not_configured — no billing account
+    [3.9]-A.6  A.6.1  per-concern modules — checkout.py; portal.py;
+                        webhook.py; subscription.py (status → tier
+                        pure function)
+    [3.9]-B.1  B.1.1  three events — customer.subscription.created |
+                        updated | deleted
+    [3.9]-B.2  B.2.1  construct_event signature verification;
+                        invalid → 400
+    [3.9]-B.3  B.3.1  stripe_events table (event_id PK; event_type;
+                        processed_at); check-then-process-then-insert
+    [3.9]-B.4  B.4.1  lookup by stripe_customer_id → derive tier →
+                        write tier + subscription_id +
+                        subscription_status atomically;
+                        subscription_status_to_tier(status) pure
+                        function
+    [3.9]-B.5  B.5.1  verify → parse → dedupe check → process →
+                        insert stripe_events → 200; failure → 500;
+                        signature → 400
+    [3.9]-B.6  B.6.1  200 {received: true}; 400 bad signature; 500
+                        processing failure
+    [3.9]-C.1  C.1.1  confirm — webhook writes the fields; API reads
+                        fresh; no cache, no hook, no invalidation
+    [3.9]-C.2  C.2.1  confirm — no extra grace machinery; past_due →
+                        premium; Stripe retries exhausted → deleted →
+                        noob; subscription_status for a UI prompt;
+                        email notification deferred
+    [3.9]-C.3  C.3.1  cancel_at_period_end — tier unchanged until
+                        deleted; no app-side cancel endpoint; portal
+                        config is Stripe-side (dollar's)
+    [3.9]-C.4  C.4.1  account deletion — cancel Stripe subscription
+                        immediately → hard delete; Stripe failure →
+                        500 (don't delete)
+    [3.9]-C.5  C.5.1  Stripe is the source of truth for billing
+                        records; locally the three columns +
+                        stripe_events; no invoice mirror table
+    [3.9]-D.1  D.1.1  config keys — secrets STRIPE_API_KEY +
+                        STRIPE_WEBHOOK_SECRET; config STRIPE_PRICE_ID
+                        + BILLING_RETURN_BASE_URL
+    [3.9]-D.2  D.2.1  confirm webhook auth — Stripe-Signature +
+                        STRIPE_WEBHOOK_SECRET; no session cookie; no
+                        ownership check
+    [3.9]-D.3  D.3.1  Stripe API failure → 503 billing_unavailable;
+                        Stripe validation error → 500 (logged); portal
+                        no customer → 400 billing_not_configured
+    [3.9]-D.4  D.4.1  client invalidates ['users','me'] on return;
+                        GET /users/me gains subscription_status; no
+                        polling, no push
+    [3.9]-D.5  D.5.1  boundary — [3.9] = mechanism; dollar = pricing;
+                        account setup; live keys; tax; refunds;
+                        revenue; ToS; coupons; portal config
+  Reason: filters — commercial-ready at foundation; modularity;
+  consistency with [0.2]-C.9.1, [3.1]-B.8.1, [3.7]-D.4.1, [3.4]-
+  A.1.1, [3.5]-A.3.1, [1.5]-C.4.1; honesty; local-first (Stripe is
+  user-triggered); reproducibility; progressive activation.
+
+Contribution to pipeline
+  Pipeline stage 3 — subscription & billing (Phase 3, ninth
+  subsection). Index: Stripe integration model & storage; webhook
+  handling; entitlement & lifecycle; config, errors & boundary.
+
+Expected output
+  The [3.9] spec — the billing mechanism. Ties to project goals (the
+  premium tier's revenue path; the entitlement; the billing records
+  mechanism; the account-deletion gap closed) and portfolio value
+  (clean billing module; documented webhook flow; honest error
+  shapes; the dollar boundary).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Stripe integration model & storage
+  A.1.1  three columns on the user row — stripe_customer_id varchar
+         nullable unique; subscription_id varchar nullable unique;
+         subscription_status varchar nullable; read with the existing
+         row fetch; tier remains the entitlement column
+  A.2.1  status → tier mapping — active + trialing + past_due →
+         premium; everything else → noob; past_due is the grace
+  A.3.1  STRIPE_PRICE_ID (config, non-secret) + BILLING_RETURN_BASE_
+         URL (config, non-secret); success = <base>/profile?billing=
+         success; cancel = <base>/profile?billing=cancel; dev base
+         http://localhost:5173, deploy base http://<host>:8001
+  A.4.1  lazy-create on first POST /api/v1/billing/checkout-session —
+         if stripe_customer_id is NULL: create the Customer (metadata
+         user_id), store the ID; then create the Checkout Session
+  A.5.1  400 billing_not_configured — {error_code:
+         "billing_not_configured", error_message: "no billing account
+         — subscribe first"}; new API-level code (appendium to
+         [3.1]-A.3.1)
+  A.6.1  per-concern modules in services/billing/ — checkout.py;
+         portal.py; webhook.py; subscription.py (status → tier pure
+         function)
+
+Part B — Webhook handling
+  B.1.1  three events — customer.subscription.created; customer.
+         subscription.updated; customer.subscription.deleted; the
+         subscription object's status field covers all transitions
+  B.2.1  signature verification — stripe.Webhook.construct_event;
+         invalid → 400; no session cookie; no ownership check
+  B.3.1  dedupe — DB table stripe_events (event_id PK; event_type;
+         processed_at); check before processing; insert after
+         successful processing; skip if already there
+  B.4.1  tier update — lookup by stripe_customer_id → derive tier
+         from status (A.2.1) → write tier + subscription_id +
+         subscription_status atomically; subscription_status_to_tier
+         (status) pure function in subscription.py
+  B.5.1  order of operations — verify → parse → dedupe check (200 if
+         already processed) → process → insert stripe_events → 200;
+         processing failure → 500 (Stripe retries); signature fail →
+         400
+  B.6.1  response codes — 200 {received: true}; 400 bad signature;
+         500 processing failure (retry)
+
+Part C — Entitlement & lifecycle
+  C.1.1  confirm — the webhook writes tier + subscription_id +
+         subscription_status; the API reads tier fresh per request
+         ([3.7]-A.3.1); no cache, no hook, no invalidation
+  C.2.1  confirm — no additional grace machinery; past_due → premium
+         per A.2.1; retries exhausted → customer.subscription.deleted
+         → tier = noob; subscription_status exposed to the UI for a
+         "payment failed — update payment method" prompt (D.4);
+         email notification deferred to commercial
+  C.3.1  confirm — cancel_at_period_end on an active subscription does
+         not change the tier; tier changes when customer.subscription.
+         deleted fires at period end; no app-side cancel endpoint;
+         portal config is Stripe-side (dollar's)
+  C.4.1  on DELETE /users/me: if stripe_customer_id and an active
+         subscription → cancel the Stripe subscription immediately
+         via the Stripe API → then hard delete per [1.5]-C.4.1; if
+         the Stripe cancel fails → 500 (don't delete)
+  C.5.1  billing records — Stripe is the source of truth; locally:
+         the three columns (A.1.1) + stripe_events table (B.3.1); no
+         separate invoice/receipt table; the [0.1]-D.6.1 mechanism is
+         satisfied
+
+Part D — Config, errors & boundary
+  D.1.1  config keys confirm — secrets: STRIPE_API_KEY;
+         STRIPE_WEBHOOK_SECRET; config: STRIPE_PRICE_ID;
+         BILLING_RETURN_BASE_URL; no other keys
+  D.2.1  webhook auth confirm — Stripe-Signature header +
+         STRIPE_WEBHOOK_SECRET; no session cookie; no ownership check
+  D.3.1  error shapes — Stripe API failure → 503 billing_unavailable
+         ({error_code: "billing_unavailable", error_message: "billing
+         is temporarily unavailable — try again"}); Stripe-side
+         validation error → 500 (logged; config issue); portal with
+         no customer → 400 billing_not_configured (A.5.1)
+  D.4.1  client-side tier refresh — the frontend invalidates
+         ['users','me'] on return from Stripe (the success URL); GET
+         /users/me response gains subscription_status for a past_due
+         prompt; no polling, no push
+  D.5.1  boundary confirm — designTracker [3.9] = the billing
+         mechanism; dollarTracker = pricing; account setup; live
+         keys; tax; refunds; revenue; ToS; coupons; portal config
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - ERROR_USER_MESSAGES — + billing_not_configured ("no billing
+    account — subscribe first"); + billing_unavailable ("billing is
+    temporarily unavailable — try again")
+  - SUBSCRIPTION_STATUS_TO_TIER mapping — {active, trialing, past_due}
+    → premium; the rest → noob (A.2.1)
+  - BILLING_SUCCESS_PATH = "/profile?billing=success"
+  - BILLING_CANCEL_PATH = "/profile?billing=cancel"
+  - STRIPE_WEBHOOK_EVENTS = ("customer.subscription.created",
+    "customer.subscription.updated", "customer.subscription.deleted")
+
+Config / secrets (inventory per [0.7])
+  - creds/secrets.env (secrets): STRIPE_API_KEY; STRIPE_WEBHOOK_SECRET
+    — already in [0.7] inventory
+  - .env (config, tracked, non-secret): STRIPE_PRICE_ID;
+    BILLING_RETURN_BASE_URL — added by A.3.1; the values are dollar's
+    to set (live)
+
+Cross-references / amendments triggered
+  - [3.4] appendium — A.1.1 user row columns + stripe_customer_id +
+    subscription_id + subscription_status; A.3.1 GET /users/me
+    response + subscription_status (A.1.1, D.4.1)
+  - [3.1] appendium A4 — A.3.1 API-level set + billing_unavailable
+    (503) + billing_not_configured (400) (A.5.1, D.3.1)
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.10] rate limiting: per-IP for anonymous; submission rate limit;
+    login rate limit
+  - Phase 4 [4.6] billing UI: the upgrade button; the portal link;
+    the past_due prompt (subscription_status); the invalidate
+    ['users','me'] on return from Stripe
+  - devTracker: services/billing/ modules (checkout.py; portal.py;
+    webhook.py; subscription.py); the three columns migration on the
+    user row; the stripe_events table migration; ERROR_USER_MESSAGES
+    entries; STRIPE_PRICE_ID + BILLING_RETURN_BASE_URL in .env
+  - deployTracker: Stripe webhook endpoint URL registered in the
+    Stripe Dashboard (dollar's); HTTPS for the webhook (Stripe
+    requires HTTPS)
+  - dollarTracker: pricing; account setup; live keys; tax; refunds;
+    revenue; ToS; coupons; portal config; Stripe Dashboard product/
+    price configuration
+  - The pending appendiums: [3.4] appendium (three Stripe columns +
+    subscription_status in GET /users/me); [3.1] appendium A4
+    (billing_unavailable + billing_not_configured)
+
+================================================================================
+END OF designTracker-3.9 WRITEUP
+================================================================================

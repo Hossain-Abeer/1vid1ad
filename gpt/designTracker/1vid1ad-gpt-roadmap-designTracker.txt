@@ -886,6 +886,9 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
                   + ad_required (403) + job_not_completed (409)
                   ([3.8]-D.2.1 / C.5.1). See [3.1] writeup,
                   appendium A3.
+      Appendium A4: A.3.1 API-level set + billing_unavailable (503) +
+                  billing_not_configured (400) ([3.9]-A.5.1 / D.3.1).
+                  See [3.1] writeup, appendium A4.
 
 [ ] 3.2  FRONTEND–BACKEND BRIDGE
     What  : Decide transport between frontend and backend.
@@ -903,7 +906,12 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
     What  : Decide profile structure, per-user settings, lifecycle.
     Why   : Objective 2 — user profile.
     How   : TBD — settled at 3.4.
-    Where : pipeline stage 3 — profile data.
+    Where : pipeline stage 3 — profile.
+      Appendium A1: A.1.1 user row columns + three Stripe columns
+                  (stripe_customer_id; subscription_id; subscription_
+                  status; [3.9]-A.1.1); A.3.1 GET /users/me response
+                  + subscription_status ([3.9]-D.4.1). See [3.4]
+                  writeup, appendium A1.
 
 [ ] 3.5  SESSION & STATE MANAGEMENT
     What  : Decide application state handling (auth session, active jobs,

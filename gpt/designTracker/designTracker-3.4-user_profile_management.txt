@@ -889,3 +889,45 @@ OPEN ITEMS / CARRIED FORWARD
 ================================================================================
 END OF designTracker-3.4 WRITEUP
 ================================================================================
+
+================================================================================
+APPENDIUM A1 — amends [3.4]
+================================================================================
+Appended : 2026-12-28
+Amends   : [3.4] — User profile management (A.1.1 user row column set;
+           A.3.1 GET /users/me response shape)
+Reason   : [3.9] settled the Stripe integration — the user row gains
+           three Stripe columns; the GET /users/me response gains
+           subscription_status so the UI can show a past_due prompt
+           ([3.9]-C.2.1).
+
+CHANGES
+
+  A1.1  A.1.1 user row columns — + three Stripe columns
+        Was : auth: email; email_verified; password_hash; google_id;
+              github_id; cookies_blob. profile: tier; parallel_downloads;
+              default_quality. timestamps: created_at; updated_at;
+              last_login_at. PK user_id. Derived: has_cookies;
+              oauth_providers; storage_used_bytes.
+        Now : + Stripe columns: stripe_customer_id varchar nullable
+              unique; subscription_id varchar nullable unique;
+              subscription_status varchar nullable. Read with the
+              existing row fetch. The tier column remains the
+              entitlement column.
+              Source: [3.9]-A.1.1.
+
+  A1.2  A.3.1 GET /users/me response — + subscription_status
+        Was : {user_id, email, email_verified, oauth_providers, tier,
+              parallel_downloads, default_quality, has_cookies,
+              storage_used_bytes, created_at, last_login_at}.
+        Now : + subscription_status (nullable — from the user row per
+              A1.1); the UI uses it for a "payment failed — update
+              payment method" prompt ([3.9]-C.2.1).
+              Source: [3.9]-D.4.1.
+
+  A1.3  Derived fields — unchanged; oauth_providers unchanged;
+        storage_used_bytes unchanged.
+
+================================================================================
+END APPENDIUM A1
+================================================================================
