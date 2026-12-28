@@ -1,0 +1,1387 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.7] TIER ENFORCEMENT
+================================================================================
+File     : designTracker-3.7-tier_enforcement.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.7]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  Tier enforcement — the tier model and lookup (Part A), the tier-check
+  logic filling the slots sequenced by [3.6]-A.1.1 (Part B), the error
+  taxonomy and response shapes the checks produce (Part C), and the code
+  home and boundary with [3.8] ads / [3.9] billing / [3.10] rate limiting
+  (Part D).
+
+SCOPE
+  Includes: tier enum values; tier → cap mapping; tier lookup mechanism
+  per request; no per-user override; no total-download count quota;
+  extensibility; the 4K gate condition; per-platform available_tiers
+  check; playlist policy enforcement (API-side N); default_quality
+  fallback (confirm); effective cap compute (confirm); check order within
+  the slots; anonymous-equivalent tier; platform_unsupported ownership;
+  the 4K gate error; per-platform unavailable-tier error; playlist
+  truncation/limit warnings; 429 tier_cap_reached (confirm); new API-level
+  error_code registration; services/tiers/ module and function list;
+  function interface (pure vs DB-accessing); boundary with [3.8] ads;
+  boundary with [3.9] billing; boundary with [3.10] rate limiting.
+  Explicitly excludes: the POST /jobs sequence ([3.6]-A.1.1 — slots exist,
+  [3.7] fills them); the atomic INCRBY mechanics ([3.6]-B.3.1); playlist
+  detection/expansion mechanics ([3.6]-B.1.1/B.2.1/B.5.1); the ad gate
+  mechanism ([3.8]); the Stripe billing/tier change mechanism ([3.9]);
+  per-IP rate limiting and submission rate limit ([3.10]); the profile
+  preferences PATCH validation ([3.4]-B.1.1/B.2.1 settled); the
+  effective_cap formula ([3.4]-B.1.1 settled); tier cap values ([1.3]-
+  B.7.1 settled); the 429 shape ([1.3]-B.4.1); the 4K tier definition
+  ([1.1]-B.1.5); the platform available_tiers field ([1.2]-C.1.1);
+  Turnstile ([1.1]-B.5.6 / [3.3]-E.3.1); quota infrastructure ([1.5]-
+  D.3.5 — USER_QUOTA_BYTES=None).
+
+QUESTION
+  What is the tier model and how is the tier looked up per request; what
+  logic fills the tier-check slots sequenced at [3.6]-A.1.1 and in what
+  order; what error statuses and codes do the checks produce; and where
+  does the tier logic live and what is its boundary with ads, billing,
+  and rate limiting?
+
+SETTLED FORM
+  Part A — string enum Literal["noob","premium"]; DB varchar column with
+  a CHECK constraint (or app-level validation); constants TIER_NOOB,
+  TIER_PREMIUM; TIER_CAPS dict in constants.py (lookup by tier string);
+  DB read per request (session → user_id → user row → tier — matches
+  [0.2]-C.10.1; fresh; no cache; no invalidation coupling); no per-user
+  cap override (preference can only lower via min(pref, tier_cap)); no
+  total-download count quota at v1 (four gates: concurrency cap, 4K
+  premium-only, playlist policy, ad gate); additive extensibility (new
+  tier = extend Literal + TIER_CAPS entry + constant; new gate = new pure
+  function in services/tiers/).
+  Part B — 4K gate on effective quality — quality == "4k" and tier !=
+  "premium" → 403 quality_requires_premium; the omitted-quality path
+  never reaches it (pref fallback to 720p per [3.4]-B.3.1); per-platform
+  available_tiers check — explicit request unavailable → 400
+  quality_unavailable; defaulted quality unavailable → fall back to
+  highest available tier below the requested ceiling; playlist N
+  (API-side) — supports_playlist == False → N=1; noob → N=1; premium →
+  N=min(count,5); warnings per C.3.1; effective quality confirm —
+  requested if given; else pref if set and available else 720p; gates
+  run on effective quality; effective cap confirm — TIER_CAPS[tier] if
+  pref NULL else min(pref, TIER_CAPS[tier]); check order — policy lookup
+  (platform_unsupported [1.2]) → effective quality → availability → 4K
+  gate → playlist N → effective cap → INCRBY; anonymous = noob-
+  equivalent quality/playlist gates; cap check skipped (no user_id → no
+  counter); Turnstile is the anonymous gate; platform_unsupported is
+  [1.2]'s platform check at the head of the order — not a tier gate.
+  Part C — 403 Forbidden {error_code: "quality_requires_premium",
+  error_message: "4K requires a premium subscription", tier, quality};
+  400 Bad Request {error_code: "quality_unavailable", error_message:
+  "this platform does not offer this quality", quality, platform_id};
+  top-level warnings array in the 201 response {jobs: [...],
+  warnings: [{code, message, ...}]} — codes playlist_truncated
+  (premium, count > 5) and playlist_requires_premium (noob, count > 1);
+  empty array when none; 429 tier_cap_reached confirmed unchanged (limit
+  = effective_cap, active = current counter after rollback, tier);
+  both new codes registered in ERROR_USER_MESSAGES (constants.py) +
+  appendium to [3.1]-A.3.1; envelope unchanged.
+  Part D — services/tiers/ module with pure functions get_tier(user_id),
+  effective_quality(...), check_availability(...), check_premium_gate(...),
+  playlist_n(...), effective_cap(...) + constants entries; one DB-
+  touching function get_tier(user_id); the router passes tier into the
+  rest; tests use plain values without DB; ad gate is [3.8]'s; [3.9]
+  writes the tier field via webhook; [3.7] reads fresh per request; no
+  cache/hook/invalidation; boundary holds — [3.7] = per-user cap gate;
+  [3.10] = per-IP limits, submission rate limit, bounded queue.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.1]-B.3.1 settled two-tier freemium (noob ad-supported 2 parallel;
+  premium $5/mo unlimited no ads 5 parallel); [0.1]-B.5.1 settled caps
+  2/5 with "user chooses within cap"; [0.1]-B.6.1 settled lean premium
+  value v1; [0.1]-C.5.1 + A1 settled multi-user + anonymous; [0.2]-
+  C.10.1 settled Redis-backed rate limiter + DB tier lookup; [1.1]-
+  B.1.5 settled 5 quality tiers with 4K premium-only (4K gate at
+  FastAPI before enqueue → [3.7]); [1.1]-B.3.5 settled playlist policy
+  (noob single; premium ≤5; tier check at FastAPI); [1.2]-C.1.1
+  settled per-platform available_tiers (selecting an unavailable tier
+  → error); [1.2]-D.5.1 settled platform_unsupported (platform check,
+  not tier); [1.3]-B.4.1 settled the 429 tier_cap_reached shape;
+  [1.3]-B.7.1 settled TIER_CAP_NOOB=2, TIER_CAP_PREMIUM=5 constants;
+  [1.3]-B.8.1 settled anonymous — no user counter, per-IP → [3.10];
+  [1.3]-D.8.1 settled boundary [1.3]/[3.10]; [1.5]-D.3.5 settled
+  quota infra (USER_QUOTA_BYTES=None); [3.3]-E.3.1 settled Turnstile
+  anonymous-only; [3.4]-A.1.1 settled tier field on user row (default
+  noob); [3.4]-B.1.1 settled effective_cap = tier_cap if NULL else
+  min(pref, tier_cap); [3.4]-B.2.1 settled default_quality PATCH
+  validates against tier; [3.4]-B.3.1 settled no tier-change hook —
+  computed at use, default_quality falls back to 720p; [3.6]-A.1.1
+  SEQUENCED the tier-check slots — 4K gate; playlist policy;
+  platform_unsupported; effective cap compute — and said "the LOGIC
+  inside each slot is [3.7]'s"; [3.6]-B.1.1 settled API pre-resolve
+  (extractor_key + playlist_count + first 5 URLs); [3.6]-B.3.1
+  settled atomic INCRBY N; [3.6]-B.4.1 settled 201 {jobs: [...]};
+  [0.4]-E.3.1 settled 3.7 → services/tiers/. [3.7] fills the slots
+  [3.6] sequenced; settles the tier model, the check logic, the error
+  taxonomy, and the code home/boundary.
+
+OBJECTIVE TIE
+  [0.1]-B.3.1   two-tier freemium → A (model) + B (gates) + C (errors)
+  [0.1]-B.5.1   caps 2/5; user chooses within cap → B.5.1 (effective
+                cap) + A.4.1 (no override)
+  [0.1]-B.6.1   lean premium v1 → A.5.1 (no count quota); the four
+                gates settled; ad gate is [3.8]'s
+  [0.1]-C.5.1 + A1  multi-user + anonymous → B.7.1 (anonymous-
+                equivalent tier)
+  [0.1] A3      aspects — see WHERE
+  [0.2]-C.10.1  Redis-backed rate limiter + DB tier lookup → A.3.1
+                (DB read per request)
+  [0.4]-E.3.1   3.7 → services/tiers/ → D.1.1 (module) + D.2.1
+                (functions)
+  [1.1]-B.1.5   5 quality tiers; 4K premium-only → B.1.1 (4K gate)
+  [1.1]-B.3.5   playlist policy → B.3.1 (API-side N)
+  [1.2]-C.1.1   per-platform available_tiers → B.2.1 (availability
+                check)
+  [1.2]-D.5.1   platform_unsupported → B.8.1 (confirmed [1.2]'s, not
+                a tier gate)
+  [1.3]-B.4.1   429 tier_cap_reached shape → C.4.1 (unchanged; limit
+                = effective_cap)
+  [1.3]-B.7.1   TIER_CAP_NOOB/PREMIUM → A.2.1 (TIER_CAPS dict)
+  [1.3]-B.8.1   anonymous no counter → B.7.1 (skip cap check)
+  [1.3]-D.8.1   boundary [1.3]/[3.10] → D.5.1
+  [1.5]-D.3.5   quota infra USER_QUOTA_BYTES=None → A.5.1 (no count
+                quota)
+  [3.3]-E.3.1   Turnstile anonymous-only → B.7.1 (Turnstile is the
+                anonymous gate)
+  [3.4]-A.1.1   tier field on user row (default noob) → A.1.1 (enum)
+                + A.3.1 (lookup)
+  [3.4]-B.1.1   effective_cap formula → B.5.1 (confirm)
+  [3.4]-B.2.1   default_quality PATCH validates against tier → B.4.1
+                (effective quality)
+  [3.4]-B.3.1   no tier-change hook → B.4.1 (fallback) + D.4.1 (no
+                invalidation)
+  [3.6]-A.1.1   tier-check slots sequenced → B.1–B.8 fill them
+  [3.6]-B.1.1   API pre-resolve → B.2.1 (availability input) +
+                B.3.1 (playlist N input)
+  [3.6]-B.3.1   atomic INCRBY N → B.5.1 (effective_cap input)
+  [3.6]-B.4.1   201 {jobs: [...]} → C.3.1 (warnings array additive)
+
+IF UNDECIDED
+  The tier-check slots sequenced at [3.6]-A.1.1 would have no logic —
+  the pipeline has holes. The tier enum would be a string convention
+  without constants — inconsistent lookup. The tier lookup would be
+  either DB-per-request (default) or cached (with invalidation
+  coupling to [3.9]) — the boundary would be improvised. The 4K gate
+  would error with an unspecified status (402? 403? 422? — a
+  discussion not had). The availability check's status and error
+  semantics would be open. The playlist warnings would have no home
+  in the 201 response. The new error codes would be ad-hoc strings.
+  The services/tiers/ functions would be inline in the router or
+  scattered. The check order — platform fact vs user fact — would
+  depend on code path. The anonymous-equivalent tier would be
+  ambiguous. The boundary with [3.8] / [3.9] / [3.10] would be
+  unpoliced.
+
+FILTERS
+  F1  commercial-ready at foundation — the monetization gates are the
+      product's commercial heart; every check honest
+  F2  modularity ([0.1] A3) — services/tiers/ is a module; pure
+      functions separable; per-check testable
+  F3  consistency with [3.6]-A.1.1 (slots), [3.4]-B.1.1/B.2.1/B.3.1
+      (prefs; effective cap; fallback), [1.1]-B.1.5/B.3.5 (4K;
+      playlist), [1.2]-C.1.1 (available_tiers), [1.3]-B.7.1/B.8.1
+      (caps; anonymous)
+  F4  honesty — errors explain the cause; platform fact first; user
+      fact second; cap third
+  F5  local-first — tier from local DB; no cloud
+  F6  reproducibility — tier values and error codes as constants;
+      deterministic checks
+  F7  progressive activation — additive (new tier = constant + entry;
+      new gate = new function); count quota deferred; ad gate [3.8];
+      billing [3.9]
+  F8  VoiceBuddy comparison — [3.7] is all-NEW; VoiceBuddy [3.7] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [3.7] fills the tier-check
+slots [3.6]-A.1.1 sequenced in the POST /jobs pipeline. It sits above
+[1.3]'s queue mechanics and [1.1]'s engine; below [3.8] ads, [3.9]
+billing, [3.10] rate limiting. Anchors: [0.1]-B.3.1/B.5.1/B.6.1;
+[0.2]-C.10.1; [0.4]-E.3.1; [1.1]-B.1.5/B.3.5; [1.2]-C.1.1/D.5.1;
+[1.3]-B.4.1/B.7.1/B.8.1/D.8.1; [1.5]-D.3.5; [3.3]-E.3.1;
+[3.4]-A.1.1/B.1.1/B.2.1/B.3.1; [3.6]-A.1.1/B.1.1/B.3.1/B.4.1.
+VoiceBuddy [3.7] was different content — [3.7] is all-NEW; no
+inheritance. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — TIER MODEL & LOOKUP
+--------------------------------------------------------------------------------
+
+1. [3.7]-A.1 — Tier enum values
+
+  Teaching: [0.1]-B.3.1 settled two tiers — "noob" and "premium" — as
+  the freemium model; [3.4]-A.1.1 settled the tier field on the user
+  row, default noob; [1.3]-B.7.1 settled TIER_CAP_NOOB = 2 /
+  TIER_CAP_PREMIUM = 5. The enum values are settled by convention; the
+  storage type and the exact string spelling need confirming so every
+  consumer agrees.
+
+  Options:
+    A.1.1  String enum — Literal["noob", "premium"]; DB varchar column
+           with a CHECK constraint (or app-level validation); constants
+           TIER_NOOB = "noob", TIER_PREMIUM = "premium" in constants.py.
+           Matches [0.1]-B.3.1 spelling; readable in the DB; adding a
+           tier = extend the Literal + a constant (migration if CHECK).
+    A.1.2  DB ENUM type — Postgres native enum. Enforced in the DB;
+           adding a value needs ALTER TYPE (migration); less flexible.
+    A.1.3  Integer tier — 0 = noob, 1 = premium. Compact; opaque in the
+           DB; not [0.1]-B.3.1's naming.
+
+  Recommendation: A.1.1 — string enum, constants, varchar; matches the
+  settled naming; readable; additive.
+  SETTLED: A.1.1.
+
+2. [3.7]-A.2 — Tier → cap mapping
+
+  Teaching: [1.3]-B.7.1 settled TIER_CAP_NOOB = 2, TIER_CAP_PREMIUM = 5
+  as constants; "tier from DB; cap = lookup by tier". The mapping shape
+  (a constants dict vs DB rows vs per-user overrides) needs confirming.
+
+  Options:
+    A.2.1  Constants dict — TIER_CAPS = {"noob": TIER_CAP_NOOB,
+           "premium": TIER_CAP_PREMIUM} in constants.py; lookup by tier
+           string. Matches [1.3]-B.7.1; one place; a cap change is an
+           amendment to [1.3]-B.7.1 + a constant change (appendium
+           evidence per [0.7]-D.6).
+    A.2.2  DB per-tier config rows — a tier_config table. Editable
+           without a deploy; over-engineering for two tiers; contradicts
+           [1.3]-B.7.1's "constants".
+    A.2.3  Per-user override column. Extra state; contradicts [0.1]-
+           B.5.1's cap model.
+
+  Recommendation: A.2.1 — constants dict; lookup by tier string; per
+  [1.3]-B.7.1.
+  SETTLED: A.2.1.
+
+3. [3.7]-A.3 — Tier lookup mechanism per request
+
+  Teaching: [0.2]-C.10.1 settled "Redis-backed rate limiter + DB tier
+  lookup"; [3.3]-D.1.1 settled sessions live in Redis (session holds
+  user_id); [3.9] billing will change the tier field via webhook. A
+  cached tier would go stale on upgrade unless invalidated — [3.3]-
+  D.6.1's invalidation triggers are password/email change / account
+  deletion / logout-all, NOT tier change. The user row is read anyway
+  on the auth path.
+
+  Options:
+    A.3.1  DB read per request — session → user_id → user row → tier;
+           matches [0.2]-C.10.1; tier change ([3.9]) is visible
+           immediately; no invalidation machinery. One extra column
+           read on the already-read row; always fresh.
+    A.3.2  Redis cache — tier cached per user_id; invalidate on tier
+           change (webhook [3.9]). Saves a DB read; adds invalidation
+           coupling to [3.9]; stale-on-miss bug risk.
+    A.3.3  Tier in session data — session holds tier. Stale on upgrade/
+           downgrade until re-login; contradicts fresh lookup.
+
+  Recommendation: A.3.1 — DB read per request; matches [0.2]-C.10.1;
+  always fresh; no invalidation coupling.
+  SETTLED: A.3.1.
+
+4. [3.7]-A.4 — No per-user override
+
+  Teaching: [0.1]-B.5.1 settled the cap is tier-driven; the user may
+  lower their own preference within the cap ([3.4]-B.1.1 —
+  parallel_downloads nullable; effective = min(pref, tier_cap)). The
+  question: is there also an admin/per-user override of the cap itself?
+
+  Options:
+    A.4.1  No override — the tier sets the cap; the preference can only
+           lower it (min(pref, tier_cap)); no admin column. Simple;
+           consistent with [0.1]-B.5.1 + [3.4]-B.1.1; a special cap = a
+           tier change (billing [3.9]).
+    A.4.2  Admin per-user cap column. Flexibility; extra state; bypasses
+           the tier model; contradicts the freemium model.
+    A.4.3  Per-user cap only (no tier). Loses the tier model.
+
+  Recommendation: A.4.1 — no override; preference can only lower; a
+  cap change = tier change.
+  SETTLED: A.4.1.
+
+5. [3.7]-A.5 — No total-download count quota
+
+  Teaching: [0.1]-B.6.1 settled "lean premium value v1 — ad-free + 5
+  parallel + unlimited messaging; no extra perks". [0.1]-B.4.1 settled
+  the noob model — "1 video downloaded for 1 ad prompted". [1.5]-D.3.5
+  settled the storage quota infrastructure — USER_QUOTA_BYTES = None
+  (unlimited default) with a Redis counter. Is there also a per-tier
+  count quota (downloads per day/month)?
+
+  Options:
+    A.5.1  No count quota at v1 — the four gates are: concurrency cap
+           (2/5), 4K premium-only, playlist policy (1/≤5), and the ad
+           gate ([3.8]); "unlimited downloads" holds for both tiers
+           (noob is ad-gated, not count-capped). Matches [0.1]-B.6.1;
+           no new machinery; a count quota later is additive.
+    A.5.2  Noob daily count cap (e.g. N per day). Extra protection; not
+           settled; adds counters + a new error code.
+    A.5.3  Count-quota infrastructure now, None default. Aspect 7
+           consistency; but no basis in any settled decision; machinery
+           with no consumer.
+
+  Recommendation: A.5.1 — no count quota at v1; the four gates as
+  settled; a count quota is additive if commercialization asks.
+  SETTLED: A.5.1.
+
+6. [3.7]-A.6 — Extensibility (new tier / new gate)
+
+  Teaching: aspect 7 — progressive activation. A third tier (e.g.
+  "supporter") or a new gate (e.g. a premium-only fast lane) would be
+  additive if the tier model is built to extend.
+
+  Options:
+    A.6.1  Additive — new tier = extend the Literal + a TIER_CAPS entry
+           + a constant; new gate = a new pure function in services/
+           tiers/ slotted into the [3.6]-A.1.1 sequence; no rework.
+           Matches [3.7]'s module design (D.1); simple.
+    A.6.2  DB-driven tier config. No code change for a new tier; over-
+           engineered for two tiers.
+    A.6.3  No extensibility — hard-coded two tiers. Simplest; a new tier
+           is a rewrite.
+
+  Recommendation: A.6.1 — additive; new tier = constant + entry; new
+  gate = new function.
+  SETTLED: A.6.1.
+
+--------------------------------------------------------------------------------
+PART B — TIER-CHECK SLOTS (FILL [3.6]-A.1.1'S SLOTS)
+--------------------------------------------------------------------------------
+
+7. [3.7]-B.1 — 4K gate condition
+
+  Teaching: [1.1]-B.1.5 settled 4K premium-only; [3.6]-A.1.1 left a
+  tier-check slot for it. [3.4]-B.2.1 settled default_quality PATCH
+  validates 4K only for premium. The gate fires on the EFFECTIVE
+  quality — but note the interaction: if quality is omitted and the
+  pref is 4K for a noob, [3.4]-B.3.1 settles the fallback to 720p (not
+  an error). So the gate only ever fires on an EXPLICITLY requested 4K
+  from a noob.
+
+  Options:
+    B.1.1  Gate on effective quality — quality == "4k" and tier !=
+           "premium" → reject 403 quality_requires_premium; the
+           omitted-quality path never reaches it (pref fallback per
+           [3.4]-B.3.1 to 720p). Matches [1.1]-B.1.5 + [3.4]-B.3.1;
+           explicit request → honest error; pref → silent fallback.
+    B.1.2  Gate on the requested quality only — prefs never gated. Same
+           effect; simpler wording; equivalent.
+    B.1.3  Silent downgrade 4K → 1080p for noob. No error; user asked
+           4K got 1080p — surprising.
+
+  Recommendation: B.1.1 — gate on effective quality; explicit 4K from
+  noob → 403; pref 4K from noob → falls back to 720p ([3.4]-B.3.1).
+  SETTLED: B.1.1.
+
+8. [3.7]-B.2 — Per-platform available_tiers check
+
+  Teaching: [1.2]-C.1.1 settled per-platform available_tiers —
+  "selecting an unavailable tier → error"; [1.2]-C.1.1 also noted the
+  height-ceiling fallback exists in the selector but the policy error
+  takes precedence. The check runs against the platform policy from the
+  pre-resolve's extractor_key ([3.6]-B.1.1).
+
+  Options:
+    B.2.1  Check effective quality ∈ policy.available_tiers → else 400
+           quality_unavailable; for a DEFAULTED quality (pref/720p)
+           unavailable on this platform → fall back to the highest tier
+           in available_tiers (below the requested ceiling) rather than
+           error. Honest for explicit requests; graceful for defaults;
+           platform fact first.
+    B.2.2  Error on any unavailable quality including defaults. Simpler;
+           a 720p default on a 480p-only platform errors — brittle.
+    B.2.3  Skip the check — rely on the height-ceiling selector.
+           Contradicts [1.2]-C.1.1's "selecting an unavailable tier →
+           error".
+
+  Recommendation: B.2.1 — explicit request unavailable → 400
+  quality_unavailable; defaulted quality unavailable → fall back to
+  highest available.
+  SETTLED: B.2.1.
+
+9. [3.7]-B.3 — Playlist policy enforcement
+
+  Teaching: [1.1]-B.3.5 settled the policy — noob: --no-playlist
+  (playlist URL yields first/single video); premium: playlist ≤5 videos
+  → 5 jobs; >5 truncate with warning. [3.6]-B.1.1 settled the API
+  pre-resolve (flat-playlist, first 5 video URLs, playlist_count);
+  [3.6]-B.2.1 settled N separate jobs; [3.6]-B.3.1 settled N =
+  min(playlist_count, 5) at INCRBY. With the API-side pre-resolve, the
+  playlist is already expanded to individual video URLs — no
+  --no-playlist flag is needed at the worker; the policy is an API-
+  side N computation.
+
+  Options:
+    B.3.1  API-side N — policy.supports_playlist == False → N = 1;
+           playlist_count > 1 and tier == noob → N = 1 (first video
+           URL); tier == premium → N = min(playlist_count, 5); warning
+           when truncated/limited (C.3.1). Matches [3.6]-B.1.1/B.5.1
+           (individual video URLs per expanded job — worker sees a
+           plain video job); no worker flag.
+    B.3.2  Worker --no-playlist flag for noob + API expansion for
+           premium. Two code paths; the worker's URL is already a
+           single-video URL from the pre-resolve — the flag is
+           redundant.
+    B.3.3  Reject playlist URLs for noob. Harsher; [1.1]-B.3.5 says
+           "playlist URL yields first/single video" — accept with the
+           first video.
+
+  Recommendation: B.3.1 — API-side N: supports_playlist false → 1;
+  noob → 1; premium → min(count, 5); warnings per C.3.1.
+  SETTLED: B.3.1.
+
+10. [3.7]-B.4 — default_quality fallback (confirm)
+
+  Teaching: [3.4]-B.3.1 settled: no tier-change hook; at enqueue,
+  quality omitted → pref if set else 720p; if the stored preference is
+  unavailable for the current tier (4K for noob) → fall back to 720p.
+  Confirm this is the effective-quality computation feeding B.1/B.2.
+
+  Options:
+    B.4.1  Confirm — effective quality = requested if given; else pref
+           if set and available for tier else 720p; the gate checks
+           (B.1/B.2) run on the effective quality. Matches [3.4]-B.3.1;
+           consistent.
+    B.4.2  Re-decide at [3.7]. Contradicts [3.4]-B.3.1.
+
+  Recommendation: B.4.1 — confirm; effective quality feeds the gates.
+  SETTLED: B.4.1.
+
+11. [3.7]-B.5 — Effective cap compute (confirm)
+
+  Teaching: [3.4]-B.1.1 settled effective_cap = tier_cap if
+  parallel_downloads is NULL else min(pref, tier_cap); [3.6]-B.3.1
+  settled the atomic INCRBY N uses it. Confirm the formula is the
+  input to the cap check.
+
+  Options:
+    B.5.1  Confirm — effective_cap(tier, parallel_downloads_pref) =
+           TIER_CAPS[tier] if pref NULL else min(pref, TIER_CAPS[tier]);
+           the INCRBY result ≤ effective_cap → proceed. Matches [3.4]-
+           B.1.1 + [3.6]-B.3.1; consistent.
+    B.5.2  Different formula. Contradicts [3.4]-B.1.1.
+
+  Recommendation: B.5.1 — confirm the formula; the INCRBY check uses it.
+  SETTLED: B.5.1.
+
+12. [3.7]-B.6 — Check order within the slots
+
+  Teaching: [3.6]-A.1.1 sequenced: pre-resolve → tier-check slots (4K
+  gate; playlist policy; platform_unsupported) → effective cap compute
+  → INCRBY. Within the slots the order determines which error a user
+  sees when multiple conditions fail. Platform facts (what the platform
+  offers) vs user facts (what the user is allowed) vs the cap.
+
+  Options:
+    B.6.1  Policy lookup (extractor_key → policy; platform_unsupported
+           if unknown — [1.2]) → effective quality compute (B.4.1) →
+           availability check (B.2.1) → 4K gate (B.1.1) → playlist N
+           (B.3.1) → effective cap (B.5.1) → INCRBY. Platform fact →
+           user fact → cap; honest errors ("this platform has no 4K"
+           before "you need premium"); matches the pre-resolve output
+           order.
+    B.6.2  4K gate before availability. A noob asking 4K on a no-4K
+           platform gets "need premium" instead of "platform has no 4K".
+    B.6.3  Any order — first failing check wins. Non-deterministic
+           errors across code paths.
+
+  Recommendation: B.6.1 — policy lookup → effective quality →
+  availability → 4K gate → playlist → cap → INCRBY.
+  SETTLED: B.6.1.
+
+13. [3.7]-B.7 — Anonymous-equivalent tier
+
+  Teaching: [0.1] A1 settled anonymous public access via Turnstile;
+  [1.3]-B.8.1 settled anonymous has no per-user counter (per-IP rate
+  limit → [3.10]); [3.3]-E.3.1 settled Turnstile anonymous-only.
+  Anonymous users have no tier field — the gates need an equivalent.
+
+  Options:
+    B.7.1  Anonymous = noob-equivalent gates — no 4K (403
+           quality_requires_premium); playlist → N = 1 (warning per
+           C.3.1); the per-user cap check is skipped (no user_id → no
+           counter; per-IP rate limit [3.10]); Turnstile is the
+           anonymous gate ([1.1]-B.5.6). Matches the base tier being
+           noob ([3.4]-A.1.1 default); no counter for anonymous
+           ([1.3]-B.8.1).
+    B.7.2  Anonymous = premium-equivalent. Gives away the premium perks
+           to non-registered users.
+    B.7.3  Anonymous limited to single video + 720p only. Stricter than
+           noob; contradicts the base-tier model.
+
+  Recommendation: B.7.1 — anonymous = noob-equivalent quality/playlist
+  gates; cap skipped (no counter); Turnstile is the gate.
+  SETTLED: B.7.1.
+
+14. [3.7]-B.8 — platform_unsupported is not a tier gate
+
+  Teaching: [3.6]-A.1.1 listed platform_unsupported in the tier-check
+  slots list; [1.2]-D.5.1 settled it as the unknown-extractor_key
+  failure from the policy lookup (get_policy raises UnknownPlatformError).
+  It is a platform fact, not a tier check.
+
+  Options:
+    B.8.1  Confirm — platform_unsupported is [1.2]'s platform check (the
+           policy lookup at the head of B.6.1); [3.7] does not own it.
+           Honest ownership; the lookup precedes the tier checks.
+    B.8.2  Move it into [3.7]. Wrong owner; [1.2]-D.5.1 settled it.
+
+  Recommendation: B.8.1 — confirm; [1.2]'s platform check at the head of
+  the order; not a tier gate.
+  SETTLED: B.8.1.
+
+--------------------------------------------------------------------------------
+PART C — ERROR TAXONOMY & RESPONSE SHAPES
+--------------------------------------------------------------------------------
+
+15. [3.7]-C.1 — 4K gate error
+
+  Teaching: [3.1]-A.4.1 settled FastAPI defaults + the API-level codes
+  in use (410, 429, 403, 422, 404, 401, 400, 409); [3.1]-A.3.1 settled
+  the error envelope {error_code, error_message, …per-code extras};
+  [3.6]-D.1.1 added the API-level service_unavailable (503). The 4K
+  gate rejection needs a status + an error_code.
+
+  Options:
+    C.1.1  403 Forbidden — {error_code: "quality_requires_premium",
+           error_message: "4K requires a premium subscription",
+           tier: "noob", quality: "4k"} — API-level error_code (new;
+           appendium to [3.1]-A.3.1). 403 is in the settled set;
+           "authenticated but not allowed" is exactly the semantics;
+           extras carry the context.
+    C.1.2  402 Payment Required. The code is in the RFC set but NOT in
+           [3.1]-A.4.1's settled list; would need an appendium; 402 is
+           rarely supported by clients/proxies.
+    C.1.3  422 Unprocessable Entity. Collides with FastAPI's Pydantic
+           validation shape ([3.2]-B.2.1 normalises 422 →
+           validation_error) — conflates two meanings.
+
+  Recommendation: C.1.1 — 403 + quality_requires_premium; extras tier +
+  quality.
+  SETTLED: C.1.1.
+
+16. [3.7]-C.2 — Per-platform unavailable-tier error
+
+  Teaching: [1.2]-C.1.1 settled "selecting an unavailable tier →
+  error"; the status + code are open. This is a platform fact, not a
+  permission — "this platform does not offer this quality".
+
+  Options:
+    C.2.1  400 Bad Request — {error_code: "quality_unavailable",
+           error_message: "this platform does not offer this quality",
+           quality: "4k", platform_id: "youtube"} — API-level code
+           (new; appendium to [3.1]-A.3.1). 400 in the settled set; a
+           request whose value is invalid for this platform is a bad
+           request; extras carry context.
+    C.2.2  422 — like C.1.3, collides with FastAPI's validation shape.
+           Conflates meanings.
+    C.2.3  409 Conflict. Wrong semantics — not a state conflict.
+
+  Recommendation: C.2.1 — 400 + quality_unavailable; extras quality +
+  platform_id.
+  SETTLED: C.2.1.
+
+17. [3.7]-C.3 — Playlist truncation / limit warnings
+
+  Teaching: [1.1]-B.3.5 settled ">5 truncate with warning" for premium;
+  the noob case yields the first video — [1.1]-B.3.5 doesn't name a
+  warning. [3.6]-B.4.1 settled the 201 {jobs: [...]} array response.
+  The warning needs a home.
+
+  Options:
+    C.3.1  Top-level warnings: [{code, message, ...}] array in the 201
+           response — {jobs: [...], warnings: [...]}; codes:
+           playlist_truncated (premium, count > 5 — message "playlist
+           truncated to the first 5 videos") and
+           playlist_requires_premium (noob, count > 1 — message
+           "playlists require premium — downloading the first video
+           only"); empty array when no warnings; appendium to [3.1]-
+           B.1.1. Additive on the [3.6]-B.4.1 shape; the client renders
+           a notice; both cases covered.
+    C.3.2  Log-only. No user-visible notice; the user wonders why 5 of
+           12 videos downloaded.
+    C.3.3  Per-job flag — on the job objects. The warning is per-
+           submission, not per-job.
+
+  Recommendation: C.3.1 — top-level warnings array; codes
+  playlist_truncated + playlist_requires_premium; appendium to [3.1]-
+  B.1.1.
+  SETTLED: C.3.1.
+
+18. [3.7]-C.4 — 429 tier_cap_reached unchanged
+
+  Teaching: [1.3]-B.4.1 settled the 429 shape {error_code:
+  "tier_cap_reached", limit: N, active: M, tier: "noob" | "premium"};
+  [3.6]-B.3.1 settled the atomic INCRBY N uses it. Confirm no change.
+
+  Options:
+    C.4.1  Confirm — 429 {error_code: "tier_cap_reached", limit, active,
+           tier} — the limit is the effective_cap (B.5.1); active is the
+           current counter after rollback; unchanged from [1.3]-B.4.1.
+           Consistent.
+    C.4.2  Add extras. Unneeded.
+
+  Recommendation: C.4.1 — confirm; limit = effective_cap.
+  SETTLED: C.4.1.
+
+19. [3.7]-C.5 — New API-level error_code registration
+
+  Teaching: [3.1]-A.3.1's API-level set already includes
+  tier_cap_reached, quota_exceeded, rate_limited, service_unavailable
+  (via the [3.1] appendium A1), not_found, auth errors, Turnstile errors,
+  validation_error (normalised 422). Two new codes are added here:
+  quality_requires_premium, quality_unavailable. They are API-level
+  (HTTP responses), distinct from the job-terminal set ([1.1]-D.2.1 +
+  appendiums).
+
+  Options:
+    C.5.1  Register both in ERROR_USER_MESSAGES (constants.py) + an
+           appendium to [3.1]-A.3.1 (API-level set extended) — envelope
+           shape unchanged {error_code, error_message, …extras}.
+           Consistent with the settled taxonomy; the API-level vs job-
+           terminal split holds ([2.1]-C.4 gap note).
+    C.5.2  Ad-hoc messages only. Inconsistent; no registry.
+
+  Recommendation: C.5.1 — register in constants; appendium to [3.1]-
+  A.3.1; envelope unchanged.
+  SETTLED: C.5.1.
+
+--------------------------------------------------------------------------------
+PART D — CODE HOME & BOUNDARY
+--------------------------------------------------------------------------------
+
+20. [3.7]-D.1 — Module home & function list
+
+  Teaching: [0.4]-E.3.1 settled 3.7 → services/tiers/. The functions
+  the tier checks need: tier lookup; effective quality; availability
+  check; premium gate; playlist N; effective cap. One module vs per-
+  function modules vs inline.
+
+  Options:
+    D.1.1  services/tiers/ with pure functions: get_tier(user_id);
+           effective_quality(requested, pref, tier, policy);
+           check_availability(quality, policy);
+           check_premium_gate(quality, tier); playlist_n(playlist_count,
+           tier, policy); effective_cap(tier, pref); plus constants.py
+           entries (TIER_CAPS, gates). One module; pure functions
+           testable without a DB; the job router composes them per
+           B.6.1.
+    D.1.2  A TierService class. OOP; more ceremony for stateless
+           functions.
+    D.1.3  Everything inline in the jobs router. No module boundary;
+           harder to test.
+
+  Recommendation: D.1.1 — services/tiers/ module; pure functions;
+  constants entries.
+  SETTLED: D.1.1.
+
+21. [3.7]-D.2 — Function interface — pure vs DB-accessing
+
+  Teaching: [0.1]-C.10 modularity — the tier logic is a replaceable
+  unit. The user row is already read on the auth path (A.3.1); only
+  get_tier needs the DB; the other functions are pure on their inputs
+  (tier string, policy, quality, pref).
+
+  Options:
+    D.2.1  Pure functions on inputs + one DB-touching get_tier(user_id);
+           the caller (jobs router) passes tier into the rest; tests
+           use plain values without a DB. Clean unit boundaries;
+           trivially testable; matches [3.6]-A.1.1's pipeline (the
+           router orchestrates).
+    D.2.2  Every function reads the DB itself. Coupled; tests need a
+           DB; redundant reads.
+    D.2.3  Functions mutate state (e.g. increment counters). Wrong —
+           the INCRBY is [3.6]'s ([3.6]-B.3.1).
+
+  Recommendation: D.2.1 — pure functions + one DB-touching get_tier;
+  the router passes the tier.
+  SETTLED: D.2.1.
+
+22. [3.7]-D.3 — Boundary with [3.8] ads
+
+  Teaching: [0.1]-B.4.1 settled the noob ad model — "1 video downloaded
+  for 1 ad prompted"; [3.8] owns the ad-serving mechanics; [3.1]-B.12.1
+  settled no API-level ad endpoint at [3.1] (a gate endpoint is [3.8]'s
+  call). The ad gate is a noob-tier gate — but its mechanism is [3.8]'s,
+  not [3.7]'s.
+
+  Options:
+    D.3.1  Confirm — the noob ad gate is [3.8]'s; [3.7] owns the
+           quality/playlist/cap gates only; the tier string is the input
+           [3.8] reads to decide ad-gating. Clean ownership; [3.8] may
+           add a gate endpoint ([3.1]-B.12.1).
+    D.3.2  Fold the ad gate into [3.7]. Wrong owner; [3.8] is a whole
+           subsection for it.
+
+  Recommendation: D.3.1 — ad gate is [3.8]'s; [3.7] supplies the tier;
+  boundary holds.
+  SETTLED: D.3.1.
+
+23. [3.7]-D.4 — Boundary with [3.9] billing
+
+  Teaching: [3.9] owns Stripe mechanics and the tier change (webhook →
+  user row tier field); [3.7]-A.3.1's DB lookup reads that field per
+  request — no cache, so no invalidation coupling. [3.4]-B.3.1 settled
+  no tier-change hook for preferences — computed at use.
+
+  Options:
+    D.4.1  Confirm — [3.9] writes the tier field on the user row
+           (webhook); [3.7]'s DB lookup sees it immediately; no cache,
+           no hook, no invalidation; the 429 extras carry the tier
+           field so the UI can prompt an upgrade. Clean; no coupling;
+           the upgrade path works without session invalidation.
+    D.4.2  Tier change also invalidates sessions. Unneeded with A.3.1's
+           fresh read; worse UX.
+
+  Recommendation: D.4.1 — [3.9] writes the field; [3.7] reads fresh; no
+  invalidation.
+  SETTLED: D.4.1.
+
+24. [3.7]-D.5 — Boundary with [3.10] rate limiting
+
+  Teaching: [1.3]-B.8.1 settled anonymous has no per-user counter —
+  per-IP rate limit → [3.10]; [1.3]-D.8.1 settled the boundary — [1.3]
+  = per-user cap mechanics; [3.10] = per-IP + submission rate limits +
+  bounded queue if adopted. [3.6]-A.1.1's sequence has the INCRBY slot;
+  the per-IP limit is a separate layer.
+
+  Options:
+    D.5.1  Confirm — [3.7] owns the per-user cap gate (via effective_cap
+           in the INCRBY, [3.6]-B.3.1); [3.10] owns per-IP limits for
+           anonymous, submission rate limits, and any bounded-queue;
+           [3.7] does not implement rate limiting. Consistent with
+           [1.3]-D.8.1; no overlap.
+    D.5.2  Fold per-IP into [3.7]. Duplicates [3.10]; wrong owner.
+
+  Recommendation: D.5.1 — boundary holds; [3.7] = per-user cap; [3.10]
+  = rate limits.
+  SETTLED: D.5.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.7] is ALL-NEW for 1vid1ad — VoiceBuddy [3.7] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (24 settled decision points):
+  A.1–A.6   tier model & lookup (enum; cap mapping; DB read per
+            request; no override; no count quota; extensibility)
+  B.1–B.8   tier-check slots (4K gate; availability; playlist N;
+            effective quality; effective cap; check order; anonymous-
+            equivalent; platform_unsupported ownership)
+  C.1–C.5   error taxonomy & shapes (4K gate 403; availability 400;
+            warnings array; 429 confirm; new code registration)
+  D.1–D.5   code home & boundary (services/tiers/ module; pure
+            functions; boundary with [3.8] ads; [3.9] billing; [3.10]
+            rate limiting)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.7]): [0.1]-B.3.1 / B.5.1 / B.6.1 (freemium; caps; lean
+premium); [0.1]-C.5.1 + A1 (multi-user + anonymous); [0.2]-C.10.1 (DB
+tier lookup); [0.4]-E.3.1 (services/tiers/); [1.1]-B.1.5 (5 tiers;
+4K premium-only); [1.1]-B.3.5 (playlist policy); [1.2]-C.1.1
+(available_tiers); [1.2]-D.5.1 (platform_unsupported); [1.3]-B.4.1
+(429 shape); [1.3]-B.7.1 (TIER_CAP_NOOB/PREMIUM); [1.3]-B.8.1
+(anonymous no counter); [1.3]-D.8.1 (boundary); [1.5]-D.3.5 (quota
+infra); [3.3]-E.3.1 (Turnstile anonymous-only); [3.4]-A.1.1 (tier
+field); [3.4]-B.1.1 (effective_cap formula); [3.4]-B.2.1
+(default_quality PATCH validation); [3.4]-B.3.1 (no tier-change
+hook); [3.6]-A.1.1 (slots sequenced); [3.6]-B.1.1 (pre-resolve);
+[3.6]-B.3.1 (INCRBY N); [3.6]-B.4.1 (201 {jobs: [...]}); aspects
+([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.7] is all-NEW.
+  VoiceBuddy [3.7] was different content. 1vid1ad [3.7] is tier
+  enforcement. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.1], [0.2], [0.4], [1.1], [1.2], [1.3], [1.5],
+  [3.3], [3.4], [3.6]).
+
+Note 2 — Discussion before [3.7] split: designTracker vs dollarTracker.
+  Before the split was proposed, the question arose whether tier
+  enforcement belongs in designTracker or dollarTracker. Verdict:
+  designTracker — correctly placed. The split is enforcement (design)
+  vs commercial substance (dollar):
+    - Tier enforcement is system behaviour — checks on every POST
+      /jobs — Phase 3 WebApp Logic.
+    - The slots [3.6]-A.1.1 sequenced must be filled in designTracker
+      ("the pipeline is revealed sequentially" — [0.1]-A.1).
+    - Six earlier designTracker decisions already pre-figured the
+      tier checks: [0.1]-B.3.1 (two-tier model); [1.1]-B.1.5 (4K
+      premium-only); [1.1]-B.3.5 (playlist policy); [1.3]-B.7.1
+      (TIER_CAP_NOOB/PREMIUM); [3.4]-B.1.1 (effective_cap); [3.6]-
+      A.1.1 (the slots).
+    - Aspect 3 (monetization-readiness): design builds the gate-ready
+      interface; dollar attaches the money.
+    - dollarTracker scope per §0: billing, ads, scale, commercial-
+      server provisioning — none of those is system behaviour.
+  The boundary: designTracker [3.7] = mechanism (enum; lookup; 4K
+  gate; playlist policy; error taxonomy; check order); dollarTracker
+  = business (pricing; cap-value amendments; new tier definitions;
+  commercial docs; provisioning; ad network; Stripe billing; tier
+  change). Tier VALUES (2, 5, 4K, 5-video) were settled in
+  designTracker as shape-settling; dollarTracker may amend them later
+  via appendium to [1.3]-B.7.1 / [1.1]-B.1.5.
+
+Note 3 — Tier enum storage.
+  [3.7]-A.1.1 — string enum Literal["noob", "premium"]; DB varchar
+  column with a CHECK constraint (or app-level validation); constants
+  TIER_NOOB = "noob", TIER_PREMIUM = "premium". Readable in the DB;
+  matches [0.1]-B.3.1's naming; adding a tier = extend the Literal + a
+  constant (+ migration if CHECK).
+
+Note 4 — No cached tier.
+  [3.7]-A.3.1 — DB read per request (session → user_id → user row →
+  tier); matches [0.2]-C.10.1; always fresh; no cache; no invalidation
+  coupling to [3.9]. The [3.9] webhook writes the tier field; the
+  next request sees it. [3.3]-D.6.1's invalidation triggers
+  (password/email change, account deletion, logout-all) are not
+  affected.
+
+Note 5 — No per-user cap override, no count quota.
+  [3.7]-A.4.1 — the tier sets the cap; the user preference can only
+  lower it via min(pref, tier_cap). No admin override column; a
+  special cap = a tier change (billing [3.9]).
+  [3.7]-A.5.1 — no total-download count quota at v1. The four gates:
+  concurrency cap (2/5), 4K premium-only, playlist policy (1/≤5), and
+  the ad gate ([3.8]). "Unlimited downloads" holds for both tiers
+  (noob is ad-gated, not count-capped). A count quota later is
+  additive.
+
+Note 6 — Check order (the honest error sequence).
+  [3.7]-B.6.1 — policy lookup (extractor_key → policy;
+  platform_unsupported if unknown — [1.2]) → effective quality compute
+  (B.4.1) → availability check (B.2.1) → 4K gate (B.1.1) → playlist N
+  (B.3.1) → effective cap (B.5.1) → INCRBY ([3.6]-B.3.1). Platform
+  fact first ("this platform does not offer this quality" before "you
+  need premium"), user fact second, cap third. A noob asking 4K on a
+  platform that has no 4K gets "quality_unavailable" (400), not
+  "quality_requires_premium" (403).
+
+Note 7 — 4K gate only fires on explicitly requested 4K.
+  [3.7]-B.1.1 — the gate checks the effective quality. The omitted-
+  quality path — default_quality pref 4K for noob — never reaches the
+  gate because [3.4]-B.3.1 settles the fallback to 720p. Only an
+  explicit quality="4k" from a noob is an error (403
+  quality_requires_premium).
+
+Note 8 — Availability check on defaulted quality — fall back, don't
+error.
+  [3.7]-B.2.1 — an explicitly requested quality unavailable on this
+  platform → 400 quality_unavailable. A defaulted quality (pref or
+  720p) unavailable on this platform → fall back to the highest tier
+  in available_tiers below the requested ceiling (no error). Honest
+  for explicit requests; graceful for defaults.
+
+Note 9 — Playlist N is API-side; no worker --no-playlist flag.
+  [3.7]-B.3.1 — with the API pre-resolve ([3.6]-B.1.1), the playlist
+  is already expanded to individual video URLs; the policy is an API-
+  side N computation: supports_playlist false → 1; noob → 1 (first
+  video); premium → min(count, 5). No --no-playlist flag at the
+  worker — the worker sees a plain video job ([3.6]-B.5.1).
+
+Note 10 — Anonymous = noob-equivalent.
+  [3.7]-B.7.1 — anonymous users: no 4K (403 quality_requires_premium);
+  playlist → N = 1 (warning per C.3.1); cap check skipped (no user_id
+  → no counter — [1.3]-B.8.1); Turnstile is the anonymous gate
+  ([1.1]-B.5.6 / [3.3]-E.3.1). Per-IP rate limit → [3.10].
+
+Note 11 — platform_unsupported is [1.2]'s, not a tier gate.
+  [3.7]-B.8.1 — the policy lookup at the head of the check order
+  (B.6.1) raises UnknownPlatformError → platform_unsupported. That
+  is [1.2]-D.5.1's; [3.7] does not own it. [3.6]-A.1.1 listed it in
+  the slot list; [3.7] confirms ownership stays with [1.2].
+
+Note 12 — Error statuses — 403 vs 402 vs 422; 400 vs 422 vs 409.
+  4K gate error ([3.7]-C.1.1): 403 Forbidden — 402 not in the settled
+  set [3.1]-A.4.1; 422 collides with FastAPI's Pydantic validation
+  normalisation ([3.2]-B.2.1 → validation_error). New API-level
+  error_code quality_requires_premium. Extras: tier, quality.
+  Availability error ([3.7]-C.2.1): 400 Bad Request — 422 same
+  collision; 409 wrong semantics. New API-level error_code
+  quality_unavailable. Extras: quality, platform_id.
+
+Note 13 — Playlist warnings — top-level array.
+  [3.7]-C.3.1 — the 201 response is {jobs: [...], warnings: [...]}
+  (appendium to [3.1]-B.1.1 + the [3.6]-B.4.1 array shape). Two
+  warning codes: playlist_truncated (premium, count > 5 — "playlist
+  truncated to the first 5 videos"); playlist_requires_premium (noob,
+  count > 1 — "playlists require premium — downloading the first video
+  only"). Empty array when no warnings. The warning is per-submission,
+  not per-job.
+
+Note 14 — New API-level error_code set entries.
+  [3.7]-C.5.1 — quality_requires_premium + quality_unavailable are
+  API-level (HTTP responses) — distinct from the job-terminal set
+  ([1.1]-D.2.1 + appendiums). Both registered in ERROR_USER_MESSAGES
+  (constants.py) + appendium to [3.1]-A.3.1. The API-level vs job-
+  terminal split holds ([2.1]-C.4 gap note).
+
+Note 15 — services/tiers/ module, pure functions.
+  [3.7]-D.1.1 — functions: get_tier(user_id); effective_quality(
+  requested, pref, tier, policy); check_availability(quality, policy);
+  check_premium_gate(quality, tier); playlist_n(playlist_count, tier,
+  policy); effective_cap(tier, pref); plus constants.py entries
+  (TIER_CAPS, gates).
+  [3.7]-D.2.1 — pure on inputs + one DB-touching get_tier; the router
+  passes tier into the rest; tests use plain values without DB.
+
+Note 16 — Boundaries confirmed.
+  [3.7]-D.3.1 — ad gate is [3.8]'s; [3.7] supplies the tier string;
+  [3.8] owns the ad-serving mechanism; a gate endpoint is [3.8]'s
+  call ([3.1]-B.12.1).
+  [3.7]-D.4.1 — [3.9] writes the tier field via webhook; [3.7]'s DB
+  lookup reads fresh; no cache, no hook, no invalidation; the 429
+  extras carry the tier so the UI can prompt an upgrade.
+  [3.7]-D.5.1 — [3.7] owns the per-user cap gate (via effective_cap
+  in the INCRBY, [3.6]-B.3.1); [3.10] owns per-IP limits for
+  anonymous, submission rate limits, and any bounded-queue.
+
+Note 17 — Pending appendiums triggered by [3.7].
+  [3.1] appendium A2 — API-level set extended with
+  quality_requires_premium (403) + quality_unavailable (400) (C.1.1,
+  C.2.1, C.5.1); envelope unchanged.
+  [3.1] appendium A2 — B.1.1 response extended with top-level warnings
+  array {jobs: [...], warnings: [...]} — codes playlist_truncated +
+  playlist_requires_premium (C.3.1).
+  Per [0.8]-D.2.1 "one appendium per change event": both changes are
+  one event ([3.7]) → one appendium A2 covering both.
+
+Note 18 — Aspects honoured.
+  Modularity — services/tiers/ module; pure functions separable;
+  per-check testable.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — the monetization gates: 4K gate, cap,
+  playlist cap; ad gate is [3.8]; tier change is [3.9].
+  Portability — no absolute paths; tier constants in constants.py.
+  Local-first — tier from local DB.
+  Reproducibility — tier values and error codes as constants;
+  deterministic checks.
+  Progressive activation — new tier = new constant; new check = new
+  function; new per-tier gate adds without rework.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — tier enforcement. Sits
+  above [1.3]'s queue mechanics and [1.1]'s engine; below [3.8] ads,
+  [3.9] billing, [3.10] rate limiting. The tier checks fill the slots
+  [3.6]-A.1.1 sequenced in the POST /jobs pipeline.
+
+POSITION
+  Phase 3, seventh subsection. Follows [3.1] (service contract), [3.2]
+  (bridge), [3.3] (auth), [3.4] (profile), [3.5] (session & state),
+  [3.6] (queue handling). Precedes [3.8] (ads), [3.9] (billing),
+  [3.10] (rate limiting).
+
+PREDECESSOR
+  [0.1] (two-tier freemium; caps; lean premium; multi-user +
+  anonymous; aspects); [0.2]-C.10.1 (DB tier lookup); [0.4]-E.3.1
+  (services/tiers/); [1.1]-B.1.5 (4K premium-only); [1.1]-B.3.5
+  (playlist policy); [1.2]-C.1.1 (available_tiers); [1.2]-D.5.1
+  (platform_unsupported); [1.3]-B.4.1 (429 shape); [1.3]-B.7.1
+  (TIER_CAP_NOOB/PREMIUM); [1.3]-B.8.1 (anonymous no counter);
+  [1.3]-D.8.1 (boundary); [1.5]-D.3.5 (quota infra); [3.3]-E.3.1
+  (Turnstile anonymous-only); [3.4]-A.1.1 (tier field); [3.4]-B.1.1
+  (effective_cap); [3.4]-B.2.1 (default_quality PATCH validation);
+  [3.4]-B.3.1 (no tier-change hook); [3.6]-A.1.1 (slots sequenced);
+  [3.6]-B.1.1 (pre-resolve); [3.6]-B.3.1 (INCRBY N); [3.6]-B.4.1
+  (201 {jobs: [...]}).
+
+SUCCESSOR
+  [3.8] ads (ad-serving mechanics; the noob ad gate; a gate endpoint
+  is [3.8]'s call — [3.1]-B.12.1); [3.9] billing (Stripe mechanics;
+  tier change via webhook → user row tier field; [3.7]-A.3.1 reads
+  fresh); [3.10] rate limiting (per-IP for anonymous; submission rate
+  limit; login rate limit; bounded-queue if adopted); Phase 4 [4.4]
+  download flow UI (4K gate error rendering; warnings rendering);
+  Phase 4 [4.6] billing UI (upgrade prompt from 429 tier_cap_reached
+  extras); devTracker (services/tiers/ module; constants entries;
+  api/ jobs router composition; the new error codes in
+  ERROR_USER_MESSAGES); deployTracker (no change at [3.7]);
+  dollarTracker (tier value amendments via appendium to [1.3]-B.7.1 /
+  [1.1]-B.1.5; pricing; new tier definitions; commercial docs).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives (freemium; caps; lean premium;
+                       multi-user + anonymous); [0.2]-C.10.1 (DB tier
+                       lookup); [0.4]-E.3.1 (services/tiers/); [1.1]-
+                       B.1.5 (4K premium-only); [1.1]-B.3.5 (playlist
+                       policy); [1.2]-C.1.1 (available_tiers); [1.2]-
+                       D.5.1 (platform_unsupported); [1.3]-B.4.1 (429
+                       shape); [1.3]-B.7.1 (TIER_CAP_NOOB/PREMIUM);
+                       [1.3]-B.8.1 (anonymous no counter); [1.3]-D.8.1
+                       (boundary); [1.5]-D.3.5 (quota infra); [3.3]-
+                       E.3.1 (Turnstile anonymous-only); [3.4]-A.1.1
+                       (tier field); [3.4]-B.1.1 (effective_cap);
+                       [3.4]-B.2.1 (default_quality PATCH validation);
+                       [3.4]-B.3.1 (no tier-change hook); [3.6]-A.1.1
+                       (slots sequenced); [3.6]-B.1.1 (pre-resolve);
+                       [3.6]-B.3.1 (INCRBY N); [3.6]-B.4.1 (201
+                       {jobs: [...]}); engineer direction (confirm
+                       all recommendations).
+Processing           : settle the tier enum values; the tier → cap
+                       mapping; the tier lookup mechanism; no per-user
+                       override; no count quota; extensibility; the
+                       4K gate condition; the per-platform
+                       available_tiers check; the playlist policy
+                       enforcement; the default_quality fallback
+                       (confirm); the effective cap compute (confirm);
+                       the check order; the anonymous-equivalent tier;
+                       platform_unsupported ownership; the 4K gate
+                       error; the unavailable-tier error; the playlist
+                       warnings; 429 confirm; new error_code
+                       registration; services/tiers/ module; pure
+                       functions; boundary with [3.8] / [3.9] / [3.10].
+Output               : the [3.7] spec — the tier model; the tier-check
+                       logic; the error taxonomy; the code home and
+                       boundary.
+Software / libraries : PostgreSQL (user row tier field);
+                       SQLAlchemy 2 (ORM); Pydantic (request validation);
+                       FastAPI (error responses); constants.py
+                       (TIER_NOOB; TIER_PREMIUM; TIER_CAPS; ERROR_USER_
+                       MESSAGES; gates).
+Pipeline position    : pipeline stage 3 — tier enforcement (Phase 3,
+                       seventh subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.6]-A.1.1 sequenced the tier-check slots (4K gate; playlist
+  policy; platform_unsupported; effective cap compute) and said "the
+  LOGIC inside each slot is [3.7]'s". [0.1]-B.3.1 / B.5.1 / B.6.1
+  settled the freemium model and caps; [1.1]-B.1.5 / B.3.5 settled
+  the 4K gate and playlist policy; [1.2]-C.1.1 / D.5.1 settled
+  available_tiers and platform_unsupported; [1.3]-B.4.1 / B.7.1 /
+  B.8.1 / D.8.1 settled the 429 shape, cap constants, anonymous, and
+  the [1.3]/[3.10] boundary; [3.4]-A.1.1 / B.1.1 / B.2.1 / B.3.1
+  settled the tier field, effective_cap, default_quality PATCH
+  validation, and no tier-change hook. [3.7] fills the slots and
+  settles the model, the check logic, the error taxonomy, and the
+  code home/boundary.
+
+Suggestions (if any)
+  Part A — tier model: string enum (A.1.1); TIER_CAPS dict (A.2.1);
+    DB read per request (A.3.1); no per-user override (A.4.1); no
+    count quota (A.5.1); additive extensibility (A.6.1).
+  Part B — slots: 4K gate on effective quality (B.1.1); available_
+    tiers check with default fallback (B.2.1); API-side playlist N
+    (B.3.1); effective quality confirm (B.4.1); effective cap confirm
+    (B.5.1); check order — policy → quality → availability → 4K →
+    playlist → cap → INCRBY (B.6.1); anonymous = noob-equivalent
+    (B.7.1); platform_unsupported is [1.2]'s (B.8.1).
+  Part C — errors: 403 quality_requires_premium (C.1.1); 400
+    quality_unavailable (C.2.1); top-level warnings array (C.3.1);
+    429 confirm (C.4.1); new code registration (C.5.1).
+  Part D — code/boundary: services/tiers/ module (D.1.1); pure
+    functions + one DB-touching get_tier (D.2.1); ad gate is [3.8]'s
+    (D.3.1); [3.9] writes tier; [3.7] reads fresh (D.4.1); boundary
+    with [3.10] holds (D.5.1).
+
+Recommendation
+  Adopt the chosen items. String enum tier; TIER_CAPS dict; DB read
+  per request (fresh; no cache; no invalidation coupling to [3.9]);
+  no per-user override; no count quota at v1 (the four gates);
+  additive extensibility. The check order is policy lookup →
+  effective quality → availability → 4K gate → playlist N → effective
+  cap → INCRBY — platform fact first, user fact second, cap third.
+  The 4K gate fires on effective quality (only explicit 4K from noob
+  → 403 quality_requires_premium; pref 4K falls back to 720p per
+  [3.4]-B.3.1). The availability check errors on explicit request
+  (400 quality_unavailable), falls back on defaulted quality. Playlist
+  N is API-side (no worker --no-playlist flag). Anonymous = noob-
+  equivalent; cap skipped (no counter); Turnstile is the gate.
+  platform_unsupported is [1.2]'s at the head of the order. The 201
+  response gains a top-level warnings array (codes playlist_truncated;
+  playlist_requires_premium). 429 tier_cap_reached unchanged (limit =
+  effective_cap). Both new API-level codes registered in constants +
+  appendium to [3.1]-A.3.1. services/tiers/ module; pure functions +
+  one DB-touching get_tier; the router composes them. Boundaries
+  with [3.8] ads, [3.9] billing, [3.10] rate limiting confirmed.
+
+Decision + reason
+  ADOPTED — engineer confirmed all four parts (A, B, C, D) after
+  consultation.
+  Settled content (cited by handle):
+    [3.7]-A.1  A.1.1  string enum Literal["noob","premium"]; DB
+                        varchar + CHECK or app validation; constants
+                        TIER_NOOB; TIER_PREMIUM
+    [3.7]-A.2  A.2.1  TIER_CAPS dict in constants.py; lookup by tier
+                        string
+    [3.7]-A.3  A.3.1  DB read per request — session → user_id → user
+                        row → tier; matches [0.2]-C.10.1; fresh; no
+                        cache; no invalidation coupling
+    [3.7]-A.4  A.4.1  no per-user cap override; preference can only
+                        lower via min(pref, tier_cap); a cap change =
+                        tier change
+    [3.7]-A.5  A.5.1  no count quota at v1 — four gates: concurrency
+                        cap; 4K premium-only; playlist policy; ad
+                        gate ([3.8])
+    [3.7]-A.6  A.6.1  additive extensibility — new tier = extend
+                        Literal + TIER_CAPS entry + constant; new gate
+                        = new pure function in services/tiers/
+    [3.7]-B.1  B.1.1  4K gate on effective quality — quality == "4k"
+                        and tier != "premium" → 403
+                        quality_requires_premium; omitted-quality path
+                        never reaches it (pref fallback per [3.4]-
+                        B.3.1 to 720p)
+    [3.7]-B.2  B.2.1  per-platform available_tiers check — explicit
+                        request unavailable → 400 quality_unavailable;
+                        defaulted quality unavailable → fall back to
+                        highest available tier below requested ceiling
+    [3.7]-B.3  B.3.1  API-side playlist N — supports_playlist ==
+                        False → N=1; noob → N=1 (first video);
+                        premium → N=min(count,5); warnings per C.3.1
+    [3.7]-B.4  B.4.1  effective quality confirm — requested if given;
+                        else pref if set and available else 720p;
+                        gates run on effective quality
+    [3.7]-B.5  B.5.1  effective cap confirm — TIER_CAPS[tier] if pref
+                        NULL else min(pref, TIER_CAPS[tier]); INCRBY
+                        result ≤ effective_cap → proceed
+    [3.7]-B.6  B.6.1  check order — policy lookup (platform_unsupported
+                        [1.2]) → effective quality → availability →
+                        4K gate → playlist N → effective cap → INCRBY
+    [3.7]-B.7  B.7.1  anonymous = noob-equivalent quality/playlist
+                        gates; cap check skipped (no user_id → no
+                        counter); Turnstile is the anonymous gate
+    [3.7]-B.8  B.8.1  platform_unsupported is [1.2]'s platform check
+                        (head of B.6.1 order); not a tier gate
+    [3.7]-C.1  C.1.1  403 Forbidden {error_code:
+                        "quality_requires_premium", error_message:
+                        "4K requires a premium subscription", tier,
+                        quality} — new API-level code (appendium to
+                        [3.1]-A.3.1)
+    [3.7]-C.2  C.2.1  400 Bad Request {error_code:
+                        "quality_unavailable", error_message: "this
+                        platform does not offer this quality", quality,
+                        platform_id} — new API-level code (appendium)
+    [3.7]-C.3  C.3.1  top-level warnings array in the 201 response
+                        {jobs: [...], warnings: [{code, message, ...}]}
+                        — codes playlist_truncated (premium, count >
+                        5) and playlist_requires_premium (noob, count
+                        > 1); empty array when none; appendium to
+                        [3.1]-B.1.1
+    [3.7]-C.4  C.4.1  429 {error_code: "tier_cap_reached", limit,
+                        active, tier} — limit = effective_cap;
+                        unchanged
+    [3.7]-C.5  C.5.1  both new codes registered in ERROR_USER_MESSAGES
+                        (constants.py) + appendium to [3.1]-A.3.1;
+                        envelope unchanged
+    [3.7]-D.1  D.1.1  services/tiers/ module — pure functions
+                        get_tier(user_id); effective_quality(...);
+                        check_availability(...); check_premium_gate(...);
+                        playlist_n(...); effective_cap(...); constants
+                        entries
+    [3.7]-D.2  D.2.1  pure functions on inputs + one DB-touching
+                        get_tier(user_id); router passes tier into the
+                        rest; tests use plain values without DB
+    [3.7]-D.3  D.3.1  ad gate is [3.8]'s; [3.7] owns quality/playlist/
+                        cap gates only; tier string is the input [3.8]
+                        reads
+    [3.7]-D.4  D.4.1  [3.9] writes the tier field via webhook; [3.7]'s
+                        DB lookup sees it immediately; no cache, no
+                        hook, no invalidation
+    [3.7]-D.5  D.5.1  boundary holds — [3.7] = per-user cap gate via
+                        effective_cap; [3.10] = per-IP limits,
+                        submission rate limit, bounded queue
+  Reason: filters — commercial-ready at foundation; modularity;
+  consistency with [3.6]-A.1.1 / [3.4] / [1.1] / [1.2] / [1.3];
+  honesty (platform fact → user fact → cap); local-first;
+  reproducibility; progressive activation.
+
+Contribution to pipeline
+  Pipeline stage 3 — tier enforcement (Phase 3, seventh subsection).
+  Index: tier model & lookup; tier-check slots; error taxonomy &
+  response shapes; code home & boundary.
+
+Expected output
+  The [3.7] spec — tier model; tier-check logic; error taxonomy; code
+  home and boundary. Ties to project goals (freemium model gates;
+  caps; 4K premium; playlist policy; honest errors; clean module) and
+  portfolio value (clean tier module; pure functions; documented
+  error taxonomy; honest boundaries).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Tier model & lookup
+  A.1.1  string enum Literal["noob", "premium"]; DB varchar column
+         with CHECK constraint (or app-level validation); constants
+         TIER_NOOB = "noob", TIER_PREMIUM = "premium" in constants.py
+  A.2.1  TIER_CAPS = {"noob": TIER_CAP_NOOB, "premium":
+         TIER_CAP_PREMIUM} in constants.py; lookup by tier string
+  A.3.1  DB read per request — session → user_id → user row → tier;
+         matches [0.2]-C.10.1; always fresh; no cache; no invalidation
+         coupling to [3.9]
+  A.4.1  no per-user cap override; preference can only lower via
+         min(pref, tier_cap); a cap change = tier change (billing
+         [3.9])
+  A.5.1  no count quota at v1 — four gates: concurrency cap (2/5);
+         4K premium-only; playlist policy (1/≤5); ad gate ([3.8]);
+         "unlimited downloads" holds for both tiers (noob is ad-gated,
+         not count-capped)
+  A.6.1  additive extensibility — new tier = extend the Literal + a
+         TIER_CAPS entry + a constant; new gate = a new pure function
+         in services/tiers/
+
+Part B — Tier-check slots (fill [3.6]-A.1.1's slots)
+  B.1.1  4K gate on effective quality — quality == "4k" and tier !=
+         "premium" → 403 quality_requires_premium; the omitted-
+         quality path never reaches it (pref fallback per [3.4]-B.3.1
+         to 720p)
+  B.2.1  per-platform available_tiers check — explicit request
+         unavailable → 400 quality_unavailable; defaulted quality
+         unavailable → fall back to highest available tier below the
+         requested ceiling
+  B.3.1  API-side playlist N — supports_playlist == False → N=1;
+         noob → N=1 (first video); premium → N=min(count,5); warnings
+         per C.3.1
+  B.4.1  effective quality confirm — requested if given; else pref if
+         set and available for tier else 720p; gates run on effective
+         quality
+  B.5.1  effective cap confirm — TIER_CAPS[tier] if pref NULL else
+         min(pref, TIER_CAPS[tier]); INCRBY result ≤ effective_cap →
+         proceed
+  B.6.1  check order — policy lookup (extractor_key → policy;
+         platform_unsupported if unknown — [1.2]) → effective quality
+         compute → availability check → 4K gate → playlist N →
+         effective cap → INCRBY
+  B.7.1  anonymous = noob-equivalent quality/playlist gates; cap
+         check skipped (no user_id → no counter; per-IP rate limit
+         [3.10]); Turnstile is the anonymous gate ([1.1]-B.5.6)
+  B.8.1  platform_unsupported is [1.2]'s platform check at the head
+         of B.6.1's order; not a tier gate; [3.7] does not own it
+
+Part C — Error taxonomy & response shapes
+  C.1.1  403 Forbidden — {error_code: "quality_requires_premium",
+         error_message: "4K requires a premium subscription", tier,
+         quality} — new API-level code (appendium to [3.1]-A.3.1)
+  C.2.1  400 Bad Request — {error_code: "quality_unavailable",
+         error_message: "this platform does not offer this quality",
+         quality, platform_id} — new API-level code (appendium)
+  C.3.1  top-level warnings array in the 201 response {jobs: [...],
+         warnings: [{code, message, ...}]} — codes playlist_truncated
+         (premium, count > 5 — "playlist truncated to the first 5
+         videos") and playlist_requires_premium (noob, count > 1 —
+         "playlists require premium — downloading the first video
+         only"); empty array when none; appendium to [3.1]-B.1.1
+  C.4.1  429 {error_code: "tier_cap_reached", limit, active, tier} —
+         limit = effective_cap; active = current counter after
+         rollback; unchanged from [1.3]-B.4.1
+  C.5.1  both new codes registered in ERROR_USER_MESSAGES
+         (constants.py) + appendium to [3.1]-A.3.1; envelope unchanged
+         {error_code, error_message, …extras}
+
+Part D — Code home & boundary
+  D.1.1  services/tiers/ module — pure functions get_tier(user_id);
+         effective_quality(requested, pref, tier, policy);
+         check_availability(quality, policy);
+         check_premium_gate(quality, tier);
+         playlist_n(playlist_count, tier, policy);
+         effective_cap(tier, pref); constants.py entries (TIER_CAPS;
+         gates)
+  D.2.1  pure functions on inputs + one DB-touching get_tier(user_id);
+         the router passes tier into the rest; tests use plain values
+         without DB
+  D.3.1  ad gate is [3.8]'s; [3.7] owns quality/playlist/cap gates
+         only; the tier string is the input [3.8] reads to decide
+         ad-gating
+  D.4.1  [3.9] writes the tier field on the user row (webhook); [3.7]'s
+         DB lookup sees it immediately; no cache, no hook, no
+         invalidation; the 429 extras carry the tier so the UI can
+         prompt an upgrade
+  D.5.1  boundary holds — [3.7] = per-user cap gate (via effective_cap
+         in the INCRBY, [3.6]-B.3.1); [3.10] = per-IP limits for
+         anonymous, submission rate limits, bounded queue
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - TIER_NOOB = "noob"
+  - TIER_PREMIUM = "premium"
+  - TIER_CAPS = {"noob": TIER_CAP_NOOB, "premium": TIER_CAP_PREMIUM}
+    (TIER_CAP_NOOB / TIER_CAP_PREMIUM from [1.3]-B.7.1)
+  - PREMIUM_ONLY_TIERS = {"4k"}
+  - DEFAULT_QUALITY_FALLBACK = "720p"
+  - ERROR_USER_MESSAGES — + quality_requires_premium ("4K requires a
+    premium subscription"); + quality_unavailable ("this platform
+    does not offer this quality")
+  - WARNING_MESSAGES — playlist_truncated ("playlist truncated to the
+    first 5 videos"); playlist_requires_premium ("playlists require
+    premium — downloading the first video only")
+
+Config / secrets (inventory per [0.7])
+  - No new config or secret parameters at [3.7]. Existing [1.3] /
+    [3.4] parameters unchanged.
+
+Cross-references / amendments triggered
+  - [3.1] appendium A2 — API-level error_code set extended with
+    quality_requires_premium (403) + quality_unavailable (400)
+    (C.1.1, C.2.1, C.5.1); envelope unchanged; B.1.1 response
+    extended with top-level warnings array {jobs: [...], warnings:
+    [...]} — codes playlist_truncated + playlist_requires_premium
+    (C.3.1). Per [0.8]-D.2.1 "one appendium per change event" — both
+    changes are one event ([3.7]) → one appendium A2 covering both.
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.8] ads: ad-serving mechanics; the noob ad gate; a gate endpoint
+    is [3.8]'s call ([3.1]-B.12.1); [3.7]-D.3.1 confirmed boundary
+  - [3.9] billing: Stripe mechanics; tier change via webhook →
+    user row tier field; [3.7]-A.3.1 reads fresh (no cache); [3.7]-
+    D.4.1 confirmed boundary
+  - [3.10] rate limiting: per-IP for anonymous; submission rate limit;
+    login rate limit; bounded-queue if adopted; [3.7]-D.5.1 confirmed
+    boundary
+  - Phase 4 [4.4] download flow UI: 4K gate error rendering
+    (quality_requires_premium); quality_unavailable error rendering;
+    warnings rendering (playlist_truncated; playlist_requires_premium)
+  - Phase 4 [4.6] billing UI: upgrade prompt from 429 tier_cap_reached
+    extras
+  - devTracker: services/tiers/ module; constants.py entries; api/
+    jobs router composition per [3.7]-B.6.1; ERROR_USER_MESSAGES +
+    WARNING_MESSAGES entries
+  - deployTracker: no change at [3.7]
+  - dollarTracker: tier value amendments via appendium to [1.3]-B.7.1
+    / [1.1]-B.1.5; pricing; new tier definitions; commercial docs
+  - Count quota — deferred; additive if commercialization asks
+  - The pending appendium [3.1]-A2 (see Cross-references)
+
+================================================================================
+END OF designTracker-3.7 WRITEUP
+================================================================================

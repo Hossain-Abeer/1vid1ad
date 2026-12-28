@@ -1314,3 +1314,96 @@ CHANGES
 ================================================================================
 END APPENDIUM A1
 ================================================================================
+
+================================================================================
+APPENDIUM A2 — amends [3.1]
+================================================================================
+Appended : 2026-12-28
+Amends   : [3.1] — Backend API & service contract (A.3.1 error envelope;
+           B.1.1 POST /jobs response shape)
+Reason   : [3.7] settled the tier-check logic filling [3.6]-A.1.1's
+           slots. Two [3.1] contract-level items were updated: (a)
+           A.3.1 API-level error_code set extended with
+           quality_requires_premium (403) + quality_unavailable (400)
+           from [3.7]-C.1.1 / C.2.1 / C.5.1; (b) B.1.1 response
+           extended with a top-level warnings array — codes
+           playlist_truncated + playlist_requires_premium — from
+           [3.7]-C.3.1. Per [0.8]-D.2.1 "one appendium per change
+           event" — both changes are one event ([3.7]) → one appendium
+           A2 covering both.
+
+CHANGES
+
+  A2.1  A.3.1 error envelope — API-level error_code set extended
+        Was : the API-level error_code set included tier_cap_reached;
+              quota_exceeded; rate_limited; service_unavailable ([3.6]-
+              D.1.1 / [3.1] appendium A1); not_found; auth errors;
+              Turnstile errors; validation_error (normalised 422);
+              already_terminal (no — [3.6]-C.3.2 chose 200 no-op; the
+              already_terminal code from the [3.6]-C.3.1 rejected
+              option was not adopted).
+        Now : the API-level set is extended with:
+                quality_requires_premium — 403 Forbidden; from
+                  [3.7]-C.1.1; body {error_code:
+                  "quality_requires_premium", error_message: "4K
+                  requires a premium subscription", tier, quality};
+                  the 4K gate rejection (quality == "4k" and tier !=
+                  "premium"; [3.7]-B.1.1)
+                quality_unavailable — 400 Bad Request; from [3.7]-
+                  C.2.1; body {error_code: "quality_unavailable",
+                  error_message: "this platform does not offer this
+                  quality", quality, platform_id}; the per-platform
+                  available_tiers rejection ([3.7]-B.2.1; explicit
+                  request only)
+              Envelope shape unchanged: {error_code, error_message,
+              …per-code extras}.
+              The job-terminal error_code set ([1.1]-D.2.1 +
+              appendiums) is unaffected — these are API-level
+              (HTTP responses), distinct categories ([2.1]-C.4 gap
+              note).
+              Check order per [3.7]-B.6.1: policy lookup
+              (platform_unsupported [1.2]) → effective quality →
+              availability → 4K gate → playlist N → effective cap →
+              INCRBY. A noob requesting 4K on a platform without 4K
+              gets 400 quality_unavailable (availability first), not
+              403 quality_requires_premium.
+
+  A2.2  B.1.1 response shape — top-level warnings array
+        Was : B.1.1 (after [3.6]-B.4.1 / [3.1] appendium A1) — 201
+              {jobs: [{job_id, status, event_token?}, ...]} — array
+              of job objects; single video → 1-element array; playlist
+              → N-element array; status always "queued" at creation;
+              event_token present per job for anonymous only.
+        Now : 201 {jobs: [{job_id, status, event_token?}, ...],
+              warnings: [{code, message, ...}, ...]}
+              Top-level warnings array added (from [3.7]-C.3.1);
+              empty array when no warnings.
+              Warning codes:
+                playlist_truncated — premium, playlist_count > 5;
+                  message "playlist truncated to the first 5 videos"
+                playlist_requires_premium — noob, playlist_count >
+                  1; message "playlists require premium —
+                  downloading the first video only"
+              Per-submission, not per-job — the warnings array is
+              top-level.
+              Client renders the notice; the jobs array unchanged.
+
+  A2.3  Constants — ERROR_USER_MESSAGES gets the two new entries
+        ([3.7]-C.5.1; in constants.py per [0.7]); WARNING_MESSAGES
+        new map for the warning codes; per [3.7]-C.3.1.
+
+  A2.4  Boundary — the API-level error_code set and the job-terminal
+        error_code set remain distinct categories. The API-level set
+        (extended here with quality_requires_premium +
+        quality_unavailable) is the HTTP-level taxonomy. The
+        [1.1]-D.2.1 + appendiums set (job-terminal: unavailable;
+        private; age_restricted; geo_blocked; members_only; network;
+        format_unavailable; rate_limited; unknown;
+        platform_unsupported; filename_collision_exhausted; disk_full;
+        quota_exceeded; postprocess_failed; worker_crash;
+        validation_failed; enqueue_failed) is the DB-row taxonomy. No
+        merging.
+
+================================================================================
+END APPENDIUM A2
+================================================================================

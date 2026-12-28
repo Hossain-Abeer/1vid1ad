@@ -52,6 +52,12 @@ print all split parts
 
 
 
+
+[3.8] Ad Serving Integration. discuss, should stay in designTracker or belongs to dollarTracker? give reasons
+
+
+
+
 "D:\DevApps\VoiceBuddy\gpt\designTracker\designTracker-0.3-machines_involved.txt". list out contradictions. if none, then do subsec part split
 
 
