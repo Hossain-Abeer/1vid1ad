@@ -1,0 +1,1339 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.6] JOB QUEUE HANDLING
+================================================================================
+File     : designTracker-3.6-job_queue_handling.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.6]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The API-queue boundary — the mechanics of the POST /api/v1/jobs enqueue
+  pipeline (sequence, Idempotency-Key handler, RQ payload, on_progress
+  closure wiring), the playlist expansion mechanics (resolving the open
+  gap from [1.1]-B.3.5 + the tension between [1.1]-B.3.5 and [1.2]-D.1.1
+  on pre-resolve location), the cancel endpoint mechanics (POST
+  /api/v1/jobs/{job_id}/cancel — sequence, race handling, terminal no-op,
+  404 semantics, response shape), and the enqueue failure handling
+  (Redis-down, DB-write-fails, RQ-enqueue-fails, publish-fails,
+  Idempotency-store-fails).
+
+SCOPE
+  Includes: POST /jobs sequence (order of operations); the Idempotency-Key
+  server-side handler (scope; cache; TTL; hit/miss); the RQ job payload
+  (args; what the worker looks up vs receives); the on_progress closure
+  wiring (built inside the worker wrapper); playlist detection location
+  (API pre-resolve — resolves the [1.1]-B.3.5 / [1.2]-D.1.1 tension);
+  playlist expansion mechanics (N separate jobs); tier-cap accounting for
+  expansion (atomic INCRBY N); the response shape for an expanded playlist
+  (array of jobs); the URL of each expanded job (individual video URL);
+  the cancel endpoint sequence (200 queued / 202 running / 409 terminal /
+  404 not-found); the race handling (branch on queue.remove return);
+  the terminal-job cancel (200 no-op); 404 semantics (not-found +
+  not-owned, no leak); the cancel response shape; enqueue failure
+  handling (Redis-down → 503; DB-write-fails → DECRBY N; RQ-enqueue-fails
+  → all-or-nothing rollback + enqueue_failed; publish-fails → non-fatal
+  self-heals; Idempotency-store-fails → best-effort).
+  Explicitly excludes: the tier checks themselves (4K gate condition;
+  playlist cap rule; effective parallel cap — [3.7]); the per-IP rate
+  limit and submission rate limit ([3.10]); the queue worker count
+  ([1.3] settled); RQ internals ([1.3] settled); the worker's on_progress
+  closure behaviour ([1.4] settled); the SSE payload ([1.4] settled);
+  the DB schema for the job row (devTracker); the frontend mutation
+  hooks ([3.5] settled); retry mechanics ([1.3]-C.3.1 settled);
+  job_timeout ([1.3]-C.4.1 settled); the 429 tier_cap_reached shape
+  ([1.3]-B.4.1 settled); the 403 Turnstile shape ([1.1]-B.5.6 settled —
+  mechanics only, Part A).
+
+QUESTION
+  What is the exact sequence of the POST /jobs pipeline and what is
+  atomic at each step; how does the Idempotency-Key server handler work;
+  what goes in the RQ job payload and where does the on_progress closure
+  come from; where does playlist detection happen and how are the ≤5 jobs
+  created; what does the cancel endpoint do in each state (queued /
+  running / terminal / not found) and how does it handle the pickup race;
+  what happens when each enqueue step fails?
+
+SETTLED FORM
+  Part A — POST /jobs sequence: auth/validation → Idempotency-Key check
+  (Redis GET; hit → 201 cached) → Pre-resolve (1–2 s; extractor_key +
+  playlist_count) → Tier-check slots ([3.7]) → Effective cap compute
+  ([3.4]-B.1.1; N) → Atomic INCRBY N → DB insert × N (status=queued) →
+  RQ enqueue × N → event_token × N (anonymous) → queued publish × N →
+  Idempotency store (TTL 600) → 201. Idempotency handler: Redis GET
+  `idempotency:{user_id or "anon"}:{key}`; hit → 201 cached; miss →
+  pipeline → SET response JSON TTL 600; failure → don't store. RQ args
+  `(job_id, user_id, url, quality, extractor_key)` — worker trusts
+  extractor_key (no re-resolve); looks up cookies_blob by user_id.
+  on_progress closure built inside the worker wrapper `process_job(job_id,
+  …)`; RQ args are primitives only; engine gets the closure.
+  Part B — API pre-resolve: `yt-dlp --flat-playlist --playlist-items 1-5
+  --print "%(extractor_key)s|%(playlist_count)s|%(webpage_url)s" URL`;
+  extractor_key → policy lookup (tier checks + platform_unsupported at
+  API); playlist_count → expansion; first 5 video URLs → N jobs;
+  extractor_key in RQ args. N separate jobs (N DB rows, N enqueues, N
+  SSE streams, N job_ids). Atomic INCRBY N; if result ≤ effective_cap →
+  proceed; else DECRBY N → 429 `tier_cap_reached`. Response:
+  `201 {jobs: [{job_id, status, event_token?}, ...]}` — array; single
+  video → 1-element array; appendium to [3.1]-B.1.1. Each expanded job's
+  url = the individual video URL.
+  Part C — cancel sequence: auth → DB row read → 404 (not found or not
+  owned, same error_code "not_found"); queued → queue.remove + DB
+  update to cancelled + DECR + publish cancelled → 200; running →
+  RQ send_stop_job_command → 202 (cancel pending, completion hook
+  writes cancelled); race → branch on queue.remove return (0 → running
+  path, no DECR here); terminal → 200 no-op with the terminal state;
+  response shape `{job_id, state, timestamp}` — the 202 adds
+  `cancel_requested: true`.
+  Part D — Redis down → 503 service_unavailable (error_code new, API-
+  level); DB write fails after INCR → DECRBY N + 500/503; RQ enqueue
+  fails → all-or-nothing rollback: mark all N rows failed
+  (`error_code=enqueue_failed`), DECRBY N, 500; worker checks DB row
+  on pickup and skips failed rows; publish fails → non-fatal, log,
+  self-heals via DB refetch on connect ([1.4]-B.5.1); Idempotency
+  store fails → best-effort, log, return 201.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [1.3] settled queue mechanics (worker count 10; tier caps 2/5; atomic
+  Redis INCR at FastAPI before enqueue; single FIFO; RQ retry disabled;
+  job_timeout 3660 s; FailedJobRegistry no auto-requeue; emitter mapping
+  — FastAPI → queued, worker → running + terminal; no global cap;
+  accept + queue at full capacity). [1.4]-A.1.1 settled cancel-while-
+  queued mechanics (queue.remove + emit cancelled + counter decrement —
+  the endpoint itself deferred to [3.x]). [1.4]-B.3.1 settled FastAPI
+  publishes queued + worker's on_progress closure publishes running +
+  progress + completion hook publishes terminal. [1.4]-B.2.1 per-job
+  channel job:{job_id}:events. [1.4]-B.5.1 DB refetch on connect.
+  [1.1]-B.3.5 settled playlist policy (noob single / premium ≤5 videos
+  → 5 jobs; >5 truncate) — mechanics open. [1.1]-B.5.6 settled Turnstile
+  anonymous gate. [1.1]-B.1.5 settled 4K premium-only. [1.1]-A.2.1
+  settled run_download signature. [1.1]-B.5.5 settled worker decrypts
+  cookies_blob. [1.2]-D.1.1 settled pre-resolve at the worker — IN
+  TENSION with [1.1]-B.3.5's "tier check at FastAPI before enqueue".
+  [3.1]-A.6.1 settled Idempotency-Key header on POST /jobs (cached
+  ~10 min). [3.1]-A.3.1 error envelope. [3.1]-A.4.1 FastAPI defaults.
+  [3.1]-B.1.1 settled POST /api/v1/jobs response shape 201 {job_id,
+  status, event_token?}. [3.1]-B.4.1 settled cancel endpoint path.
+  [3.2]-B.4.1 settled client Idempotency-Key generation. [3.2]-B.6.1
+  settled event_token client storage. [3.3]-E.3.1 settled Turnstile
+  anonymous-only. [3.4]-B.1.1 settled effective_cap. [3.4]-B.2.1
+  settled effective default_quality. [3.5]-C.3.1 settled
+  useEventTokenStore. [3.5]-A.4.1 settled useCreateJobMutation +
+  useCancelJobMutation. [3.6] settles the mechanics connecting the API
+  to the queue — sequence, idempotency handler, RQ payload, playlist
+  expansion mechanics, cancel sequence, failure handling.
+
+OBJECTIVE TIE
+  [0.1]-A.3.3   core flow "Submit a URL, choose quality, monitor
+                progress, receive the file" → Part A (sequence) + B
+                (playlist) + C (cancel)
+  [0.1]-B.5.1   caps 2/5 → B.3.1 (atomic INCRBY N) + [3.4]-B.1.1
+                effective_cap
+  [0.1]-B.3.1   two-tier freemium → B.1.1 (policy at API) + B.3.1
+                (INCRBY)
+  [0.1]-C.5.1 + A1  multi-user + anonymous → A.2.1 (idempotency scope)
+                + A.1.1 (Turnstile slot)
+  [0.1] A3      aspects — see WHERE
+  [0.7]-D.6     amendment evidence → new error_codes via appendium
+  [1.1]-A.2.1   run_download signature → A.3.1 (RQ args), A.4.1
+                (closure)
+  [1.1]-B.1.5   4K gate → A.1.1 (tier-check slot — [3.7] fills)
+  [1.1]-B.3.5   playlist policy → B.1.1, B.2.1, B.3.1, B.4.1, B.5.1
+  [1.1]-B.5.5   cookies decrypt → A.3.1 (worker looks up by user_id)
+  [1.1]-B.5.6   Turnstile → A.1.1 (slot in sequence)
+  [1.2]-D.1.1   pre-resolve at worker → B.1.1 (relocated to API;
+                appendium)
+  [1.3]-B.2.1   active = queued + running → B.3.1 INCRBY
+  [1.3]-B.3.1   atomic INCR check → B.3.1 (INCRBY N generalises)
+  [1.3]-B.4.1   429 tier_cap_reached shape → B.3.1 (unchanged shape)
+  [1.3]-C.7.1   emitter mapping → A.1.1 (queued publish slot)
+  [1.4]-A.1.1   cancel-while-queued mechanics → C.2.1 (queue.remove
+                return branch)
+  [1.4]-B.2.1   per-job channel → A.4.1 (closure binds job_id channel)
+  [1.4]-B.3.1   worker on_progress closure → A.4.1
+  [1.4]-B.5.1   DB refetch on connect → D.4.1 (publish fail self-heals)
+  [3.1]-A.6.1   Idempotency-Key → A.2.1 handler
+  [3.1]-A.3.1   error envelope → D.1.1 (service_unavailable) + D.3.2
+                (enqueue_failed)
+  [3.1]-A.4.1   422/429/403/5xx → D.1.1 (503)
+  [3.1]-B.1.1   POST /jobs response 201 {job_id, status, event_token?}
+                → B.4.1 (array shape; appendium)
+  [3.1]-B.4.1   cancel path → C.1.1 (sequence) + C.5.1 (shape)
+  [3.2]-B.4.1   client Idempotency-Key → A.2.1 (server side)
+  [3.3]-E.3.1   Turnstile anonymous-only → A.1.1 (slot)
+  [3.4]-B.1.1   effective_cap → B.3.1 (INCRBY decision)
+  [3.5]-C.3.1   useEventTokenStore → B.4.1 (per-job token in array)
+
+IF UNDECIDED
+  Every step of the POST /jobs pipeline would be improvised — the order
+  of the checks matters (idempotency before pre-resolve to skip the
+  simulate; pre-resolve before INCR to avoid rollback on bad URL; DB
+  before RQ so the worker finds the row). The Idempotency-Key server
+  handler would be settled ad-hoc (scope; TTL; hit behaviour). The RQ
+  payload shape would drift — the worker might re-resolve extractor_key
+  (double simulate) or trust a stale key. The on_progress closure
+  serialization trap would bite (closures can't cross processes). The
+  [1.1]-B.3.5 / [1.2]-D.1.1 tension would surface mid-dev (playlist
+  detection has no settled location; tier checks at FastAPI can't know
+  the playlist shape). Playlist expansion would be decided per
+  implementation (N jobs vs batch job). The cancel race (worker picks
+  up the job as cancel arrives) would double-DECR or leave conflicting
+  DB writes. The DB-write-fails-after-INCR case would drift the counter.
+  The RQ-enqueue-fails case would leave phantom queued rows.
+
+FILTERS
+  F1  commercial-ready at foundation — atomic INCRBY; idempotency;
+      race-safe cancel; rollback paths
+  F2  modularity ([0.1] A3) — enqueue pipeline is a module; cancel
+      endpoint a module; Idempotency-Key handler a module; playlist
+      expansion a separable concern
+  F3  consistency with [1.3] (queue mechanics), [1.4] (cancel-while-
+      queued; emitter mapping; DB refetch on connect), [3.1] (paths;
+      envelope; response shape), [3.2] (client retry / idempotency),
+      [3.4] (effective_cap), [3.5] (event_token store)
+  F4  race-safety — atomic INCRBY; queue.remove branch; all-or-nothing
+      rollback
+  F5  honest failure — 503 service_unavailable; 500; enqueue_failed;
+      self-healing publish fail
+  F6  reproducibility — deterministic response shapes; TTL 600
+  F7  progressive activation — playlist expansion mechanics settled;
+      Turnstile-for-logged-in stays skipped ([3.3]-E.3.1)
+  F8  VoiceBuddy comparison — [3.6] is all-NEW; VoiceBuddy [3.6] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [3.6] is the API-queue boundary.
+It sits above [1.3]'s queue mechanics and [1.4]'s emitter mapping; below
+[3.7]'s tier-check logic (whose slots are fixed here). Anchors: [1.1]-
+A.2.1 / B.3.5 / B.5.5 / B.5.6 / B.1.5; [1.2]-D.1.1 (in tension with
+[1.1]-B.3.5); [1.3]-B.2.1 / B.3.1 / B.4.1 / C.7.1; [1.4]-A.1.1 /
+B.2.1 / B.3.1 / B.5.1; [3.1]-A.3.1 / A.4.1 / A.6.1 / B.1.1 / B.4.1;
+[3.2]-B.4.1 / B.6.1; [3.3]-E.3.1; [3.4]-B.1.1 / B.2.1; [3.5]-C.3.1 /
+A.4.1. VoiceBuddy [3.6] was different content — [3.6] is all-NEW; no
+inheritance. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — ENQUEUE PIPELINE MECHANICS
+--------------------------------------------------------------------------------
+
+1. [3.6]-A.1 — POST /jobs sequence (order of operations)
+
+  Teaching: the sequence matters because each step can fail and
+  rollback concerns differ. Idempotency check must come before
+  expensive work (a cache hit must skip the 1–2 s pre-resolve).
+  Pre-resolve must come before the tier checks and the counter INCR
+  (we need to know N — how many jobs to create — before INCRBY). The
+  DB row must exist before RQ enqueue (the worker queries it on
+  pickup). The tier-check slots themselves are [3.7]'s; [3.6]
+  sequences them.
+
+  Options:
+    A.1.1  Auth/validation → Idempotency-Key check (Redis GET; hit →
+           201 cached) → Pre-resolve (1–2 s; extractor_key +
+           playlist_count) → Tier-check slots ([3.7]: 4K gate;
+           playlist policy; platform_unsupported) → Effective cap
+           compute ([3.4]-B.1.1; N = jobs to create) → Atomic INCRBY
+           N → DB insert × N (status=queued) → RQ enqueue × N →
+           event_token × N (anonymous) → queued publish × N →
+           Idempotency store (TTL 600) → 201. Cache hit skips the
+           pre-resolve; pre-resolve before INCR (no rollback on bad
+           URL); DB before RQ (worker finds the row); slots fixed
+           for [3.7].
+    A.1.2  Pre-resolve first, idempotency check after. Cache hits pay
+           the 1–2 s.
+    A.1.3  INCR first, tier checks after. INCR would need rollback on
+           every tier rejection.
+
+  Recommendation: A.1.1 — idempotency first (skip pre-resolve on hit);
+  pre-resolve before INCR; DB before RQ; slots sequenced for [3.7].
+  SETTLED: A.1.1.
+
+2. [3.6]-A.2 — Idempotency-Key server-side handler
+
+  Teaching: [3.2]-B.4.1 settled client-side generation (per-submission
+  UUID; TanStack Query retries reuse it; new submission → new UUID).
+  The server-side handler must: check the header, GET from Redis,
+  return cached on hit, proceed on miss, SET with TTL on success. Scope:
+  registered users have user_id; anonymous have none (Turnstile token
+  is single-use; a retry with the same Turnstile token fails at
+  Turnstile before idempotency matters — but if the first request
+  succeeded and the response was lost, a retry with the same key
+  should get the cached response without re-verifying Turnstile).
+  Concurrent-race (two same-key requests simultaneously): narrow
+  (TanStack retry is sequential after timeout); double-click generates
+  two different keys (not the idempotency key's job — UI's).
+
+  Options:
+    A.2.1  Server handler — header present? Redis GET
+           idempotency:{user_id or "anon"}:{key}; hit → 201 cached
+           response as-is; miss → pipeline → on success SET response
+           JSON with TTL 600 s; on failure don't store (retry can
+           succeed); simple GET/SET. Cache hit skips pre-resolve +
+           Turnstile re-verify (anonymous retry within Turnstile TTL
+           works); concurrent-race window narrow (sequential retries).
+    A.2.2  Registered only — ignore the header for anonymous (Turnstile
+           is the anonymous gate). Simpler; anonymous retries always
+           fail Turnstile (narrow loss).
+    A.2.3  Atomic SETNX + in-progress marker + poll. Robust against
+           concurrent duplicates; more machinery; unnecessary given
+           sequential retries.
+
+  Recommendation: A.2.1 — per-user/anon scope; simple GET/SET; TTL
+  600 s; cached response returned as-is.
+  SETTLED: A.2.1.
+
+3. [3.6]-A.3 — RQ job payload (args passed to the worker)
+
+  Teaching: [1.1]-A.2.1 settled the engine signature run_download(url,
+  *, quality, output_dir, tmp_dir, on_progress). The RQ job wrapper is
+  a separate callable — its args must be JSON-serializable. With API
+  pre-resolve (Part B.1), the API already has extractor_key — the
+  worker could skip its own pre-resolve and trust the API's. What the
+  worker needs: job_id (DB row + channel), user_id (output_dir path +
+  cookies_blob lookup + storage_bytes counter), url, quality,
+  extractor_key.
+
+  Options:
+    A.3.1  RQ args (job_id, user_id, url, quality, extractor_key) —
+           worker looks up the policy from extractor_key (no re-
+           resolve); looks up cookies_blob by user_id; updates the DB
+           row; calls run_download(url, quality=..., output_dir=...,
+           tmp_dir=..., on_progress=closure). No worker re-resolve
+           (API already did it); extractor_key from API is trusted;
+           matches the API-side pre-resolve in B.1.
+    A.3.2  Worker re-resolves extractor_key (per [1.2]-D.1.1 as
+           written) — API passes (job_id, user_id, url, quality) only.
+           Second simulate pass per job (2–4 s extra); contradicts
+           B.1's API-side pre-resolve.
+    A.3.3  Payload as a dict object. Extensible; shape change from
+           [1.1]-A.2.1's keyword-arg convention.
+
+  Recommendation: A.3.1 — extractor_key passed in the RQ args; worker
+  trusts it; appendium to [1.2]-D.1.1 (pre-resolve relocated from
+  worker to API, per B.1).
+  SETTLED: A.3.1.
+
+4. [3.6]-A.4 — on_progress closure wiring
+
+  Teaching: [1.1]-A.6.1 settled the callback on_progress(event:
+  ProgressEvent); [1.4]-B.3.1 settled the worker's on_progress closure
+  publishes running + progress (coalesced 1/s per [1.4]-D.4.1).
+  Closures cannot be serialized — they cannot travel in the RQ args.
+  The RQ job wrapper (a plain function) must set up the closure
+  inside its own process, bound to job_id (the Redis channel
+  job:{job_id}:events).
+
+  Options:
+    A.4.1  Worker-side wrapper constructs the closure inside
+           process_job(job_id, …) — the closure captures job_id + the
+           Redis client + the last-publish timestamp (coalescing); RQ
+           args are only JSON-serializable primitives; the engine gets
+           the closure as on_progress. Standard; matches [1.1]-A.6.1
+           + [1.4]-B.3.1; nothing serialized that can't be.
+    A.4.2  Pass the callable in the RQ payload. Serialization fails —
+           closures can't be pickled across processes.
+    A.4.3  Engine opens the Redis connection itself. Violates
+           [1.1]-C.5.1 (engine transport-agnostic).
+
+  Recommendation: A.4.1 — closure built inside the worker wrapper;
+  only primitives in RQ args; engine stays transport-agnostic.
+  SETTLED: A.4.1.
+
+--------------------------------------------------------------------------------
+PART B — PLAYLIST EXPANSION MECHANICS
+--------------------------------------------------------------------------------
+
+5. [3.6]-B.1 — Playlist detection location (emergent — resolves the
+   tension between [1.1]-B.3.5 and [1.2]-D.1.1)
+
+  Teaching: [1.1]-B.3.5 settled the playlist POLICY — noob
+  --no-playlist; premium playlist ≤5 videos → 5 jobs; >5 truncate to
+  first 5 with warning; "tier check at FastAPI". [1.2]-D.1.1 settled
+  pre-resolve AT THE WORKER — yt-dlp --simulate --print extractor_key
+  URL. These two are in tension for playlist detection: the API can't
+  tier-check a playlist it doesn't know is a playlist. The pre-resolve
+  also returns playlist_count — one simulate pass covers both
+  extractor_key and playlist info. Relocating the pre-resolve to the
+  API resolves the tension; [1.2]-D.1.1 gets an appendium. Bonus:
+  platform_unsupported surfaces at the API (4xx at submission) instead
+  of at the worker (after job creation) — better UX.
+
+  Options:
+    B.1.1  API pre-resolve — one `yt-dlp --flat-playlist --playlist-
+           items 1-5 --print "%(extractor_key)s|%(playlist_count)s|
+           %(webpage_url)s" URL` at the API; extractor_key → policy
+           lookup (tier checks + platform_unsupported at API);
+           playlist_count → expansion decision; first 5 video URLs →
+           the N jobs; extractor_key passed to worker in RQ args
+           (A.3.1); [1.2]-D.1.1 appendium (pre-resolve relocated).
+           Tier checks at API work; platform_unsupported is 4xx at
+           submission; one simulate pass covers everything; ~1–2 s
+           slower POST /jobs (acceptable — the download takes longer).
+    B.1.2  Worker pre-resolve + child-enqueue via API callback — API
+           creates 1 job; worker resolves; calls API to enqueue
+           children. Tier checks broken at API; complex callback
+           machinery; SSE model unclear.
+    B.1.3  Worker pre-resolve + worker enqueues children directly — 1
+           job → N children; 1 SSE stream shows 1 job; children are
+           separate. SSE payload ([1.4]-A.3.1) doesn't carry
+           child_job_ids; UI doesn't know about children until list
+           refresh.
+    B.1.4  Reject playlist URLs entirely. Contradicts [1.1]-B.3.5.
+
+  Recommendation: B.1.1 — API pre-resolve; tier checks work;
+  platform_unsupported at submission; appendium to [1.2]-D.1.1
+  (pre-resolve relocated from worker to API).
+  SETTLED: B.1.1.
+
+6. [3.6]-B.2 — Playlist expansion mechanics (how the ≤5 jobs are
+   created)
+
+  Teaching: [1.1]-B.3.5 settled "≤5 videos → 5 jobs". The mechanics
+  of "creating 5 jobs" need settling: 5 separate jobs (5 DB rows, 5 RQ
+  enqueues, 5 SSE streams, 5 job_ids) vs 1 batch job with sub-progress
+  vs N jobs reported as a single primary. The job model is settled per
+  [1.4]-A.3.1 (single job → single SSE stream → single download_url);
+  a batch job would need a new payload shape.
+
+  Options:
+    B.2.1  N separate jobs — N DB rows, N RQ enqueues, N SSE streams,
+           N job_ids in the response; each download independent; each
+           cancellable individually; each has its own
+           output_dir/<user_id>/<title>-<quality>.<ext> output.
+           Matches "each job is one download" ([1.4]-A.3.1); per-job
+           cancel ([1.4]-A.1.1) works naturally; SSE streams per job
+           ([3.2]-C.1.1 useJobStream).
+    B.2.2  1 batch job with sub-progress inside — 1 SSE stream, batch
+           payload. Breaks [1.4]-A.3.1's payload (single download_url;
+           single metadata); new payload shape; complex.
+    B.2.3  N jobs created; response carries only the first job_id
+           (others via list). User can't open SSE for jobs 2–5 without
+           a list fetch; loss of immediacy.
+
+  Recommendation: B.2.1 — N separate jobs; each is a normal video job;
+  per-job SSE and cancel work naturally.
+  SETTLED: B.2.1.
+
+7. [3.6]-B.3 — Tier-cap accounting for expansion
+
+  Teaching: [1.3]-B.3.1 settled the atomic INCR check at FastAPI
+  before enqueue (INCR ≤ cap → allow; else DECR + 429); [1.3]-B.4.1
+  settled the 429 shape {error_code, limit, active, tier}; [3.4]-B.1.1
+  settled effective_cap = tier_cap if NULL else min(pref, tier_cap).
+  For a playlist expansion of N jobs the counter must move by N —
+  atomically, or the race window is real. INCRBY N is a single Redis
+  command (atomic). The ≤5 truncate rule ([1.1]-B.3.5) is applied
+  before the INCRBY (N = min(playlist_count, 5)). If N doesn't fit in
+  the available cap — reject 429 (consistent with the atomic flow) or
+  truncate to fit (friendlier, more code).
+
+  Options:
+    B.3.1  Atomic INCRBY N — N = min(playlist_count, 5) (or 1 for
+           single-video); INCRBY user:{user_id}:active_jobs N; if
+           result ≤ effective_cap → proceed; else DECRBY N → 429
+           tier_cap_reached (with limit, active, tier — [1.3]-B.4.1
+           shape). Single Redis command; race-safe; two truncation
+           layers — playlist >5 → 5 (settled); 5 doesn't fit cap →
+           reject 429 (consistent with the atomic flow).
+    B.3.2  N sequential INCRs — check each. Race window between INCRs;
+           partial state possible on mid-loop failure.
+    B.3.3  Truncate N to fit available — N′ = min(N, cap − active);
+           silent or warned truncation. Friendlier UX; more logic;
+           user asked for 5 videos, gets 3 — surprising.
+
+  Recommendation: B.3.1 — atomic INCRBY N; reject 429 if over cap;
+  truncate-to-fit (B.3.3) deferred if ever requested.
+  SETTLED: B.3.1.
+
+8. [3.6]-B.4 — Response shape for an expanded playlist
+
+  Teaching: [3.1]-B.1.1 settled the single-job 201 response {job_id,
+  status, event_token?}. A playlist submission creates N jobs — the
+  response must carry N job_ids (and N event_tokens for anonymous). A
+  uniform array shape is cleaner than a polymorphic response. This is
+  an appendium to [3.1]-B.1.1.
+
+  Options:
+    B.4.1  201 {jobs: [{job_id, status, event_token?}, ...]} — array
+           of job objects; single video → 1-element array; playlist →
+           N-element array; status always "queued" at creation. Uniform
+           shape; client iterates; per-job event_token is inline;
+           [3.5]-C.3.1 useEventTokenStore stores per job_id; appendium
+           to [3.1]-B.1.1.
+    B.4.2  Polymorphic — {job_id} for single, {job_ids: [...]} for
+           playlist. Client branches on shape; two response schemas.
+    B.4.3  {job_id} + additional_job_ids: [...] — primary + extras.
+           Asymmetric; client must merge arrays.
+    B.4.4  {batch_id, jobs: [...]} — introduce batch concept. Extra
+           concept; more machinery; no batch endpoints settled.
+
+  Recommendation: B.4.1 — array of job objects; single video is a
+  1-element array; appendium to [3.1]-B.1.1.
+  SETTLED: B.4.1.
+
+9. [3.6]-B.5 — URL of each expanded job
+
+  Teaching: for an expanded playlist, each job's url is what the worker
+  downloads. Options: the individual video URL (e.g. https://
+  youtube.com/watch?v=VIDEO_ID), the playlist URL + index
+  (?list=...&index=3), or the video ID only (worker constructs URL).
+  The pre-resolve returns %(webpage_url)s per entry — the individual
+  video URLs are directly available. An individual video URL means the
+  worker needs no playlist context at all — the job is just a regular
+  video job.
+
+  Options:
+    B.5.1  Individual video URL — from the pre-resolve's
+           %(webpage_url)s; each expanded job's url is a standalone
+           watch URL. Worker needs no playlist context; job is a plain
+           video job; cancellable individually; matches [1.1]-B.3.5's
+           "5 jobs".
+    B.5.2  Playlist URL + index — worker uses --playlist-items INDEX.
+           Playlist context in every job; worker must handle playlist
+           URLs anyway; more complex.
+    B.5.3  Video ID only — worker constructs the URL. Extra
+           construction; per-platform URL templates; unnecessary.
+
+  Recommendation: B.5.1 — individual video URL per expanded job;
+  worker sees a plain video job.
+  SETTLED: B.5.1.
+
+--------------------------------------------------------------------------------
+PART C — CANCEL ENDPOINT MECHANICS
+--------------------------------------------------------------------------------
+
+10. [3.6]-C.1 — Cancel sequence and response codes
+
+  Teaching: [3.1]-B.4.1 settled POST /api/v1/jobs/{job_id}/cancel;
+  [1.4]-A.1.1 settled cancel-while-queued (queue.remove + emit
+  cancelled + counter decrement) and cancel-while-running (SIGTERM →
+  10 s → SIGKILL). Sequence: auth (session cookie + ownership, or
+  ?token= anonymous) → DB row read → not found → 404; not owned → 404
+  (same as not found — no existence leak); queued → queue.remove + DB
+  update to cancelled + counter DECR + publish cancelled → 200;
+  running → RQ send_stop_job_command(redis, job_id) (SIGTERM to
+  work-horse; handler forwards to yt-dlp; completion hook writes
+  cancelled) → 202 Accepted (the cancel is pending; SSE will fire
+  cancelled); terminal → C.3.
+
+  Options:
+    C.1.1  200 {job_id, state: "cancelled", timestamp} for queued-
+           cancel (immediate); 202 {job_id, state: "running",
+           cancel_requested: true, timestamp} for running-cancel
+           (SIGTERM sent; pending); 409 for terminal (C.3); 404 for
+           not found/not owned. 200 vs 202 distinguishes immediate vs
+           pending; body mirrors the SSE state payload; client knows
+           to wait for SSE on the 202 case.
+    C.1.2  200 always with {state} — for running case, state is
+           "running". Loses the 200/202 signal; client can't tell
+           immediate vs pending without checking state.
+    C.1.3  202 always — "cancel accepted". Overstates the pending-ness
+           of a queued cancel (which is immediate).
+
+  Recommendation: C.1.1 — 200 for queued (immediate); 202 for running
+  (pending, SSE follows); 409 for terminal; 404 for not found/not owned.
+  SETTLED: C.1.1.
+
+11. [3.6]-C.2 — Race: worker picks up the job as the cancel arrives
+
+  Teaching: the API reads the DB row (state = "queued"); between that
+  read and queue.remove(job_id), a worker may BLPOP the job and start
+  downloading. queue.remove then returns 0 (not in queue). If the API
+  proceeds with the queued-cancel path (DB update to cancelled + DECR
+  + publish), the worker is already downloading and will later write
+  its own terminal state — double DECR, conflicting DB writes. The
+  fix: check queue.remove's return value — if 0, branch to the
+  running-cancel path (send_stop_job_command; do NOT DECR — the
+  worker's completion hook does).
+
+  Options:
+    C.2.1  Check queue.remove(job_id) return; >0 → queued-cancel path
+           (DB update, DECR, publish, 200); 0 → job was picked up →
+           running-cancel path (send_stop_job_command; no DECR here —
+           completion hook does; 202). Race-safe; single Redis op
+           tells which path; no double-DECR.
+    C.2.2  Re-read DB row after queue.remove and branch on state.
+           Extra read; still racy (worker may have just started
+           between the read and the branch).
+    C.2.3  Rely on job.cancel() alone. Doesn't cleanly handle both
+           paths; ambiguity about DECR ownership.
+
+  Recommendation: C.2.1 — branch on queue.remove return value; queued-
+  cancel path → 200; running-cancel path → 202.
+  SETTLED: C.2.1.
+
+12. [3.6]-C.3 — Cancel on an already-terminal job
+
+  Teaching: the job is already in {completed, failed, cancelled,
+  timeout}. Options: 409 Conflict ("you can't cancel this — it's
+  done"); 200 no-op ("your intent — the job is not running — is
+  already satisfied"); 404. Idempotent cancel (200 no-op) is a common
+  REST idiom; the alternative 409 makes the state change explicit to
+  the client.
+
+  Options:
+    C.3.1  409 Conflict — {error_code: "already_terminal",
+           error_message: "job is already {state}", state}. Explicit;
+           client knows the state changed out from under it.
+    C.3.2  200 no-op — {job_id, state: <terminal state>, timestamp} —
+           idempotent. Standard for cancel; the client's intent (job
+           not running) is satisfied; no error on a benign race.
+    C.3.3  404. Misleading — the job exists.
+
+  Recommendation: C.3.2 — 200 no-op with the terminal state;
+  idempotent cancel; the client refetches the detail query and sees
+  the true state.
+  SETTLED: C.3.2.
+
+13. [3.6]-C.4 — 404 semantics (not found / not owned)
+
+  Teaching: the cancel endpoint (and the SSE + download endpoints, per
+  [1.4]-C.1.1 / [1.5]-B.2.1) authorise by session cookie + ownership,
+  or by ?token=<event_token> for anonymous. If the job doesn't exist,
+  or exists but is not the requester's — the response must not leak
+  existence (an attacker probing job_ids should not learn which exist).
+
+  Options:
+    C.4.1  404 for both — same error_code ("not_found"), same
+           error_message; no leak. Non-leakage; standard.
+    C.4.2  403 for not-owned, 404 for not-found. Leaks existence (403
+           implies it exists).
+    C.4.3  403 for both. Wrong status for "not found".
+
+  Recommendation: C.4.1 — 404 for both; same error_code; no existence
+  leak.
+  SETTLED: C.4.1.
+
+14. [3.6]-C.5 — Cancel response body shape
+
+  Teaching: the body of the 200 (queued-cancelled), 202 (running-
+  pending), and 200-no-op (terminal) responses. Simplest: mirror the
+  settled SSE state payload {job_id, state, timestamp} ([1.4]-A.3.1
+  shape). For the 202 case, add cancel_requested: true to signal the
+  pending-ness.
+
+  Options:
+    C.5.1  {job_id, state, timestamp} — 200 (queued-cancelled);
+           {job_id, state: "running", cancel_requested: true,
+           timestamp} — 202 (running-pending); {job_id, state:
+           <terminal>, timestamp} — 200 (no-op). Mirrors the SSE state
+           payload shape; explicit cancel_requested for the pending
+           case; minimal.
+    C.5.2  204 No Content — client refetches job detail. Minimal;
+           client does extra work; loses the immediate state
+           confirmation.
+    C.5.3  200 with the full job detail projection. More data than
+           needed for cancel.
+
+  Recommendation: C.5.1 — the SSE-shaped {job_id, state, timestamp};
+  cancel_requested: true on the 202.
+  SETTLED: C.5.1.
+
+--------------------------------------------------------------------------------
+PART D — ENQUEUE FAILURE HANDLING
+--------------------------------------------------------------------------------
+
+15. [3.6]-D.1 — Redis down at INCR / idempotency check
+
+  Teaching: the first Redis touch is the idempotency check (GET
+  idempotency:…); later comes INCRBY N. If Redis is unreachable, the
+  request cannot proceed — the counter can't be incremented, the
+  idempotency cache can't be read. Fail-clean: 503, no state change.
+  Fail-open (proceed without cap check) would violate [1.3]-B.3.1's
+  atomic cap.
+
+  Options:
+    D.1.1  503 Service Unavailable — {error_code:
+           "service_unavailable", error_message: "the service is
+           temporarily unavailable — try again"}; no state change.
+           Clean failure; the client retries later (TanStack smart
+           retry on 5xx per [3.2]-B.3.1); no cap bypass.
+    D.1.2  500 Internal Server Error. Less specific; 503 tells the
+           client to retry.
+    D.1.3  Fail-open — proceed without the cap check. Violates the
+           cap; risk.
+
+  Recommendation: D.1.1 — 503; error_code service_unavailable; the
+  client's smart retry handles it.
+  SETTLED: D.1.1.
+
+16. [3.6]-D.2 — DB row write fails after INCR
+
+  Teaching: INCRBY N succeeded (counter moved); the DB insert fails
+  (Postgres down; a constraint violation; a serialization failure).
+  The counter is now inflated by N; no DB rows exist; no jobs.
+  Rollback: DECRBY N; return 500 (or 503 if Postgres is the cause).
+  No partial DB state to clean.
+
+  Options:
+    D.2.1  Rollback — DECRBY N; return 500 (or 503 if Postgres-down
+           detected). Clean; the counter is restored; no orphan.
+    D.2.2  Proceed anyway — leave the phantom increment. Counter
+           drift; the user's cap is silently reduced.
+    D.2.3  Reserve a "pending" state for the counter — reconcile
+           periodically. Complex; unnecessary.
+
+  Recommendation: D.2.1 — DECRBY N; 500 / 503; no orphan.
+  SETTLED: D.2.1.
+
+17. [3.6]-D.3 — RQ enqueue fails after DB row write
+
+  Teaching: DB rows exist (status=queued), INCRBY N succeeded, then RQ
+  enqueue × N fails at some point. The DB rows say queued; no worker
+  will pick up the un-enqueued jobs. Rollback: mark the failed rows
+  failed (error_code=enqueue_failed); DECRBY for the un-enqueued
+  count. The worker-side check: on pickup, the worker queries the DB
+  row — if its error_code is enqueue_failed (or the row is already
+  terminal), skip the download. This prevents phantom downloads of
+  rolled-back jobs and double-DECR (the completion hook only DECRs
+  when the worker actually ran). New error_code enqueue_failed —
+  appendium to [1.1]-D.2.1.
+
+  Options:
+    D.3.1  Best-effort partial — enqueue each; on failure mark that
+           job's row failed + DECR that one; continue the rest; return
+           201 with the enqueued jobs (partial success). Partial
+           success; complex response semantics.
+    D.3.2  All-or-nothing rollback — on any enqueue failure: mark all
+           N rows failed (error_code=enqueue_failed); DECRBY N; 500;
+           worker checks DB row on pickup and skips failed rows.
+           Clean; single error path; worker skip prevents phantom
+           downloads and double-DECR; rare race noted (worker pickup
+           before mark-failed — the completion hook would overwrite to
+           a real status; counter temporarily over-DECR'd in the rare
+           race).
+    D.3.3  Proceed regardless — log only. Rows say queued forever; user
+           waits on SSE for a job no worker picks up.
+
+  Recommendation: D.3.2 — all-or-nothing rollback; new error_code
+  enqueue_failed (appendium to [1.1]-D.2.1); worker checks DB row on
+  pickup and skips failed rows.
+  SETTLED: D.3.2.
+
+18. [3.6]-D.4 — Queued publish fails
+
+  Teaching: after DB + RQ enqueue, the API publishes the queued state
+  event to job:{job_id}:events ([1.4]-B.3.1). Redis is up (INCR +
+  enqueue just succeeded) — a publish failure would be unusual. If it
+  happens, the message is lost — but [1.4]-B.5.1's DB-refetch-on-
+  connect is the safety net: the client opens the SSE after the 201
+  response; the endpoint reads the DB row (status=queued) and sends
+  the state. The missed publish is invisible.
+
+  Options:
+    D.4.1  Confirm — publish failure is non-fatal; log it; no special
+           handling; DB refetch on connect covers. No special handling;
+           self-healing; matches [1.4]-B.5.1.
+    D.4.2  Retry the publish. Retry loops; rare failure; not worth it.
+    D.4.3  Fail the whole request. Over-kill — the job is created; the
+           response is on its way.
+
+  Recommendation: D.4.1 — log the failure; continue; DB refetch on
+  connect covers it.
+  SETTLED: D.4.1.
+
+19. [3.6]-D.5 — Idempotency-Key store fails
+
+  Teaching: on success, the API stores the response JSON against the
+  idempotency key (Redis SET, TTL 600 s). If this fails (Redis dropped
+  mid-request after INCR succeeded — very unlikely), the idempotency
+  cache is not populated. A retry would get a cache miss and create a
+  duplicate job. Rare; the alternative is to fail the whole request —
+  but the job is created and the response is being sent.
+
+  Options:
+    D.5.1  Best-effort — log the failure; return the 201 anyway; a
+           retry gets a cache miss and creates a duplicate (rare); the
+           client's double-click is a UI concern anyway (button
+           disable). Simple; the idempotency cache is best-effort;
+           failure is rare.
+    D.5.2  Fail the request — roll back the job (mark failed, DECR,
+           remove from queue). Over-kill for a best-effort cache.
+    D.5.3  Retry the store. Rare failure; a retry loop on Redis is not
+           worth it.
+
+  Recommendation: D.5.1 — best-effort; log; return the 201.
+  SETTLED: D.5.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.6] is ALL-NEW for 1vid1ad — VoiceBuddy [3.6] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (19 settled decision points):
+  A.1–A.4   enqueue pipeline mechanics (sequence; idempotency handler;
+            RQ payload; on_progress closure)
+  B.1–B.5   playlist expansion mechanics (detection location;
+            expansion; tier-cap accounting; response shape; expanded
+            URL)
+  C.1–C.5   cancel endpoint mechanics (sequence + codes; race; terminal
+            no-op; 404 semantics; response shape)
+  D.1–D.5   enqueue failure handling (Redis down; DB write fails; RQ
+            enqueue fails; publish fails; idempotency store fails)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.6]): [1.1] (run_download signature; playlist policy;
+cookies decrypt; Turnstile; 4K gate); [1.2]-D.1.1 (pre-resolve —
+relocated); [1.3] (worker count; caps; atomic INCR; 429 shape; queue
+mechanics; emitter mapping; retry; job_timeout); [1.4]-A.1.1
+(cancel-while-queued); [1.4]-B.2.1 (per-job channel); [1.4]-B.3.1
+(worker on_progress closure); [1.4]-B.5.1 (DB refetch on connect);
+[3.1]-A.3.1 (error envelope); [3.1]-A.4.1 (FastAPI defaults + 410/429/
+403/422); [3.1]-A.6.1 (Idempotency-Key); [3.1]-B.1.1 (POST /jobs
+response — appendium to array shape); [3.1]-B.4.1 (cancel path);
+[3.2]-B.4.1 (client Idempotency-Key); [3.2]-B.6.1 (event_token client
+storage); [3.3]-E.3.1 (Turnstile anonymous-only); [3.4]-B.1.1
+(effective_cap); [3.4]-B.2.1 (effective default_quality); [3.5]-C.3.1
+(useEventTokenStore); [3.5]-A.4.1 (useCreateJobMutation;
+useCancelJobMutation); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.6] is all-NEW.
+  VoiceBuddy [3.6] was different content. 1vid1ad [3.6] is job queue
+  handling. No inheritance; anchors from earlier 1vid1ad subsections
+  ([1.1], [1.2], [1.3], [1.4], [3.1], [3.2], [3.3], [3.4], [3.5]).
+
+Note 2 — The [1.1]-B.3.5 / [1.2]-D.1.1 tension resolved.
+  [1.1]-B.3.5: "tier check at FastAPI before enqueue" (playlist policy).
+  [1.2]-D.1.1: "pre-resolve at the worker" (extractor_key). These are
+  in tension — the API can't tier-check a playlist it doesn't know is
+  a playlist. [3.6]-B.1.1 resolves by relocating the pre-resolve from
+  the worker to the API (one yt-dlp --flat-playlist simulate pass gets
+  extractor_key + playlist_count + first 5 video URLs). Appendium to
+  [1.2]-D.1.1 (pre-resolve relocated). Bonus: platform_unsupported
+  becomes a 4xx at submission (better UX) instead of a worker-side
+  error after job creation.
+
+Note 3 — API-side pre-resolve covers the whole flow.
+  [3.6]-B.1.1 — one command: `yt-dlp --flat-playlist --playlist-items
+  1-5 --print "%(extractor_key)s|%(playlist_count)s|%(webpage_url)s"
+  URL`. Three values: extractor_key (→ policy lookup); playlist_count
+  (→ expansion decision); first 5 video URLs (→ each expanded job's
+  url). Tier checks (4K gate; playlist policy; platform_unsupported)
+  all run at the API — before any counter move, before any DB row,
+  before any RQ enqueue. The extractor_key is passed to the worker in
+  RQ args (A.3.1) — the worker trusts it, no re-resolve.
+
+Note 4 — Playlist expansion is N separate jobs.
+  [3.6]-B.2.1 — N DB rows, N RQ enqueues, N SSE streams, N job_ids in
+  the response. Each is a normal video job ([1.4]-A.3.1 shape). Per-
+  job cancel ([1.4]-A.1.1) works naturally. Each job's url is the
+  individual video URL (B.5.1) — the worker sees a plain video job
+  with no playlist context.
+
+Note 5 — Atomic INCRBY N.
+  [3.6]-B.3.1 — the counter moves by N in one Redis command (INCRBY
+  N); if result ≤ effective_cap → proceed; else DECRBY N → 429
+  tier_cap_reached (shape unchanged from [1.3]-B.4.1: {error_code,
+  limit, active, tier}). N = min(playlist_count, 5) — the ≤5 rule
+  ([1.1]-B.3.5) is applied before the INCRBY. Two truncation layers:
+  playlist >5 → 5 (settled); 5 doesn't fit cap → 429 (consistent with
+  the atomic flow); truncate-to-fit (B.3.3) deferred if requested.
+
+Note 6 — Response shape changed to an array.
+  [3.6]-B.4.1 — 201 {jobs: [{job_id, status, event_token?}, ...]}. A
+  single video submission → 1-element array. A playlist → N-element
+  array. This is an appendium to [3.1]-B.1.1 (which settled {job_id,
+  status, event_token?} for a single job). The client (useCreateJob
+  Mutation per [3.5]-A.4.1) iterates the array; the event_token store
+  ([3.5]-C.3.1) stores per job_id.
+
+Note 7 — Idempotency scope + TTL.
+  [3.6]-A.2.1 — Redis key `idempotency:{user_id or "anon"}:{key}`;
+  TTL 600 s (= 10 min per [3.1]-A.6.1). Hit → 201 cached response as-
+  is (no pre-resolve, no Turnstile re-verify, no counter move). Miss →
+  pipeline → on success SET response JSON; on failure don't store
+  (retry can succeed). Simple GET/SET (A.2.3's SETNX+poll deferred;
+  TanStack retries are sequential, so the concurrent-race window is
+  narrow).
+
+Note 8 — on_progress closure built in the worker.
+  [3.6]-A.4.1 — closures cannot be pickled across processes. The RQ
+  wrapper process_job(job_id, …) constructs the closure inside its own
+  process; the closure captures job_id + the Redis client + the last-
+  publish timestamp (for the 1/s coalescing of [1.4]-D.4.1); the
+  engine's on_progress arg ([1.1]-A.6.1) receives the closure. Only
+  primitives in RQ args. The engine stays transport-agnostic
+  ([1.1]-C.5.1).
+
+Note 9 — Cancel race handling.
+  [3.6]-C.2.1 — the API reads the DB row (state = queued), then calls
+  queue.remove(job_id). Between the read and the call, a worker may
+  BLPOP the job. The return value of queue.remove is the tell: >0 →
+  still in the queue → queued-cancel path (DB update to cancelled,
+  DECR, publish cancelled, 200); 0 → already picked up → running-
+  cancel path (send_stop_job_command, no DECR here — the completion
+  hook does, 202). Single Redis op tells which path; no double-DECR.
+
+Note 10 — Terminal cancel is 200 no-op.
+  [3.6]-C.3.2 — cancel on an already-terminal job returns 200 with the
+  terminal state. Idempotent cancel; the client's intent (job not
+  running) is satisfied; the client refetches the detail query and
+  sees the true state. Not 409 (which would be "explicit" but harsher
+  for a benign race), not 404 (the job exists).
+
+Note 11 — 404 semantics — no existence leak.
+  [3.6]-C.4.1 — cancel returns 404 for both not-found and not-owned,
+  same error_code ("not_found"), same error_message. Same pattern as
+  [1.4]-C.1.1 (SSE) and [1.5]-B.2.1 (download) — no existence leak
+  from probing job_ids.
+
+Note 12 — New error_codes (appendiums to [1.1]-D.2.1).
+  enqueue_failed — RQ enqueue fails after DB row write (D.3.2).
+  service_unavailable — Redis down at INCR / idempotency check (D.1.1).
+  Note: service_unavailable is an API-level error (503) — distinct
+  from job-terminal error_codes. [2.1]-C.4's gap note already flags
+  API-level rejections as a separate class; [3.6]-D.1.1 is another
+  instance (a new API-level code, not a job-terminal one). The
+  error_code set in [1.1]-D.2.1 is the job-terminal taxonomy —
+  appendium to [3.1]-A.3.1 for the API-level code (its error envelope
+  is the same {error_code, error_message, …extras}; the code itself
+  lives on the API-level set).
+
+Note 13 — Enqueue failure rollback paths.
+  D.1.1 Redis down at INCR → 503 service_unavailable; no state change.
+  D.2.1 DB write fails after INCR → DECRBY N + 500/503.
+  D.3.2 RQ enqueue fails → all-or-nothing: mark N rows failed
+  (enqueue_failed) + DECRBY N + 500; worker checks DB row on pickup
+  and skips failed rows.
+  D.4.1 publish fails → non-fatal; log; self-heals via DB refetch on
+  connect ([1.4]-B.5.1).
+  D.5.1 idempotency store fails → best-effort; log; 201 returned.
+
+Note 14 — The worker checks the DB row on pickup (D.3.2).
+  After a D.3.2 rollback, the rows are marked failed with
+  error_code=enqueue_failed. If a worker somehow picks up a rolled-
+  back job (the RQ enqueue did succeed for some jobs before the roll-
+  back; the worker could pick it up concurrently with the rollback),
+  the worker reads the DB row first — if the row is already terminal
+  (error_code=enqueue_failed), the worker skips the download and
+  doesn't DECR (no double-DECR). Rare race noted: worker pickup before
+  the mark-failed write — the completion hook would overwrite to a
+  real status; counter temporarily over-DECR'd in the rare race.
+
+Note 15 — Pending appendiums triggered by [3.6].
+  [1.2] appendium — [1.2]-D.1.1 pre-resolve relocated from worker to
+  API (per B.1.1); the API-side command is
+  `yt-dlp --flat-playlist --playlist-items 1-5 --print "%(extractor_
+  key)s|%(playlist_count)s|%(webpage_url)s" URL`; extractor_key
+  passed to worker in RQ args (A.3.1).
+  [1.1] appendium — [1.1]-D.2.1 error_code set + enqueue_failed
+  (D.3.2).
+  [3.1] appendium — [3.1]-A.3.1 error envelope + service_unavailable
+  (D.1.1, 503) — API-level error_code; not a job-terminal code.
+  [3.1] appendium — [3.1]-B.1.1 POST /jobs response shape from
+  {job_id, status, event_token?} → {jobs: [{job_id, status,
+  event_token?}, ...]} array (B.4.1); single video → 1-element array.
+  [3.1] appendium — [3.1]-B.4.1 cancel response shape + 200/202
+  semantics (C.1.1, C.5.1): 200 for queued-cancel; 202 for running-
+  pending (cancel_requested: true); 200 no-op for terminal (C.3.2);
+  404 for not-found/not-owned (C.4.1).
+
+Note 16 — Aspects honoured.
+  Modularity — enqueue pipeline is a module; cancel endpoint a module;
+  Idempotency-Key handler a module; playlist expansion a separable
+  concern.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — tier cap check uses effective_cap; playlist
+  expansion respects the tier (policy at API per B.1.1); 4K gate slots
+  are [3.7]'s.
+  Portability — no absolute paths; Idempotency-Key cache in Redis.
+  Local-first — no cloud dependency; local Redis.
+  Reproducibility — atomic INCR/DECR; deterministic response shapes.
+  Progressive activation — playlist expansion mechanics settled;
+  Turnstile-for-logged-in stays skipped ([3.3]-E.3.1); tier-check slots
+  sequenced for [3.7].
+
+Note 17 — Boundary with [3.7].
+  [3.6]-A.1.1 sequences the tier-check slots (4K gate; playlist policy;
+  platform_unsupported; effective cap compute). The SLOT positions are
+  settled here; the LOGIC inside each slot is [3.7]'s. [3.6] provides
+  the sequence; [3.7] fills in the conditions.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — queue handling. Sits above
+  [1.3]'s queue mechanics and [1.4]'s emitter mapping; below [3.7]'s
+  tier-check logic (whose slots are fixed here); above [3.8]/[3.9]/
+  [3.10] (which consume the queue for ads, billing, rate limiting).
+
+POSITION
+  Phase 3, sixth subsection. Follows [3.1] (service contract), [3.2]
+  (bridge), [3.3] (auth), [3.4] (profile), [3.5] (session & state).
+  Precedes [3.7] (tier enforcement), [3.8] (ads), [3.9] (billing),
+  [3.10] (rate limiting). Phase 4 UI consumes the endpoints.
+
+PREDECESSOR
+  [1.1] (run_download signature; playlist policy; cookies decrypt;
+  Turnstile; 4K gate); [1.2]-D.1.1 (pre-resolve — relocated here);
+  [1.3] (worker count; caps; atomic INCR; 429 shape; queue mechanics;
+  emitter mapping; retry; job_timeout); [1.4] (cancel-while-queued;
+  per-job channel; worker on_progress closure; DB refetch on connect);
+  [3.1] (paths; envelope; response shape; cancel path; idempotency;
+  FastAPI defaults); [3.2] (client retry; idempotency client-side;
+  event_token client storage); [3.3] (Turnstile anonymous-only);
+  [3.4] (effective_cap; effective default_quality); [3.5] (event_token
+  store; mutation hooks).
+
+SUCCESSOR
+  [3.7] tier enforcement (4K gate; playlist cap; effective cap compute
+  — fills the slots sequenced in A.1.1); [3.8] ads (ad-serving
+  mechanics; no ad endpoint at [3.1] — [3.8] decides if a gate endpoint
+  is needed); [3.9] billing (Stripe mechanics; tier change via webhook);
+  [3.10] rate limiting (per-IP for anonymous; submission rate limit);
+  Phase 4 [4.4] download flow UI (mutation call; SSE per job);
+  devTracker (api/ jobs router; services/download/ orchestrator; the
+  Idempotency-Key handler; the pre-resolve helper; the cancel
+  endpoint; the enqueue failure rollback paths; the worker's
+  process_job closure wiring); deployTracker (no change at [3.6]);
+  dollarTracker (tier cap via effective_cap; playlist expansion
+  respects the tier).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [1.1] run_download signature + playlist policy +
+                       cookies + Turnstile + 4K gate; [1.2]-D.1.1
+                       pre-resolve (relocated); [1.3] queue mechanics;
+                       [1.4] cancel-while-queued + emitter mapping +
+                       DB refetch on connect; [3.1] paths + envelope +
+                       response shape + cancel path + idempotency;
+                       [3.2] client retry + idempotency client-side +
+                       event_token client storage; [3.3] Turnstile
+                       anonymous-only; [3.4] effective_cap +
+                       effective default_quality; [3.5] event_token
+                       store + mutation hooks; engineer direction
+                       (confirm all recommendations).
+Processing           : settle the POST /jobs sequence; the Idempotency-
+                       Key server handler; the RQ payload; the
+                       on_progress closure wiring; the playlist
+                       detection location (API pre-resolve — resolves
+                       the [1.1]-B.3.5 / [1.2]-D.1.1 tension);
+                       playlist expansion mechanics (N separate jobs);
+                       tier-cap accounting (atomic INCRBY N); response
+                       shape (array of jobs); expanded job URLs
+                       (individual video URLs); cancel endpoint
+                       sequence + codes; race handling (queue.remove
+                       branch); terminal no-op; 404 semantics; cancel
+                       response shape; enqueue failure handling (all
+                       five cases).
+Output               : the [3.6] spec — the API-queue boundary: POST
+                       /jobs pipeline; playlist expansion; cancel
+                       endpoint; enqueue failure handling.
+Software / libraries : FastAPI (routes; the POST /jobs handler; the
+                       cancel handler); Redis (idempotency cache;
+                       active_jobs counter; pub/sub channel); RQ
+                       (queue; enqueue; send_stop_job_command); yt-dlp
+                       (the flat-playlist simulate pass); Pydantic
+                       (request/response models); Python uuid
+                       (Idempotency-Key client-side).
+Pipeline position    : pipeline stage 3 — queue handling (Phase 3,
+                       sixth subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.6] is the API-queue boundary. [1.3] settled the queue mechanics;
+  [1.4] settled the emitter mapping + the cancel-while-queued
+  behaviour; [1.1]-B.3.5 settled the playlist policy; [1.2]-D.1.1
+  settled pre-resolve at the worker (in tension with [1.1]-B.3.5's
+  tier check at FastAPI); [3.1] settled the paths + envelope +
+  response shape + idempotency; [3.2] settled the client retry +
+  idempotency client-side; [3.3] settled Turnstile anonymous-only;
+  [3.4] settled effective_cap; [3.5] settled the event_token store +
+  the mutation hooks. [3.6] settles the mechanics connecting the API
+  to the queue — the sequence, the idempotency handler, the RQ
+  payload, the playlist expansion mechanics, the cancel endpoint
+  mechanics, the enqueue failure handling.
+
+Suggestions (if any)
+  Part A — enqueue pipeline: sequence (A.1.1); Idempotency-Key
+    handler (A.2.1); RQ payload (A.3.1); on_progress closure (A.4.1).
+  Part B — playlist expansion: API pre-resolve (B.1.1); N separate
+    jobs (B.2.1); atomic INCRBY N (B.3.1); array response (B.4.1);
+    individual video URL (B.5.1).
+  Part C — cancel endpoint: 200/202/409/404 codes (C.1.1);
+    queue.remove branch (C.2.1); terminal 200 no-op (C.3.2); 404 no
+    leak (C.4.1); SSE-shaped body (C.5.1).
+  Part D — enqueue failure: 503 service_unavailable (D.1.1); DECRBY N
+    on DB write fail (D.2.1); all-or-nothing rollback + enqueue_failed
+    (D.3.2); publish fail non-fatal (D.4.1); idempotency store fail
+    best-effort (D.5.1).
+
+Recommendation
+  Adopt the chosen items. The POST /jobs sequence is:
+  auth/validation → Idempotency-Key check → pre-resolve → tier-check
+  slots → effective cap compute → atomic INCRBY N → DB insert × N →
+  RQ enqueue × N → event_token × N → queued publish × N → Idempotency
+  store → 201. Idempotency handler per-user/anon scope, TTL 600 s,
+  simple GET/SET. RQ args (job_id, user_id, url, quality,
+  extractor_key) — worker trusts extractor_key, no re-resolve.
+  on_progress closure built in the worker wrapper. API pre-resolve
+  resolves the [1.1]-B.3.5 / [1.2]-D.1.1 tension — one flat-playlist
+  simulate pass gets extractor_key + playlist_count + first 5 video
+  URLs. Playlist expansion = N separate jobs; atomic INCRBY N; array
+  response {jobs: [...]}; individual video URLs. Cancel endpoint:
+  200 queued-cancel; 202 running-pending (cancel_requested); 200 no-op
+  terminal; 404 not-found/not-owned; branch on queue.remove return.
+  Failure handling: Redis down → 503 service_unavailable; DB write
+  fails → DECRBY N; RQ enqueue fails → all-or-nothing rollback + mark
+  rows enqueue_failed + worker skip on pickup; publish fails → self-
+  heals via DB refetch; idempotency store fails → best-effort.
+
+Decision + reason
+  ADOPTED — engineer confirmed all four parts (A, B, C, D) after
+  consultation.
+  Settled content (cited by handle):
+    [3.6]-A.1  A.1.1   POST /jobs sequence — auth/validation →
+                        Idempotency-Key check → Pre-resolve → Tier-
+                        check slots ([3.7]) → Effective cap compute →
+                        Atomic INCRBY N → DB insert × N → RQ enqueue
+                        × N → event_token × N → queued publish × N →
+                        Idempotency store (TTL 600) → 201
+    [3.6]-A.2  A.2.1   Idempotency-Key handler — Redis GET
+                        idempotency:{user_id or "anon"}:{key}; hit →
+                        201 cached; miss → pipeline → SET response
+                        JSON TTL 600 s; failure → don't store
+    [3.6]-A.3  A.3.1   RQ args (job_id, user_id, url, quality,
+                        extractor_key); worker trusts extractor_key
+                        (no re-resolve); looks up cookies_blob by
+                        user_id
+    [3.6]-A.4  A.4.1   on_progress closure built inside process_job
+                        (job_id, …); RQ args primitives only; engine
+                        gets the closure
+    [3.6]-B.1  B.1.1   API pre-resolve — yt-dlp --flat-playlist
+                        --playlist-items 1-5 --print
+                        "%(extractor_key)s|%(playlist_count)s|
+                        %(webpage_url)s" URL; extractor_key → policy
+                        lookup (tier checks + platform_unsupported at
+                        API); playlist_count → expansion; first 5
+                        video URLs → N jobs; extractor_key in RQ args;
+                        [1.2]-D.1.1 appendium (pre-resolve relocated)
+    [3.6]-B.2  B.2.1   N separate jobs — N DB rows; N RQ enqueues;
+                        N SSE streams; N job_ids; each download
+                        independent; each cancellable individually
+    [3.6]-B.3  B.3.1   atomic INCRBY N — N = min(playlist_count, 5)
+                        or 1; result ≤ effective_cap → proceed;
+                        else DECRBY N → 429 tier_cap_reached (shape
+                        [1.3]-B.4.1)
+    [3.6]-B.4  B.4.1   201 {jobs: [{job_id, status, event_token?},
+                        ...]} — array; single video → 1-element
+                        array; appendium to [3.1]-B.1.1
+    [3.6]-B.5  B.5.1   individual video URL — from %(webpage_url)s;
+                        standalone watch URL per expanded job
+    [3.6]-C.1  C.1.1   cancel — 200 queued-cancel; 202 running-
+                        pending (cancel_requested: true); 409 terminal
+                        (C.3 supersedes — 200 no-op); 404 not-found/
+                        not-owned; sequence: auth → DB row → branch
+    [3.6]-C.2  C.2.1   branch on queue.remove return: >0 →
+                        queued-cancel path (DB update, DECR, publish,
+                        200); 0 → running-cancel path
+                        (send_stop_job_command; no DECR here;
+                        completion hook does; 202)
+    [3.6]-C.3  C.3.2   200 no-op on already-terminal — {job_id,
+                        state: <terminal>, timestamp}
+    [3.6]-C.4  C.4.1   404 for both not-found and not-owned — same
+                        error_code "not_found"; no existence leak
+    [3.6]-C.5  C.5.1   body {job_id, state, timestamp}; 202 adds
+                        cancel_requested: true
+    [3.6]-D.1  D.1.1   503 service_unavailable (Redis down at INCR /
+                        idempotency check); no state change
+    [3.6]-D.2  D.2.1   DB write fails after INCR → DECRBY N + 500/503
+    [3.6]-D.3  D.3.2   RQ enqueue fails → all-or-nothing: mark all N
+                        rows failed (enqueue_failed); DECRBY N; 500;
+                        worker skips failed rows on pickup;
+                        enqueue_failed error_code (appendium to [1.1]-
+                        D.2.1)
+    [3.6]-D.4  D.4.1   publish fails → non-fatal; log; DB refetch on
+                        connect covers
+    [3.6]-D.5  D.5.1   idempotency store fails → best-effort; log;
+                        201 returned
+  Reason: filters — commercial-ready at foundation; modularity;
+  consistency with [1.3] / [1.4] / [3.1] / [3.2] / [3.4] / [3.5];
+  race-safety; honest failure; reproducibility; progressive activation.
+
+Contribution to pipeline
+  Pipeline stage 3 — queue handling (Phase 3, sixth subsection). Index:
+  enqueue pipeline; playlist expansion; cancel endpoint; enqueue
+  failure handling.
+
+Expected output
+  The [3.6] spec — the API-queue boundary: POST /jobs pipeline;
+  playlist expansion; cancel endpoint; enqueue failure handling. Ties
+  to project goals (core flow; tier caps; playlist policy; idempotent
+  submission; race-safe cancel) and portfolio value (clean pipeline
+  sequence; documented failure paths; honest error taxonomy).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Enqueue pipeline mechanics
+  A.1.1  POST /jobs sequence — auth/validation → Idempotency-Key check
+         (Redis GET; hit → 201 cached) → Pre-resolve (1–2 s;
+         extractor_key + playlist_count) → Tier-check slots ([3.7]:
+         4K gate; playlist policy; platform_unsupported) → Effective
+         cap compute ([3.4]-B.1.1; N) → Atomic INCRBY N → DB insert ×
+         N (status=queued) → RQ enqueue × N → event_token × N
+         (anonymous) → queued publish × N → Idempotency store
+         (TTL 600) → 201
+  A.2.1  Idempotency-Key handler — Redis GET
+         idempotency:{user_id or "anon"}:{key}; hit → 201 cached
+         response as-is; miss → pipeline → on success SET response
+         JSON with TTL 600 s; on failure don't store; simple GET/SET
+  A.3.1  RQ args (job_id, user_id, url, quality, extractor_key) —
+         worker trusts extractor_key (no re-resolve); looks up
+         cookies_blob by user_id; updates DB row; calls run_download
+         (url, quality=..., output_dir=..., tmp_dir=...,
+         on_progress=closure)
+  A.4.1  on_progress closure built inside process_job(job_id, …) —
+         captures job_id + Redis client + last-publish timestamp
+         (coalescing); RQ args primitives only; engine gets the
+         closure
+
+Part B — Playlist expansion mechanics
+  B.1.1  API pre-resolve — yt-dlp --flat-playlist --playlist-items
+         1-5 --print "%(extractor_key)s|%(playlist_count)s|
+         %(webpage_url)s" URL; extractor_key → policy lookup (tier
+         checks + platform_unsupported at API); playlist_count →
+         expansion; first 5 video URLs → N jobs; extractor_key in
+         RQ args; [1.2]-D.1.1 appendium (pre-resolve relocated from
+         worker to API)
+  B.2.1  N separate jobs — N DB rows; N RQ enqueues; N SSE streams;
+         N job_ids; each download independent; each cancellable
+         individually; each has its own
+         output_dir/<user_id>/<title>-<quality>.<ext> output
+  B.3.1  atomic INCRBY N — N = min(playlist_count, 5) or 1; INCRBY
+         user:{user_id}:active_jobs N; if result ≤ effective_cap →
+         proceed; else DECRBY N → 429 tier_cap_reached (shape
+         [1.3]-B.4.1: {error_code, limit, active, tier})
+  B.4.1  201 {jobs: [{job_id, status, event_token?}, ...]} — array
+         of job objects; single video → 1-element array; playlist →
+         N-element array; status always "queued" at creation;
+         appendium to [3.1]-B.1.1
+  B.5.1  individual video URL per expanded job — from the
+         pre-resolve's %(webpage_url)s; standalone watch URL; worker
+         needs no playlist context
+
+Part C — Cancel endpoint mechanics
+  C.1.1  200 {job_id, state: "cancelled", timestamp} for queued-
+         cancel (immediate); 202 {job_id, state: "running",
+         cancel_requested: true, timestamp} for running-cancel
+         (SIGTERM sent; pending); 200 no-op for terminal (C.3.2);
+         404 for not found/not owned (C.4.1)
+  C.2.1  race handling — check queue.remove(job_id) return; >0 →
+         queued-cancel path (DB update, DECR, publish, 200); 0 →
+         running-cancel path (send_stop_job_command; no DECR here;
+         completion hook does; 202)
+  C.3.2  200 no-op on already-terminal — {job_id, state:
+         <terminal>, timestamp}; idempotent cancel; client refetches
+         detail query
+  C.4.1  404 for both not-found and not-owned — same error_code
+         "not_found"; same error_message; no existence leak
+  C.5.1  body {job_id, state, timestamp}; 202 adds cancel_requested:
+         true
+
+Part D — Enqueue failure handling
+  D.1.1  503 Service Unavailable — {error_code:
+         "service_unavailable", error_message: "the service is
+         temporarily unavailable — try again"}; no state change
+         (Redis down at INCR / idempotency check)
+  D.2.1  DB write fails after INCR → rollback DECRBY N; return 500
+         (or 503 if Postgres-down detected); no orphan
+  D.3.2  RQ enqueue fails → all-or-nothing rollback: mark all N
+         rows failed (error_code=enqueue_failed); DECRBY N; 500;
+         worker checks DB row on pickup and skips failed rows;
+         new error_code enqueue_failed (appendium to [1.1]-D.2.1)
+  D.4.1  publish fails → non-fatal; log; self-heals via DB refetch
+         on connect ([1.4]-B.5.1)
+  D.5.1  idempotency store fails → best-effort; log; 201 returned
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - IDEMPOTENCY_TTL_SECONDS = 600
+  - IDEMPOTENCY_KEY_PREFIX = "idempotency"
+  - ACTIVE_JOBS_COUNTER_KEY_TEMPLATE = "user:{user_id}:active_jobs"
+  - ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES —
+      + enqueue_failed (job-terminal; D.3.2)
+      + service_unavailable (API-level; D.1.1)
+      + not_found (API-level; C.4.1 — same shape)
+  - PLAYLIST_MAX_VIDEOS = 5 (already in [1.1]-B.3.5 inventory)
+  - PRE_RESOLVE_COMMAND (template for the flat-playlist simulate
+    pass; B.1.1)
+  - PRE_RESOLVE_TIMEOUT_SECONDS (default ~10 s — a simulate pass
+    should be quick)
+
+Config / secrets (inventory per [0.7])
+  - No new config or secret parameters at [3.6]. Existing [3.1] /
+    [3.3] parameters unchanged.
+
+Cross-references / amendments triggered
+  - [1.2] appendium — [1.2]-D.1.1 pre-resolve relocated from worker
+    to API (per B.1.1); API-side command is `yt-dlp --flat-playlist
+    --playlist-items 1-5 --print "%(extractor_key)s|%(playlist_
+    count)s|%(webpage_url)s" URL`; extractor_key passed to worker in
+    RQ args (A.3.1)
+  - [1.1] appendium — [1.1]-D.2.1 error_code set + enqueue_failed
+    (D.3.2)
+  - [3.1] appendium — [3.1]-A.3.1 error envelope + service_unavailable
+    (D.1.1, 503) — API-level error_code; not a job-terminal code
+  - [3.1] appendium — [3.1]-B.1.1 POST /jobs response shape from
+    {job_id, status, event_token?} → {jobs: [{job_id, status,
+    event_token?}, ...]} array (B.4.1); single video → 1-element array
+  - [3.1] appendium — [3.1]-B.4.1 cancel response shape + 200/202
+    semantics (C.1.1, C.5.1): 200 for queued-cancel; 202 for running-
+    pending (cancel_requested: true); 200 no-op for terminal (C.3.2);
+    404 for not-found/not-owned (C.4.1); branch on queue.remove return
+    (C.2.1)
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.7] tier enforcement: fills the tier-check slots (A.1.1) — 4K
+    gate; playlist policy; platform_unsupported; effective cap compute
+  - [3.8] ads: ad-serving mechanics; ad gate endpoint if needed
+  - [3.9] billing: Stripe mechanics; tier change via webhook
+  - [3.10] rate limiting: per-IP for anonymous; submission rate limit;
+    login rate limit
+  - Phase 4 [4.4] download flow UI: mutation call (useCreateJobMutation
+    per [3.5]-A.4.1); SSE per job; cancel button (useCancelJobMutation)
+  - devTracker: api/ jobs router; services/download/ orchestrator; the
+    Idempotency-Key handler; the pre-resolve helper (the flat-playlist
+    command); the cancel endpoint; the enqueue failure rollback paths;
+    the worker's process_job closure wiring; constants
+  - deployTracker: no change at [3.6]
+  - dollarTracker: tier cap via effective_cap; playlist expansion
+    respects the tier
+  - The pending appendiums from [3.6] (five — see Cross-references)
+
+================================================================================
+END OF designTracker-3.6 WRITEUP
+================================================================================
