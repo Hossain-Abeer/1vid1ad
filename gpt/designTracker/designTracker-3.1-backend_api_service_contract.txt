@@ -1224,3 +1224,93 @@ OPEN ITEMS / CARRIED FORWARD
 ================================================================================
 END OF designTracker-3.1 WRITEUP
 ================================================================================
+
+================================================================================
+APPENDIUM A1 — amends [3.1]
+================================================================================
+Appended : 2026-12-28
+Amends   : [3.1] — Backend API & service contract (A.3.1 error envelope;
+           B.1.1 POST /jobs response; B.4.1 cancel response)
+Reason   : [3.6] settled the POST /jobs pipeline, the playlist
+           expansion mechanics, the cancel endpoint mechanics, and the
+           enqueue failure handling. Three [3.1] contract-level items
+           were updated: (a) A.3.1 error envelope gains the API-level
+           service_unavailable error_code (503) from [3.6]-D.1.1;
+           (b) B.1.1 POST /jobs response shape becomes an array
+           {jobs: [...]} (from [3.6]-B.4.1) — a playlist creates N jobs;
+           (c) B.4.1 cancel response shape + 200/202/no-op/404 semantics
+           settled at [3.6]-C.1.1 / C.5.1.
+
+CHANGES
+
+  A1.1  A.3.1 error envelope — API-level error_code service_unavailable
+        Was : A.3.1 error envelope {error_code, error_message,
+              …per-code extras} — the API-level error_code set was
+              implied (429 tier_cap_reached; quota_exceeded;
+              rate_limited; 401/403 auth; Turnstile fail; 404
+              not_found; etc.).
+        Now : the API-level error_code set is explicitly extended with
+              service_unavailable — from [3.6]-D.1.1 — 503 Service
+              Unavailable when Redis is down at INCR / idempotency
+              check (no state change).
+              Also note: enqueue_failed ([3.6]-D.3.2; appendium to
+              [1.1]-D.2.1 — [1.1] appendium A9) is a job-terminal
+              code, not API-level — it lives in the DB job row's
+              error_code, not in a 4xx/5xx HTTP response body. The
+              [1.1]-D.2.1 set (job-terminal) and the API-level set
+              remain two distinct categories (per [2.1]-C.4 gap note).
+              Envelope shape unchanged: {error_code, error_message,
+              …per-code extras}.
+
+  A1.2  B.1.1 POST /jobs response shape — array {jobs: [...]}
+        Was : B.1.1 — POST /api/v1/jobs → 201 {job_id, status,
+              event_token?}; event_token present only for anonymous.
+        Now : B.1.1 — POST /api/v1/jobs → 201 {jobs: [{job_id,
+              status, event_token?}, ...]} — array of job objects;
+              single video → 1-element array; playlist → N-element
+              array (N ≤ 5 per [1.1]-B.3.5 + [3.6]-B.1.1);
+              status always "queued" at creation; event_token present
+              per job for anonymous only.
+              Client iterates; per-job event_token stored per job_id
+              in useEventTokenStore ([3.5]-C.3.1).
+              Source: [3.6]-B.4.1.
+
+  A1.3  B.4.1 cancel response shape + 200/202/no-op/404 semantics
+        Was : B.4.1 — POST /api/v1/jobs/{job_id}/cancel — no body;
+              returns 200 with the updated job state (or 202 accepted
+              → SSE reflects the cancellation).
+        Now : B.4.1 — POST /api/v1/jobs/{job_id}/cancel:
+              200 {job_id, state: "cancelled", timestamp} —
+                queued-cancel (immediate; queue.remove > 0 path)
+              202 {job_id, state: "running", cancel_requested: true,
+                timestamp} — running-cancel (SIGTERM sent; pending;
+                completion hook writes cancelled)
+              200 {job_id, state: <terminal>, timestamp} — no-op on
+                already-terminal job (idempotent; [3.6]-C.3.2)
+              404 {error_code: "not_found", error_message: ...} —
+                not found OR not owned (same error_code; no existence
+                leak; [3.6]-C.4.1)
+              Branch on queue.remove(job_id) return value: >0 →
+              queued-cancel path; 0 → running-cancel path
+              ([3.6]-C.2.1).
+              Source: [3.6]-C.1.1, C.2.1, C.3.2, C.4.1, C.5.1.
+
+  A1.4  Constants — ERROR_USER_MESSAGES / ERROR_CODE_PATTERNS get the
+        service_unavailable entry (API-level; [0.7]).
+
+  A1.5  Boundary note — the API-level error_code set and the job-
+        terminal error_code set remain distinct categories. The
+        [1.1]-D.2.1 + appendiums set (job-terminal: unavailable,
+        private, age_restricted, geo_blocked, members_only, network,
+        format_unavailable, rate_limited, unknown, platform_unsupported,
+        filename_collision_exhausted, disk_full, quota_exceeded,
+        postprocess_failed, worker_crash, validation_failed,
+        enqueue_failed) is the DB-row taxonomy. The API-level set
+        (tier_cap_reached, quota_exceeded, rate_limited,
+        service_unavailable, not_found, auth errors, Turnstile
+        errors, 422 validation_error, etc.) is the HTTP-level
+        taxonomy. No merging.
+
+================================================================================
+END APPENDIUM A1
+================================================================================

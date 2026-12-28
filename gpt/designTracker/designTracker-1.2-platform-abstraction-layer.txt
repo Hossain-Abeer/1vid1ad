@@ -969,3 +969,55 @@ OPEN ITEMS / CARRIED FORWARD
 ================================================================================
 END OF designTracker-1.2 WRITEUP
 ================================================================================
+
+================================================================================
+APPENDIUM A1 — amends [1.2]
+================================================================================
+Appended : 2026-12-28
+Amends   : [1.2] — Platform abstraction layer (D.1.1 pre-resolve location)
+Reason   : [1.1]-B.3.5 settled the playlist policy with "tier check at
+           FastAPI before enqueue"; [1.2]-D.1.1 settled pre-resolve at
+           the worker (yt-dlp --simulate --print extractor_key URL).
+           These are in tension — the API cannot tier-check a playlist
+           it does not know is a playlist. [3.6]-B.1.1 resolved by
+           relocating the pre-resolve from the worker to the API: one
+           yt-dlp --flat-playlist simulate pass gets extractor_key +
+           playlist_count + the first 5 video URLs; tier checks at the
+           API work; platform_unsupported becomes a 4xx at submission;
+           extractor_key passed to the worker in RQ args ([3.6]-A.3.1).
+
+CHANGES
+
+  A1.1  D.1.1 pre-resolve location — relocated from worker to API
+        Was : D.1.1 — pre-resolve via simulate pass at the worker
+              (yt-dlp --simulate --print "%(extractor_key)s" URL).
+        Now : pre-resolve at the API — one
+              `yt-dlp --flat-playlist --playlist-items 1-5 --print
+              "%(extractor_key)s|%(playlist_count)s|%(webpage_url)s"
+              URL` in the [3.6]-A.1.1 pipeline (before tier checks,
+              before the INCRBY, before DB rows, before RQ enqueue).
+              The API gets extractor_key (policy lookup + tier checks
+              + platform_unsupported at submission) and playlist_count
+              + the first 5 individual video URLs (expansion decision).
+              The extractor_key is passed to the worker in RQ args
+              ([3.6]-A.3.1) — the worker trusts it; no re-resolve.
+              The worker's own pre-resolve step (D.1.1 original) is
+              retired.
+
+  A1.2  Bonus effects
+        - platform_unsupported becomes a 4xx API-level response at
+          submission (unknown extractor_key → UnknownPlatformError);
+          previously a worker-side error after job creation.
+        - The worker gets extractor_key in RQ args; no second simulate
+          pass per job (saves 1–2 s per job).
+        - Tier checks (4K gate; playlist policy) work — the API knows
+          the playlist shape before any state change.
+
+  A1.3  RQ args reference
+        [3.6]-A.3.1 settled the RQ args (job_id, user_id, url,
+        quality, extractor_key). The extractor_key comes from the
+        API-side pre-resolve (B.1.1); the worker trusts it.
+
+================================================================================
+END APPENDIUM A1
+================================================================================

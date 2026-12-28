@@ -1463,6 +1463,37 @@ CHANGES
 END APPENDIUM A8
 ================================================================================
 
+================================================================================
+APPENDIUM A9 — amends [1.1]
+================================================================================
+Appended : 2026-12-28
+Amends   : [1.1] — Download engine core (D.2.1 error classification)
+Reason   : [3.6]-D.3.2 added the enqueue_failed error_code — the RQ
+           enqueue fails after DB row write; the all-or-nothing rollback
+           marks all N rows failed with error_code=enqueue_failed; the
+           worker checks the DB row on pickup and skips failed rows.
+           The [1.1]-D.2.1 set is extensible.
+
+CHANGES
+
+  A9.1  D.2.1 error_code set extended — + enqueue_failed
+        Source : [3.6]-D.3.2 — RQ enqueue fails after DB row write.
+        Classification : wrapper-side detection (not stderr — the RQ
+        enqueue call is not a yt-dlp subprocess; the failure is a
+        Python-side exception from the enqueue call).
+        User message : "the job could not be queued — try again".
+        The worker checks the DB row on pickup — if error_code is
+        enqueue_failed (or the row is already terminal), skip the
+        download (prevents phantom downloads of rolled-back jobs and
+        double-DECR).
+
+  A9.2  Constants — ERROR_CODE_PATTERNS / ERROR_USER_MESSAGES get the
+        enqueue_failed entry ([0.7]).
+
+================================================================================
+END APPENDIUM A9
+================================================================================
+
 
 ================================================================================
 END OF designTracker-1.1 WRITEUP

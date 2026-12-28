@@ -756,6 +756,11 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
                   "uploader:%(artist)s"); tier-specific -o templates
                   (audio-only: %(title).150s-audio.%(ext)s). Video
                   tiers unchanged. See [1.1] writeup, appendium A8.
+    Appendium A9: D.2.1 error_code set extended — + enqueue_failed
+                  ([3.6]-D.3.2; RQ enqueue fails after DB row write;
+                  all-or-nothing rollback; worker checks DB row on
+                  pickup and skips failed rows). See [1.1] writeup,
+                  appendium A9.
 
 [x] 1.2  PLATFORM ABSTRACTION LAYER
     What  : Decide the adapter interface enabling later platforms beyond
@@ -763,6 +768,11 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
     Why   : Objective 1 — additional platforms integrated as we proceed.
     How   : TBD — settled at 1.2.
     Where : pipeline stage 1 — platform boundary.
+      Appendium A1: D.1.1 amended — pre-resolve relocated from worker
+                  to API ([3.6]-B.1.1; one flat-playlist simulate pass
+                  at the API gets extractor_key + playlist_count + the
+                  first 5 video URLs; extractor_key in RQ args per
+                  [3.6]-A.3.1). See [1.2] writeup, appendium A1.
 
 [x] 1.3  PARALLEL DOWNLOAD ORCHESTRATION
     What  : Decide concurrency model, worker pool, per-tier parallel limits
@@ -854,6 +864,12 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
     Why   : Frontend needs a stable service contract.
     How   : TBD — settled at 3.1.
     Where : pipeline stage 3 — service contract.
+      Appendium A1: A.3.1 error envelope + service_unavailable (API-
+                  level; 503; [3.6]-D.1.1); B.1.1 POST /jobs response
+                  shape → {jobs: [...]} array ([3.6]-B.4.1); B.4.1
+                  cancel response shape + 200/202/no-op/404 semantics
+                  ([3.6]-C.1.1 / C.5.1). See [3.1] writeup,
+                  appendium A1.
 
 [ ] 3.2  FRONTEND–BACKEND BRIDGE
     What  : Decide transport between frontend and backend.
