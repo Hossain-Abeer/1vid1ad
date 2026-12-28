@@ -6,13 +6,17 @@ CHANGES APPLIED
 - v1.7 : §13 new section — ORPHAN QUESTIONS (out-of-flow). OrpQ handle
          formats (five: subsection / part / decision-point / option /
          unrelatable); the [n] suffix ALWAYS PRESENT — per-anchor local
-         sequence, never globally incrementing except unrelatable; PART B
-         storage section "ORPHAN QUESTIONS (out-of-flow)"; entry form
-         (Question/Status/Decision/Produced); settle flow; OrpQ is
-         decision-level — no version bump; appendiums cite the OrpQ
-         ("Originating OrpQ: [handle]"); multi-anchor → primary anchor,
-         question text cites the rest. Also corrects the title — was
-         v1.5 (stale) → v1.7.
+         sequence, never globally incrementing except unrelatable;
+         storage = OrpQ-APPENDIUM to the related writeup (appendium area,
+         after its END block; identified by the OrpQ handle; Status/
+         Decision/Produced editable as a specific exception to appendium
+         immutability); unrelatable OrpQs = standalone
+         designTracker-gpt-OrpQ[n]-<title_short>.txt file; tracker
+         cross-ref line under the anchored subsection; settle flow; OrpQ
+         is decision-level — no version bump; appendiums produced cite
+         the OrpQ ("Originating OrpQ: [handle]"); multi-anchor → primary
+         anchor, question text cites the rest. Also corrects the title —
+         was v1.5 (stale) → v1.7.
 
 - v1.6 : §11 teaching-presentation amendment — strict teaching item
          shape (Context inline + | Handle | Option | Trade-off | table
@@ -638,20 +642,65 @@ Handle — five formats, anchored at the nearest known location:
 
 The [n] suffix — ALWAYS PRESENT, never omitted: per-anchor local
 sequence — 1, 2, … within that anchor only. Never globally incrementing.
-A different anchor starts fresh at [1]. Each OrpQ has a unique handle
-(a single OrpQ at an anchor is [1]; a second at the same anchor is [2]
-— no collision). Unrelatable OrpQs — the one exception — carry a
-global sequence (uniqueness requires it).
+A different anchor starts fresh at [1]. Each OrpQ has a unique handle.
+Unrelatable OrpQs — the one exception — carry a global sequence
+(uniqueness requires it).
 
-Storage: PART B section "ORPHAN QUESTIONS (out-of-flow)" — after the
-phases, before Key Decisions Summary.
+Storage — NOT in the designTracker:
+  - Relatable OrpQ → saved as an APPENDIUM to the writeup it relates
+    to — in that writeup's appendium area (after its END block),
+    identified by its OrpQ handle (not A<n> numbering); lives alongside
+    the regular A<n> appendiums.
+  - Unrelatable OrpQ → standalone .txt file in the designTracker/
+    directory (same directory as the writeups):
+      designTracker-gpt-OrpQ[n]-<title_short>.txt
+    with a global [n] sequence.
+  - Tracker: a cross-ref line under the anchored subsection (like the
+    A<n> appendium cross-refs).
 
-Entry:
-  [handle] — <short title>
-    Question : <the question; context inline>
-    Status   : open | settled | retired (no-op)
-    Decision : <on settle>
-    Produced : <appendium(s) / new subsec / retirement / nothing>
+OrpQ-appendium format:
+  ==============================================================
+  APPENDIUM — OrpQ [handle] — <short title>
+  ==============================================================
+  Appended : <date>
+  Anchored : <X.Y> — <title>
+  Question : <the question; context inline>
+  Status   : open | settled | retired (no-op)
+  Decision : <on settle>
+  Produced : <appendium(s) / new subsec / retirement / nothing>
+  ==============================================================
+  END APPENDIUM OrpQ [handle]
+  ==============================================================
+
+Status lifecycle — documented exception to the appendium immutability
+rule ([0.8]-B.1.1):
+  - Created on the question being posed — Status: open; Decision /
+    Produced empty.
+  - On settle: Status → settled; Decision + Produced filled.
+  - Status retired: closed with no change; Decision records the no-op;
+    Produced = nothing.
+  - Editable fields = Status, Decision, Produced ONLY. Regular A<n>
+    appendiums remain immutable (never edited after the fact).
+
+Unrelatable OrpQ file — format:
+  ==============================================================
+  1vid1ad — designTracker — ORPHAN QUESTION
+  OrpQ[n] — <short title>
+  ==============================================================
+  File     : designTracker-gpt-OrpQ[n]-<title_short>.txt
+  Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+  Handle   : OrpQ[n] [unrelatable]
+  Version  : v1.0
+  Status   : open | settled | retired
+  ==============================================================
+
+  Question : <the question; context inline>
+  Decision : <on settle>
+  Produced : <on settle>
+
+  ==============================================================
+  END OF OrpQ[n] RECORD
+  ==============================================================
 
 Flow: same as a subsection — the engineer surfaces the question → the
 AI proposes the OrpQ entry → WAITS → -A / -B / -all → teach → prompt →
@@ -659,16 +708,11 @@ summary → settle (strict §11 v1.6 shape). On settle, the Decision +
 Produced are filled; appendiums produced cite the OrpQ in their Reason
 ("Originating OrpQ: [handle]").
 
-Status meanings:
-  open          — question posed; not yet decided
-  settled       — decided; Produced recorded (may be nothing)
-  retired       — closed without a change (no-op note)
-
 Relationship: OrpQ is decision-level (like appendiums) — no tracker
-version bump. The OrpQ is the question handle + flow; the appendium
-is the per-owner settled record; CHANGES APPLIED stays tracker-
-structural. Multiple appendiums may come from one OrpQ (one per
-affected writeup) — all citing the same OrpQ.
+version bump. The OrpQ is the question handle + flow; the regular
+appendium (A<n>) is the per-owner settled change record. Multiple
+appendiums may come from one OrpQ (one per affected writeup) — all
+citing the same OrpQ.
 
 Multi-anchor: a question affecting several locations is anchored at
 its PRIMARY location (the origin / root decision); the question text
@@ -726,6 +770,12 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
                     check + cross-tracker) reconciled with A2; Aspects 2–7
                     covered by existing decisions (traceability in A3.1);
                     standing obligations. See [0.1] writeup, appendium A3.
+      Appendium A4: B.4.1 amended — vendor selection → dollarTracker
+                  ([3.8]-D.3.1; R.1); [3.8] settles the mechanism
+                  vendor-agnostically; vendor = VITE_AD_NETWORK config
+                  value. See [0.1] writeup, appendium A4.
+      OrpQ [0.1]-B-5.1-OrpQ[1]: cap retirement — scope confirm. See
+                  [0.1] writeup.
 
 [x] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
     What  : Decide OS/runtimes, programming language(s), ecosystem/stack(s),
@@ -830,6 +880,8 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
                   all-or-nothing rollback; worker checks DB row on
                   pickup and skips failed rows). See [1.1] writeup,
                   appendium A9.
+    OrpQ [1.1]-B-3.5-OrpQ[1]: playlist policy after cap retirement.
+                  See [1.1] writeup.
 
 [x] 1.2  PLATFORM ABSTRACTION LAYER
     What  : Decide the adapter interface enabling later platforms beyond
@@ -849,6 +901,14 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
     Why   : Objective 5 — parallel downloading, tier-limited.
     How   : TBD — settled at 1.3.
     Where : pipeline stage 1 — concurrency layer.
+    OrpQ [1.3]-B-1.1-OrpQ[1]: active_jobs Redis counter after cap
+    retirement. See [1.3] writeup.
+    OrpQ [1.3]-B-4.1-OrpQ[1]: 429 tier_cap_reached after cap
+    retirement. See [1.3] writeup.
+    OrpQ [1.3]-B-1.1-OrpQ[1]: active_jobs Redis counter after cap
+    retirement. See [1.3] writeup.
+    OrpQ [1.3]-B-4.1-OrpQ[1]: 429 tier_cap_reached after cap
+    retirement. See [1.3] writeup.
 
 [x] 1.4  DOWNLOAD STATE & PROGRESS REPORTING
     What  : Decide how download status, progress, and completion are tracked
@@ -981,6 +1041,8 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
                   status; [3.9]-A.1.1); A.3.1 GET /users/me response
                   + subscription_status ([3.9]-D.4.1). See [3.4]
                   writeup, appendium A1.
+      OrpQ [3.4]-B-1.1-OrpQ[1]: parallel_downloads preference after cap
+                  retirement. See [3.4] writeup.
 
 [ ] 3.5  SESSION & STATE MANAGEMENT
     What  : Decide application state handling (auth session, active jobs,

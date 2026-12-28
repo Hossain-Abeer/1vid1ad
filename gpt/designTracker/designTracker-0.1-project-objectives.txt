@@ -837,3 +837,30 @@ CHANGES
 ================================================================================
 END APPENDIUM A3
 ================================================================================
+
+
+================================================================================
+END APPENDIUM A4
+================================================================================
+
+================================================================================
+APPENDIUM — OrpQ [0.1]-B-5.1-OrpQ[1] — cap retirement — scope confirm
+================================================================================
+Appended : 2026-12-28
+Anchored : [0.1] — Project objectives (B.5.1 parallel caps)
+Question : Engineer direction — retire the per-tier parallel-download
+           caps entirely (both tiers); paid tier = 4K + ad-free only.
+           Confirm: [0.1]-B.5.1 (caps 2/5) retired; [0.1]-B.3.1 +
+           [0.1]-B.6.1 partial (premium = 4K + ad-free only — parallel
+           limits gone). Affected downstream: [1.3]-B.2.1/B.3.1/B.4.1/
+           B.5.1(partial)/B.6.1/B.7.1; [3.4]-B.1.1/D.1.1/A.3.1;
+           [3.6]-A.1.1/B.3.1; [3.7]-A.4.1/A.5.1/B.5.1/C.4.1/D.5.1
+           (concurrency-cap rows). Confirm: rate limits ([3.10]) stay
+           — the sole arrival bound; worker count (10) stays — the
+           sole parallel bound.
+Status   : open
+Decision :
+Produced :
+================================================================================
+END APPENDIUM OrpQ [0.1]-B-5.1-OrpQ[1]
+================================================================================

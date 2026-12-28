@@ -1494,6 +1494,26 @@ CHANGES
 END APPENDIUM A9
 ================================================================================
 
+================================================================================
+APPENDIUM — OrpQ [1.1]-B-3.5-OrpQ[1] — playlist policy after cap retirement
+================================================================================
+Appended : 2026-12-28
+Anchored : [1.1] — Download engine core (B.3.5 playlist policy)
+Question : [1.1]-B.3.5 settled tier-based playlists — noob
+           --no-playlist (single video); premium ≤5 videos → 5 jobs;
+           >5 truncate. The "≤5" was justified as "= exactly the
+           premium parallel cap" — now orphaned ([0.1]-B-5.1-OrpQ[1]).
+           Rate limits bound requests, not jobs-created; a playlist
+           can create N jobs from one request with no bound. Options:
+           keep as abuse guard (noob 1 / premium 5) / retire entirely
+           / re-define (global N videos per request) / alternative.
+Status   : open
+Decision :
+Produced :
+================================================================================
+END APPENDIUM OrpQ [1.1]-B-3.5-OrpQ[1]
+================================================================================
+
 
 ================================================================================
 END OF designTracker-1.1 WRITEUP

@@ -1320,3 +1320,38 @@ OPEN ITEMS / CARRIED FORWARD
 ================================================================================
 END OF designTracker-1.3 WRITEUP
 ================================================================================
+
+================================================================================
+APPENDIUM — OrpQ [1.3]-B-1.1-OrpQ[1] — active_jobs counter after cap retirement
+================================================================================
+Appended : 2026-12-28
+Anchored : [1.3] — Parallel download orchestration (B.1.1 Redis counter)
+Question : The Redis counter user:{user_id}:active_jobs ([1.3]-B.1.1)
+           was the source of truth for the cap check. No consumer
+           without the cap ([0.1]-B-5.1-OrpQ[1]). Options: retire the
+           counter + its completion-hook decrement + the INCRBY step /
+           keep for observability (the snapshot script doesn't
+           currently read it) / alternative.
+Status   : open
+Decision :
+Produced :
+================================================================================
+END APPENDIUM OrpQ [1.3]-B-1.1-OrpQ[1]
+================================================================================
+
+================================================================================
+APPENDIUM — OrpQ [1.3]-B-4.1-OrpQ[1] — 429 tier_cap_reached after cap retirement
+================================================================================
+Appended : 2026-12-28
+Anchored : [1.3] — Parallel download orchestration (B.4.1 429 tier_cap_reached)
+Question : The 429 tier_cap_reached code + shape ({error_code, limit,
+           active, tier}) ([1.3]-B.4.1) was only produced by the cap
+           check. Dead without the cap ([0.1]-B-5.1-OrpQ[1]). Options:
+           retire the code + shape from ERROR_USER_MESSAGES / leave as
+           dead / alternative.
+Status   : open
+Decision :
+Produced :
+================================================================================
+END APPENDIUM OrpQ [1.3]-B-4.1-OrpQ[1]
+================================================================================

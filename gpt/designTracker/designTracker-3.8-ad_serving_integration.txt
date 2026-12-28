@@ -985,3 +985,20 @@ OPEN ITEMS / CARRIED FORWARD
 ================================================================================
 END OF designTracker-3.8 WRITEUP
 ================================================================================
+
+================================================================================
+APPENDIUM — OrpQ [3.8]-A-2.1-OrpQ[1] — ad position after cap retirement
+================================================================================
+Appended : 2026-12-28
+Anchored : [3.8] — Ad serving integration (A.2.1 ad at download request)
+Question : Engineer wording — "clicks button to 'send' one request/
+           query for one ad" vs [3.8]-A.2.1's settled "at the download
+           request". Confirm [3.8]-A.2.1 unchanged — or re-decision
+           (ad at submit)? The revenue logic (more concurrent jobs →
+           more ad-views per unit time) holds either way.
+Status   : open
+Decision :
+Produced :
+================================================================================
+END APPENDIUM OrpQ [3.8]-A-2.1-OrpQ[1]
+================================================================================
