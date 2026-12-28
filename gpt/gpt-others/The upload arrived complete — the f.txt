@@ -1,0 +1,11 @@
+The upload arrived complete — the **file content itself** is incomplete. The gap is real in the file: it cuts mid-sentence at C.5.1 (`…a systemd timer is the standard`) then jumps straight to APPENDIUM A1 + END marker.
+
+Missing from the file:
+- rest of C.5 (recommendation close, SETTLED)
+- C.6+ (any further Part C items)
+- entire Part D (capacity: disk warning, disk_full, quota infra, alerts — WHAT references it)
+- ENGINEER NOTES, WHERE, PURPOSE BLOCK, DECISION RECORD, SETTLED CONTENT, OPEN ITEMS
+
+WHAT/SETTLED FORM and APPENDIUM A1 alone summarise Part D but the full decisions are absent. So the file on disk lost its tail — not a transport truncation.
+
+Request: re-export [1.5] from your source (the tracker or editor) and upload. If the source itself is incomplete, that's the finding — the file needs regeneration.

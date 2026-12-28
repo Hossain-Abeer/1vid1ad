@@ -86,6 +86,16 @@ so let's do the AI-ruleset first. then we proceed with generating the 1vid1ad-gp
 
 
 
+ok I will upload all previous writeups. then after, you re-issue the next in line if needed after the updated data. 
+for each upload, express your understand in very short & prompt for the next sequentially. 
+ truncated can't be excused. in case of truncation, prompt so with the filename and i'll split it into parts and re-upload. 
+ready?
+
+
+
+
+
+
 
 
 
@@ -95,20 +105,25 @@ in short, we do the different roadmaps in sequence:
 1. designTracker
 2. devTrackers
 3. deployTracker
+4. dollarTracker
 but they are just different types of roadmaps. and a roadmap is what we use to guide our way throughout the project. 
 
 desginTracker is where we decide on all aspects that could be decided before starting off. of course, we might come across those which only arise as we proceed with devTracker. in such instances, we decide on them on-demand and update both devTracker & designTracker aptly. and of course, we might also face aspects that we might skip for now and decide on later, but it's only when you suggest & I confirm you to do so.
 
 devTracker (development Tracker) is where implement all those on designTracker. like i said, there could be stuff we might not have on designTracker but need to develop. we do so and then update the designTracker aptly. so the devTracker 'corresponds' to the designTracker, not 'mirrors' it; this gives the flexibility we need to adapt to unforseen situation-demands
 
-deployTracker is where we port & deploy the project to another machine. it could be the target device, and the target device is project-dependent.
+deployTracker is where we port & deploy the project to another machine. it could be the target device, and the target device is project-dependent. 
 
-since our project is a webApp, we need 3 or more phases in 'designTracker' & 'devTracker' roadmaps, not 'deployTracker' - Frontend, WebApp logic, Backend, depending on the project's need/nature.
+dollarTracker is where monetizing as much as possible - as many components, features, capabilities or functionalities as possible.
+
+since our project is a webApp, we need 3 or more phases in 'designTracker' & 'devTracker' roadmaps - Frontend, WebApp logic, Backend, depending on the project's need/nature. not for 'deployTracker' or 'dollarTracker'
 
 designTracker always starts with its "Section 0" as the re-clarification/listing out of the objectives of the project in focus & where we decide on the layout of the repo. 
 
 devTracker always starts with its "Section 0" as the environment setup & validation of existing data/repo & environment/binaries path. 
 
+
+also gpt-nature_aspects.txt is an integral, foundational aspect of our project.
 
 express, wait for validation. if valid, expect uploads of those roadmaps as examples
 

@@ -1,0 +1,358 @@
+me: [1.5]
+
+deepseek: 
+<<
+# [1.5] proposed part split (4 parts)
+
+**[1.5] — Storage, Naming & Output Management.** The last subsection of Phase 1. Anchors: [0.5]-B.3/B.4 (`data/downloads/<user_id>/`); [0.5]-B.7 + A1 (`data/tmp/<user_id>/<job_id>/`; per-job temp; final moved to downloads; **resume-vs-discard → Phase 1.5; temp cleanup/TTL + orphan sweeper → Phase 1.5; download lifecycle → Phase 1.5**); [0.6]-D.6.5 (`<youtube_title>-<vid_quality>.<ext>` + `-[n]` collision; sanitization via yt-dlp; **title-length cap → Phase 1.5; skip-vs-suffix → Phase 1.5**); [1.1]-B.7.1 (`-o` template + `--no-overwrites` + wrapper `-[n]`); [1.1]-A.3.1 (`DownloadResult.output_path`); [1.1]-A.3.1 status enum; [1.1]-D.5.1 distinct statuses; [1.3]-C.5.1 FailedJobRegistry; [0.1]-A.3.3 core flow "receive the file"; [0.1]-C.5.1 / [0.1] A1 auth + anonymous; [0.1]-B.5.1 tier caps; [0.1] A3 aspects (modularity, local-first, reproducibility, progressive activation).
+
+---
+
+- **A — Naming completion & edge cases.** Title-length cap — exact number, from the [0.6]-D.6.5 deferral; skip-vs-suffix policy for same-video/quality re-download — from the [0.6]-D.6.5 deferral (re-download same video/quality → skip the existing file, or suffix `-[n]` again?); remaining naming edge cases (extension handling, character sanitization specifics beyond yt-dlp's flags, max filename length given the `-[n]` suffix, interaction with the `<user_id>` directory).
+
+- **B — Delivery to the user.** How the file actually reaches the user — streaming download endpoint (`GET /api/v1/jobs/{job_id}/download` streamed through FastAPI) vs nginx direct file serve (X-Accel-Redirect) vs signed URL; authentication for the download (registered: session cookie + ownership; anonymous: the `event_token` from [1.4]-C.1.1 — same capability); the SSE terminal event's `output_path` — is it a path, a URL, or does the client call the download endpoint separately?; link lifetime (permanent link vs expiry — tied to retention in C); the "receive the file" step of the core flow ([0.1]-A.3.3).
+
+- **C — Lifecycle: retention & cleanup.** File retention after delivery — immediate delete on download? TTL (e.g. 24h, 7d)? manual only?; temp cleanup — TTL/sweeper for `data/tmp/<user_id>/<job_id>/` orphans from crashes/kills/OOM ([0.5] A1 deferral); **resume-vs-discard** for interrupted downloads — yt-dlp `--continue` allows resume; do we resume (same job re-pickup? a user re-submit?) or discard and re-download? ([0.5] A1 deferral); per-user cleanup on account deletion; who runs cleanup (scheduler / worker / on-request); where the sweeper lives (module).
+
+- **D — Capacity & failure.** Disk-space monitoring — how the operator knows the disk is filling; disk-full behaviour — what happens when the disk is full mid-download (job fails how? error_code?); per-user storage quota — is there one? (self-consumption: likely none; commercial: tier-based?); disk-usage alerts; edge cases (very large files, concurrent writes to the same directory).
+
+**Rationale**: A is naming completion (the [0.6]-D.6.5 deferrals); B is how the user receives the file (the "receive the file" step); C is what happens after — retention, cleanup, temp, orphans, resume-vs-discard (the [0.5] A1 deferrals); D is capacity limits and failure. Each decision-dense; independent.
+
+**Explicitly out of scope**: the API endpoint implementations ([3.1] — [1.5] decides the mechanism, [3.1] builds the endpoint); the DB schema ([3.3]/[3.4]); the engine's own temp handling (settled [1.1]); the worker's cleanup hook location (devTracker); the deletion API endpoint (if any) → [3.x]; CDN/edge delivery (commercial phase); the exact fsmonitoring tooling (deployTracker).
+
+**Aspect note**: modularity — each is a module (naming module; delivery module; cleanup module; capacity module); local-first — retention keeps data local; progressive activation — the retention policy can be simple at self-consumption and refined at commercial phase; reproducibility — the title-length cap / collision rules must be deterministic.
+
+Accept / amend?
+>>
+
+
+
+me: print all parts
+
+DeepSeek:
+<<
+# [1.5] — Storage, Naming & Output Management
+
+**Context (inline, applies to Parts A–D):** last subsection of Phase 1. Anchors: [0.5]-B.3/B.4 (`data/downloads/<user_id>/`); [0.5]-B.7 + A1 (`data/tmp/<user_id>/<job_id>/`; per-job temp; final moved to downloads; deferrals → Phase 1.5: resume-vs-discard, temp cleanup/TTL + orphan sweeper, download lifecycle); [0.6]-D.6.5 (`<youtube_title>-<vid_quality>.<ext>` + `-[n]` collision; sanitization via `--restrict-filenames` / `--windows-filenames`; deferrals → Phase 1.5: title-length cap, skip-vs-suffix); [1.1]-B.7.1 (`-o` template + `--no-overwrites` + wrapper `-[n]`); [1.1]-A.3.1 (`DownloadResult.output_path`); [1.3]-C.5.1 `FailedJobRegistry`; [0.1]-A.3.3 core flow "receive the file"; [0.1]-C.5.1 / [0.1] A1 auth + anonymous; [0.1]-B.5.1 caps; [0.1] A3 aspects. **VoiceBuddy [1.5] was Acquisition & Preprocessing** — completely different; [1.5] is all-NEW, no inheritance.
+
+---
+
+# Part A — Naming Completion & Edge Cases
+
+**1. [1.5]-A.1 — Sanitization flag.**
+
+Context (inline): [0.6]-D.6.5 left `--restrict-filenames` vs `--windows-filenames` open. `--restrict-filenames` = ASCII only (non-ASCII replaced; chars = bytes → length predictable). `--windows-filenames` = keeps unicode, forbids Windows-illegal chars (`/ \ : * ? " < > |`). 1vid1ad is Linux-only ([0.2]-A.3.1); Linux forbids only `/` and NUL. Trade-off: readable unicode titles vs byte-safe predictable length.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| A.1.1 | `--restrict-filenames` — ASCII-only; chars = bytes (length predictable); maximal filesystem portability; the original title stays in `VideoMetadata.title` for display | Unicode titles mangled; length predictable; safe — **RECOMMENDED** |
+| A.1.2 | `--windows-filenames` — keeps unicode; forbids the illegal chars; Linux-safe | Readable; byte length unpredictable (up to 4 bytes/char) — interacts badly with the length cap (A.2) |
+| A.1.3 | No flag — rely on yt-dlp's default | Risky — default leaves some chars that break things |
+
+**Recommendation: A.1.1** — `--restrict-filenames`; predictable length; the display title is in metadata anyway; no unicode filename edge cases.
+
+**SETTLED: A.1.1.**
+
+---
+
+**2. [1.5]-A.2 — Title-length cap.**
+
+Context (inline): deferral from [0.6]-D.6.5. With `--restrict-filenames` (A.1.1), 1 char = 1 byte. Linux ext4 filename max = 255 **bytes**. Fixed parts: `-1080p` (6) + `.mp4` (4) + `-[99]` worst (5) ≈ 15. Title budget ≈ 240. yt-dlp template slicing `%(title).<N>s` truncates in characters (=[1] bytes under A.1.1). Cap must leave room for the `-[n]` suffix growth.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| A.2.1 | `TITLE_MAX_LENGTH = 150` — slice in the `-o` template via `%(title).150s`; total ≈ 165 bytes < 255 | Generous margin (suffix up to `-[9999]` = 7 bytes still < 255); readable titles mostly fit — **RECOMMENDED** |
+| A.2.2 | `TITLE_MAX_LENGTH = 200` — total ≈ 215 < 255 | Longer titles; margin thinner (suffix room down to ~40) |
+| A.2.3 | `TITLE_MAX_LENGTH = 100` — very conservative | Short titles; lots of truncation |
+| A.2.4 | No cap — rely on filesystem errors | Failure mid-download on long titles; bad |
+
+**Recommendation: A.2.1** — 150 chars; big margin for suffix + ext; readable; slice via `%(title).150s` in the `-o` template (no wrapper-side truncation needed).
+
+**SETTLED: A.2.1.**
+
+---
+
+**3. [1.5]-A.3 — Skip-vs-suffix on same-video/quality re-download.**
+
+Context (inline): deferral from [0.6]-D.6.5. User submits the same video at the same quality again. The file exists (`<title>-<quality>.<ext>`). Options: suffix again (new file `-[n]`) — always download; or skip-detect (look up the DB for a completed job for this user + video_id + quality whose file still exists — return that path, no download).
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| A.3.1 | **Always download; `-[n]` collision** ([0.6]-D.6.5 rule) — no skip detection; every re-submit creates a new job + a new file (`-[n]`) | Simple; deterministic; predictable; no DB lookup; disk waste on re-downloads — **RECOMMENDED** |
+| A.3.2 | Skip-detect — DB query for existing completed job (same user + video_id + quality + file exists) → return existing `output_path`; the new job completes immediately with the existing file | No waste; good UX; but adds a lookup key (video_id + quality per user), an immediate-complete path, and a "file exists yet" check |
+| A.3.3 | Skip-detect + force flag — skip by default; `?force=1` re-downloads | Best of both; most logic |
+
+**Recommendation: A.3.1** — suffix only; simple; deterministic; matches [0.6]-D.6.5; skip-detect is a `(deferred)` optimization if disk waste becomes real (would need a video_id+quality index per user — lands at Phase 3 if adopted).
+
+**SETTLED: A.3.1.**
+
+---
+
+**4. [1.5]-A.4 — `-[n]` suffix growth & filesystem limit.**
+
+Context (inline): the `-[n]` collision rule ([0.6]-D.6.5) — how far does `n` go, and what happens at the filesystem limit (255 bytes)?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| A.4.1 | `n` increments `1, 2, 3, …` unbounded until a free name is found; cap `MAX_COLLISION_N = 9999` (safety); at cap → error `filename_collision_exhausted` | Handles normal collisions; a hard safety cap; the error code is a new entry (extend [1.1]-D.2.1 set) — **RECOMMENDED** |
+| A.4.2 | `n` unbounded, no cap | Simple; risk of infinite loop on a pathological case |
+| A.4.3 | `n` capped at 99 | Bounded; premature failure at busy titles |
+
+**Recommendation: A.4.1** — unbounded `n` with a `MAX_COLLISION_N = 9999` safety; at cap → `filename_collision_exhausted` error_code (appendium to [1.1]-D.2.1); practically never hit.
+
+**SETTLED: A.4.1.**
+
+---
+
+**DECISION PROMPT (A)**
+- [1.5]-A.1: A.1.1 — confirm / reject / alternative
+- [1.5]-A.2: A.2.1 — confirm / reject / alternative
+- [1.5]-A.3: A.3.1 — confirm / reject / alternative
+- [1.5]-A.4: A.4.1 — confirm / reject / alternative
+
+---
+
+# Part B — Delivery to the User
+
+**5. [1.5]-B.1 — Delivery mechanism.**
+
+Context (inline): the "receive the file" step ([0.1]-A.3.3). The file sits at `data/downloads/<user_id>/<name>`. How does the client get it? FastAPI streaming endpoint (FastAPI reads + streams the file — auth handled in the endpoint; simple; a FastAPI process holds the file stream); nginx direct serve (X-Accel-Redirect — FastAPI returns a header; nginx serves the file — efficient; needs nginx in front — `[0.2]-E.1.1` mentioned nginx as a static-serving candidate, not settled); signed URL (time-limited capability URL). At dev the deployment is native (no nginx — deployTracker introduces Docker; nginx presence unclear).
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| B.1.1 | **FastAPI streaming endpoint** `GET /api/v1/jobs/{job_id}/download` → `StreamingResponse` (reads the file; streams bytes); auth in the endpoint | Works in dev and deploy identically; no nginx dependency; one mechanism; at deploy nginx X-Accel-Redirect is a deployTracker optimization (endpoint unchanged — same URL, nginx answers internally) — **RECOMMENDED** |
+| B.1.2 | nginx-only direct serve | Efficient; requires nginx; auth in nginx; more moving parts; dev has no nginx |
+| B.1.3 | Signed URL (external storage) | Needs a signing authority; over-engineered for local files |
+
+**Recommendation: B.1.1** — FastAPI streaming endpoint; same contract everywhere; nginx acceleration `(deferred)` to deployTracker (X-Accel-Redirect keeps the same URL).
+
+**SETTLED: B.1.1.**
+
+---
+
+**6. [1.5]-B.2 — Authentication for the download.**
+
+Context (inline): who can download the file? Registered: session cookie + ownership check (`job.user_id == session.user_id` — as in [1.4]-C.1.1). Anonymous: the same `event_token` from [1.4]-C.1.1 (a per-job capability) — reuse or new token?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| B.2.1 | **Reuse the SSE `event_token`** — registered: session cookie + ownership; anonymous: `?token=<event_token>` (the same per-job capability); one capability concept, both endpoints | Same auth model as SSE; no new concept; consistent — **RECOMMENDED** |
+| B.2.2 | Separate `download_token` | Independent lifetimes; more tokens to manage |
+| B.2.3 | Cookie-only; anonymous can't download | Contradicts anonymous access ([0.1] A1) |
+
+**Recommendation: B.2.1** — reuse `event_token`; one capability authorises the job's SSE stream and the job's download; same auth checks as [1.4]-C.1.1.
+
+**SETTLED: B.2.1.**
+
+---
+
+**7. [1.5]-B.3 — What the terminal SSE event carries as the download pointer.**
+
+Context (inline): [1.4]-A.3.1 settled the `completed` SSE payload as `{state, job_id, timestamp, output_path, metadata}`. `output_path` is a **server-side path** (e.g. `/home/abeer/DevApps/1vid1ad/data/downloads/7/Video-1080p.mp4`) — leaking server paths to the UI is undesirable; and for anonymous the URL needs the token. The client needs a usable download pointer.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| B.3.1 | SSE `completed` carries **`download_url`** — `/api/v1/jobs/{job_id}/download` (registered) or `/api/v1/jobs/{job_id}/download?token=<event_token>` (anonymous); `output_path` **not** in SSE (stays in DB row + `DownloadResult` server-side) — **requires [1.4] appendium** to adjust A.3.1 payload | Client gets a directly usable URL; no server paths leaked; token embedded for anonymous — **RECOMMENDED** |
+| B.3.2 | SSE carries both `output_path` and `download_url` | Client can see the path; leaks internals |
+| B.3.3 | Keep `output_path` only; client constructs the URL from `job_id` (knows the endpoint pattern) | No [1.4] change; client hardcodes the pattern; anonymous token still needs embedding somewhere |
+
+**Recommendation: B.3.1** — SSE carries `download_url` (token embedded for anonymous); `output_path` stays internal (DB row + `DownloadResult`); needs **[1.4] appendium A1** amending the [1.4]-A.3.1 completed payload shape.
+
+**SETTLED: B.3.1.**
+
+---
+
+**8. [1.5]-B.4 — Link lifetime.**
+
+Context (inline): the download URL is a **stable route** (`/api/v1/jobs/{job_id}/download`) — the URL itself never expires; the file behind it does (Part C retention). After retention cleanup, the route returns what?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| B.4.1 | URL stable; after retention cleanup → **HTTP 410 Gone** (resource existed, now gone); the DB row's status stays `completed` but the file is gone (a `file_deleted_at` / cleanup flag on the row) | Honest status code; client can show "the file was cleaned up — download again"; distinction between never-existed (404) and was-there (410) — **RECOMMENDED** |
+| B.4.2 | 404 Not Found after cleanup | Simpler; ambiguous (never existed vs gone) |
+| B.4.3 | URL expiry token | Extra mechanism; the URL itself doesn't need to expire |
+
+**Recommendation: B.4.1** — stable URL; 410 after cleanup; a `file_deleted_at` flag on the DB job row (set by the cleanup job, Part C); the client can distinguish.
+
+**SETTLED: B.4.1.**
+
+---
+
+**DECISION PROMPT (B)**
+- [1.5]-B.1: B.1.1 — confirm / reject / alternative
+- [1.5]-B.2: B.2.1 — confirm / reject / alternative
+- [1.5]-B.3: B.3.1 — confirm / reject / alternative
+- [1.5]-B.4: B.4.1 — confirm / reject / alternative
+- **[1.4] appendium A1** — `completed` SSE payload: `output_path` → `download_url` — confirm / reject / alternative
+
+---
+
+# Part C — Lifecycle: Retention & Cleanup
+
+**9. [1.5]-C.1 — File retention after delivery.**
+
+Context (inline): the deferral "download lifecycle → Phase 1.5" ([0.5] A1). After the job completes and the file sits in `data/downloads/<user_id>/` — how long does it stay? Immediate delete after download; TTL; manual only.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| C.1.1 | **TTL-based** — default `RETENTION_HOURS = 24` (constant; `.env` override); re-download within TTL works; after TTL the file is cleaned → 410 Gone (B.4.1); the DB row stays | Re-download possible in a window; disk bounded; simple; one constant — **RECOMMENDED** |
+| C.1.2 | Immediate delete on first successful download | Minimal disk; re-download impossible after the first; page reload → 410 |
+| C.1.3 | No auto-delete (manual only) | Disk grows unbounded; operator burden |
+| C.1.4 | Tier-based TTL (noob shorter, premium longer) | Commercial differentiation; `(deferred)` — commercial phase (dollarTracker) |
+
+**Recommendation: C.1.1** — TTL-based retention, 24 h default, `.env` overridable; tier-based TTL `(deferred)` to dollarTracker.
+
+**SETTLED: C.1.1.**
+
+---
+
+**10. [1.5]-C.2 — Temp cleanup / orphan sweeper.**
+
+Context (inline): [0.5] A1 — per-job temp dir `data/tmp/<user_id>/<job_id>/` is deleted on normal completion (yt-dlp removes `.part`; ffmpeg removes scratch; wrapper deletes the dir). Orphans remain from crashes/kills/OOM — the deferral said "TTL/sweeper (Phase 1.5) handles orphans only". Who runs it, and what TTL?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| C.2.1 | **Sweeper script in the periodic cleanup** — `src/cleanup.py` removes `data/tmp/<user_id>/<job_id>/` dirs older than `TEMP_ORPHAN_TTL_HOURS = 1`; run by systemd timer (C.5.1); orphan dir mtime = age | One mechanism handles orphans; happy path leaves tmp empty ([0.5] A1) — **RECOMMENDED** |
+| C.2.2 | Worker on pickup checks its own stale dirs | Opportunistic; only covers users who submit again; orphans for dormant users persist |
+| C.2.3 | No sweeper | Orphan disk waste accumulates |
+| C.2.4 | RQ scheduled job (`rq-scheduler`) | In-RQ; extra dependency; the cleanup also handles retention (C.5) |
+
+**Recommendation: C.2.1** — `src/cleanup.py` sweeps `data/tmp/` orphans older than `TEMP_ORPHAN_TTL_HOURS = 1`; part of the periodic cleanup (C.5).
+
+**SETTLED: C.2.1.**
+
+---
+
+**11. [1.5]-C.3 — Resume-vs-discard for interrupted downloads.**
+
+Context (inline): deferral from [0.5] A1. An interrupted download (hard timeout 3600 s → [1.1]-A.4.1; crash; OOM) leaves a `.part` file in `data/tmp/<user_id>/<job_id>/`. On a later re-submit of the same video: resume (`--continue` — yt-dlp resumes from the partial) or discard (the orphan sweeper removes it; a fresh download starts)?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| C.3.1 | **Discard** — the orphan sweeper removes partials; a re-submit starts fresh; no resume logic | Simple; partials are garbage (job_id-scoped temp — resume would need the same job_id, which a re-submit doesn't have); no cross-job partial reuse — **RECOMMENDED** |
+| C.3.2 | Resume — `--continue`; a re-submit resumes from the partial | Cross-job resume needs a shared partial location + a mapping (video_id → partial) — more complexity; the temp is per-job by [0.5] A1 |
+| C.3.3 | Resume within the same job only (RQ retry — but [1.3]-C.3.1 disabled RQ retry; wrapper retry [1.1]-D.3.1 is in-engine) | The wrapper retry already re-runs within the job — yt-dlp's own `--continue` isn't set (B.6.2 default) |
+
+**Recommendation: C.3.1** — discard; partials are per-job temp, the orphan sweeper removes them; a re-submit is a fresh job with a fresh temp dir; resume needs cross-job partial mapping — not worth it (hard timeout 3600 s means the practical download size is bounded anyway).
+
+**SETTLED: C.3.1.**
+
+---
+
+**12. [1.5]-C.4 — Per-user cleanup on account deletion.**
+
+Context (inline): a user is deleted (account deletion — a [3.x] endpoint). Their files: `data/downloads/<user_id>/`, `data/tmp/<user_id>/`. Their DB rows: user + jobs.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| C.4.1 | **Hard delete** — remove the user's `data/downloads/<user_id>/` and `data/tmp/<user_id>/` directories; cascade-delete the user + their job rows (or keep job rows with `user_id` nulled for audit? — simplest: delete) | Privacy-clean; simple — **RECOMMENDED** |
+| C.4.2 | Soft delete — mark deleted; purge after a grace period | Recoverable; grace timer; more state |
+| C.4.3 | Keep files; delete only the user row | Orphan files; privacy risk |
+
+**Recommendation: C.4.1** — hard delete the user's directories + cascade the DB rows; no soft-delete at self-consumption (a `(deferred)` grace period if commercial privacy requirements demand).
+
+**SETTLED: C.4.1.**
+
+---
+
+**13. [1.5]-C.5 — Who runs the cleanup.**
+
+Context (inline): the cleanup script does: retention TTL (C.1), temp orphan sweeper (C.2), disk-usage check (Part D). How is it triggered?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| C.5.1 | **systemd timer** `1vid1ad-cleanup.timer` (hourly) → runs `src/cleanup.py` (or `uv run python src/cleanup.py`); separate from the worker pool; committed script (parity) | Independent of the worker pool; runs on both machines; standard systemd pattern; the script is a repo file — **RECOMMENDED** |
+| C.5.2 | RQ scheduled job (`rq-scheduler` cron) | In-RQ; extra dependency; also competes with workers for slots |
+| C.5.3 | On-request (a FastAPI background task / manual trigger) | Requires a caller; not automatic |
+
+**Recommendation: C.5.1** — systemd timer (hourly) → `src/cleanup.py`; same script on both machines (committed); a systemd timer is the standard pattern (deployTracker wires the timer unit).
+
+**SETTLED: C.5.1.**
+
+---
+
+**DECISION PROMPT (C)**
+- [1.5]-C.1: C.1.1 — confirm / reject / alternative
+- [1.5]-C.2: C.2.1 — confirm / reject / alternative
+- [1.5]-C.3: C.3.1 — confirm / reject / alternative
+- [1.5]-C.4: C.4.1 — confirm / reject / alternative
+- [1.5]-C.5: C.5.1 — confirm / reject / alternative
+
+---
+
+# Part D — Capacity & Failure
+
+**14. [1.5]-D.1 — Disk-space monitoring.**
+
+Context (inline): how does the operator know the disk is filling? No Prometheus at self-consumption ([1.3]-D.6.1' — snapshot on demand). The cleanup script runs periodically (C.5.1) — natural place to check disk usage.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| D.1.1 | **`src/cleanup.py` checks disk usage** (of the data partition) each run; logs a warning when usage > `DISK_USAGE_WARN_PERCENT = 80` (constant); normal runs log quietly; a snapshot (D.6.1' [1.3]) includes disk facts already | Zero extra infra; the cleanup script is already periodic; a log warning is discoverable via `logs/`; the snapshot bundle includes disk facts — **RECOMMENDED** |
+| D.1.2 | Separate monitoring script | Extra component; same outcome |
+| D.1.3 | Prometheus node-exporter | Production-grade; premature (deferred, [1.3]-D.6.1') |
+
+**Recommendation: D.1.1** — the cleanup script logs a disk-usage warning above 80%; constants in `constants.py`; no extra infra.
+
+**SETTLED: D.1.1.**
+
+---
+
+**15. [1.5]-D.2 — Disk-full behaviour.**
+
+Context (inline): the disk fills mid-download → yt-dlp fails with `ENOSPC` (stderr) → the error classification ([1.1]-D.2.1) needs a code for it — currently the set has no "disk full" class → falls to `unknown`. Should a `disk_full` error_code be added?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| D.2.1 | **Add `disk_full` error_code** — classify by `ENOSPC` / "No space left on device" in stderr; user message "server storage full — try again later"; the job fails with this code; the DB row + SSE reflect; **extends the [1.1]-D.2.1 set** (appendium) | Honest; actionable for the operator; a new code in the [1.1]-D.2.1 inventory — **RECOMMENDED** |
+| D.2.2 | Falls to `unknown` | Simpler; the user sees "unknown error"; poor diagnostics |
+| D.2.3 | Auto-retry on disk full | Retry loop until space frees — bad (worsens the pressure) |
+
+**Recommendation: D.2.1** — add `disk_full` error_code (appendium to [1.1]); classify by ENOSPC; user message "server storage full — try again later".
+
+**SETTLED: D.2.1.**
+
+---
+
+**16. [1.5]-D.3 — Per-user storage quota.**
+
+Context (inline): is there a per-user storage limit (bytes) on top of the per-user concurrency cap ([0.1]-B.5.1)? At self-consumption: the single owner — no quota needed. Commercial: multi-user — a quota per tier is a monetization lever (a `(deferred)` item).
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| D.3.1 | **No quota at self-consumption**; tier-based quota `(deferred)` → dollarTracker | Simple; retention TTL (C.1.1) already bounds disk per job; no quota logic — **RECOMMENDED** |
+| D.3.2 | A quota now (one constant limit per user) | Extra check at enqueue + on download; premature |
+| D.3.3 | A quota per tier now | Commercial logic before commercialization |
+
+**Recommendation: D.3.1** — no quota; retention TTL (C.1.1) bounds per-job disk; tier-based quota `(deferred)` to dollarTracker.
+
+**SETTLED: D.3.1.**
+
+---
+
+**17. [1.5]-D.4 — Disk-usage alerts.**
+
+Context (inline): how does the operator get alerted (as distinct from the log warning in D.1)?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| D.4.1 | **Log-based only** — the cleanup warning in `logs/cleanup-YYYYMMDD.log` + disk facts in the [1.3]-D.6.1' snapshot; no push alerts; metrics `(deferred)` | Zero infra; discoverable; operator checks logs/snapshot when investigating — **RECOMMENDED** |
+| D.4.2 | Email/webhook alert on threshold | Proactive; an alert transport + config; premature |
+| D.4.3 | Prometheus alertmanager | Production-grade; deferred |
+
+**Recommendation: D.4.1** — log-based warning; the snapshot includes disk facts; push alerts `(deferred)` to commercial phase.
+
+**SETTLED: D.4.1.**
+
+---
+
+**DECISION PROMPT (D)**
+- [1.5]-D.1: D.1.1 — confirm / reject / alternative
+- [1.5]-D.2: D.2.1 — confirm / reject / alternative
+- [1.5]-D.3: D.3.1 — confirm / reject / alternative
+- [1.5]-D.4: D.4.1 — confirm / reject / alternative
+
+---
+
+**Awaiting confirm / reject / alternative per part.** Note pending: **[1.4] appendium A1** (`output_path` → `download_url` in the `completed` SSE payload — from [1.5]-B.3.1) and **[1.1] appendium A5** (error_code set + `disk_full` — from [1.5]-D.2.1; + `filename_collision_exhausted` — from [1.5]-A.4.1). On all four parts settled → [1.5] DECISIONS SUMMARY → writeup instruction.
+>>
