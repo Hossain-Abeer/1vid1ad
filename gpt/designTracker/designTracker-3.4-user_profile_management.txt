@@ -1,0 +1,891 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.4] USER PROFILE MANAGEMENT
+================================================================================
+File     : designTracker-3.4-user_profile_management.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.4]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The user profile layer — the field set carried on the user row beyond
+  the auth fields ([3.3] settled), the two user-settable preferences
+  (parallel downloads; default quality), the resolution of the session
+  list view deferral from [3.3]-D.7.1, and the update semantics of
+  PATCH /api/v1/users/me.
+
+SCOPE
+  Includes: user row field set beyond auth (profile fields + timestamps +
+  derived fields); OAuth linkage storage shape (google_id, github_id
+  columns); GET /users/me response shape; parallel_downloads preference
+  (default; validation; effective cap); default_quality preference
+  (default; validation; tier availability); tier-change behaviour
+  (computed at use vs hook); session list view deferral resolution;
+  PATCH /users/me patchable fields; concurrency (last-write-wins vs
+  optimistic lock).
+  Explicitly excludes: auth fields' semantics — email verification,
+  password change, OAuth flows ([3.3] settled); cookies upload/delete
+  mechanics ([3.3]-E.1.1 settled); tier enforcement at enqueue ([3.7]);
+  billing/entitlement ([3.9]); ad serving ([3.8]); rate limiting
+  ([3.10]); session lifecycle ([3.3]-D settled); DB schema migrations
+  content (devTracker); the auth UI ([4.5]); the download flow UI
+  ([4.4]); profile UI ([4.5]).
+
+QUESTION
+  What does a user profile contain beyond auth fields; what are the
+  user-settable preferences and how do they interact with the tier; what
+  happens to the session list view deferral; and what can PATCH
+  /users/me change — and how do concurrent edits behave?
+
+SETTLED FORM
+  Part A — user row columns: auth (email, email_verified, password_hash,
+  google_id, github_id, cookies_blob) + profile (tier default noob;
+  parallel_downloads nullable int; default_quality nullable varchar) +
+  timestamps (created_at, updated_at, last_login_at); PK user_id;
+  derived (not stored): has_cookies, oauth_providers,
+  storage_used_bytes. OAuth linkage as columns (google_id / github_id
+  varchar nullable unique) — match by (provider, provider_user_id)
+  first, then by verified email. GET /users/me bare object with
+  identity + tier + preferences + derived + timestamps; never
+  password_hash or cookies_blob; download history from GET /api/v1/jobs.
+  Part B — parallel_downloads nullable; NULL → tier_cap; PATCH validates
+  ≤ tier_cap; effective = tier_cap if NULL else min(pref, tier_cap).
+  default_quality nullable; NULL → 720p; PATCH validates against tier
+  availability (4K premium-only); enqueue: given → use; omitted →
+  pref if set else 720p. No tier-change hook — computed at use;
+  preferences survive upgrade→downgrade→upgrade; stored values
+  untouched.
+  Part C — session list view deferred to commercial phase; logout-all
+  ([3.3]-D.6.1) is the sole revoke at self-consumption; the view
+  (endpoints + Redis set + session metadata) lands at commercial as
+  an additive appendium.
+  Part D — PATCH /users/me accepts {parallel_downloads?,
+  default_quality?} only; both optional; partial update; 422 on invalid
+  values; email/password/tier/cookies/OAuth have their own flows.
+  Concurrency last-write-wins — no locking; partial PATCH (only provided
+  fields in the SET clause).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [3.3] settled the auth-side of the user (email; email_verified;
+  password_hash; google_id/github_id; cookies_blob; plus the two
+  preference fields signalled by [0.1]-B.5.1's "user chooses within cap"
+  and [1.1]-B.2.3's global default 720p). [1.3]-B.7.1 settled tier as
+  a DB lookup (TIER_CAP_NOOB=2, TIER_CAP_PREMIUM=5); the tier field
+  must exist on the user row. [1.5]-D.3.5 settled USER_QUOTA_BYTES=None
+  with a Redis counter user:{user_id}:storage_bytes — the counter is
+  the derived storage_used_bytes. [3.3]-D.7.1 deferred the session
+  list view to [3.4]/Phase 4 — [3.4] must resolve the deferral
+  explicitly (decide or re-defer). [3.1]-B.7.1 settled GET/PATCH
+  /users/me; [3.4] owns the response shape and what PATCH can change.
+  [3.1]-B.2.1 settled GET /api/v1/jobs as the download history source
+  — so the profile response excludes jobs. [3.1]-A.2.3 settled bare
+  single resources (hybrid envelope). [0.6]-D.1.1 settled DB naming
+  (snake_case plural tables; PK id — the user row PK is user_id).
+
+OBJECTIVE TIE
+  [0.1]-C.5.1 + A1  multi-user + anonymous → profile per user; anonymous
+                     has no profile
+  [0.1]-B.5.1   caps 2/5; user chooses within cap → parallel_downloads
+                     preference (B.1.1)
+  [0.1]-B.3.1   two-tier freemium → tier field on user row; default_quality
+                     validation against tier availability (B.2.1)
+  [0.1]-C.4.2   email + password + OAuth → OAuth linkage columns (A.2.1)
+  [0.1] A3      aspects — see WHERE
+  [0.2]-C.3.1   PostgreSQL 16 → storage here
+  [0.2]-C.4.1   SQLAlchemy 2 + Alembic → schema; migrations content
+                     devTracker
+  [0.4]-E.3.1   3.4 → services/profile/ + database/
+  [0.5]-B.4.1   data/downloads/<user_id>/ → user_id is the PK
+  [0.6]-D.1.1   DB naming — snake_case plural tables; user_id PK;
+                     snake_case columns; FK <singular>_id
+  [1.1]-B.2.3   global default 720p → overridden by default_quality
+  [1.1]-B.1.5   5 quality tiers; 4K premium-only → validation for
+                     default_quality (B.2.1); 4K gate at enqueue [3.7]
+  [1.1]-B.5.5   per-user yt-dlp cookies → cookies_blob column
+  [1.3]-B.7.1   TIER_CAP_NOOB=2, TIER_CAP_PREMIUM=5; tier from DB →
+                     tier column on user row; effective cap B.1.1
+  [1.3]-B.2.1   active = queued + running → not stored on user
+                     profile; from Redis counter
+  [1.3]-B.3.1   enqueue check: atomic INCR ≤ cap → tier cap +
+                     effective cap (B.1.1)
+  [1.5]-D.3.5   USER_QUOTA_BYTES=None; Redis counter storage_bytes →
+                     derived storage_used_bytes (A.3.1)
+  [1.5]-C.4.1   hard delete on account deletion → cascade
+  [3.1]-B.7.1   GET/PATCH /users/me → A.3 + D.1
+  [3.1]-B.9.1   DELETE /users/me → already settled at [3.3]-E.2.1
+  [3.1]-B.2.1   GET /api/v1/jobs → download history source; NOT in
+                     profile response (A.3.1)
+  [3.1]-A.2.3   hybrid envelope → bare single resource
+  [3.3]-A.4.1   email normalization → email stored lowercase
+  [3.3]-B.4.1   email change → own flow; not in PATCH (D.1.1)
+  [3.3]-B.3.1   password change → own flow; not in PATCH (D.1.1)
+  [3.3]-C.4.1   auto-link on verified email → match by provider_user_id
+                     first (A.2.1)
+  [3.3]-D.7.1   session list view deferred to [3.4]/Phase 4 → C.1.1
+  [3.3]-E.1.1   cookies encrypted DB blob → cookies_blob column
+  [3.3]-E.2.1   re-auth for DELETE /users/me → not in PATCH
+
+IF UNDECIDED
+  The user row's exact field set would be improvised at devTracker; the
+  profile response would either leak password_hash or omit tier
+  (gating broken); the two preferences (parallel_downloads;
+  default_quality) would be picked ad-hoc or missed; [3.3]-D.7.1's
+  session-list-view deferral would remain in limbo; OAuth linkage
+  storage would be a choice of column vs table made late; PATCH's
+  patchable fields would risk including email (bypassing [3.3]-B.4.1's
+  confirmation flow); concurrent PATCH semantics would be an open
+  question.
+
+FILTERS
+  F1  commercial-ready at foundation — tier + preferences + derived
+      fields all present; session list view additive later
+  F2  modularity ([0.1] A3) — services/profile/ module; endpoints in
+      api/; preferences separable
+  F3  consistency with [3.3] auth (email; email_verified; password_hash;
+      OAuth; cookies_blob) and [0.6]-D.1.1 DB naming
+  F4  security — never return password_hash / cookies_blob in responses
+  F5  consistency with [3.1]-A.2.3 bare single resource and [3.1]-B.2.1
+      jobs list as the download history source
+  F6  local-first — storage counter from local Redis; no cloud
+  F7  progressive activation — session list view deferred; preferences
+      extensible; profile fields extensible
+  F8  VoiceBuddy comparison — [3.4] is all-NEW; VoiceBuddy [3.4] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [3.4] settles the profile layer
+above [3.3]'s auth layer. Every decision below is anchored on [3.3]
+settled (auth fields; the two preference fields' existence; OAuth
+linkage needs); [3.1] settled (paths; envelope; jobs list as the
+download history source); [1.3]-B.7.1 (tier caps); [1.1]-B.2.3 (global
+default 720p); [1.5]-D.3.5 (quota infrastructure); [0.6]-D.1.1 (DB
+naming). [3.4] resolves the [3.3]-D.7.1 session-list-view deferral
+explicitly and settles the profile shape + preferences + PATCH
+semantics. VoiceBuddy [3.4] was different content — [3.4] is all-NEW;
+no inheritance. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — PROFILE FIELD SET & STORAGE
+--------------------------------------------------------------------------------
+
+1. [3.4]-A.1 — User row field set
+
+  Teaching: [3.3] settled the auth-side fields (email; email_verified;
+  password_hash; OAuth linkage; cookies_blob); [3.4] settles the
+  profile-side fields. [1.3]-B.7.1 settled tier as a DB lookup — the
+  field must exist on the user row. [0.1]-B.5.1 settled "user chooses
+  within cap" — a parallel_downloads preference field is needed.
+  [1.1]-B.2.3 settled global default 720p — a default_quality
+  preference lets users override. Timestamps were implied but not
+  named. Derived fields (has_cookies, oauth_providers,
+  storage_used_bytes) are computed at response time — not stored
+  (storage_used_bytes from the Redis counter per [1.5]-D.3.5).
+
+  Options:
+    A.1.1  User row columns — auth: email, email_verified,
+           password_hash, google_id, github_id, cookies_blob; profile:
+           tier (default noob), parallel_downloads (nullable int),
+           default_quality (nullable varchar); timestamps: created_at,
+           updated_at, last_login_at; PK user_id. Derived (not stored):
+           has_cookies, oauth_providers, storage_used_bytes. Simple
+           flat columns; matches [3.3] and [0.6]-D.1.1; each
+           preference one column; adding a preference = one migration.
+    A.1.2  Separate user_profiles table (user_id FK; profile fields
+           there). Separates auth from profile concerns; two-row reads;
+           more joins; over-engineered for this size.
+    A.1.3  JSONB preferences column for preferences only. Flexible for
+           arbitrary preferences; less queryable; validation in app not
+           DB.
+
+  Recommendation: A.1.1 — flat columns on user row; auth fields settled
+  at [3.3]; profile fields added; timestamps named; derived fields
+  computed at response time.
+  SETTLED: A.1.1.
+
+2. [3.4]-A.2 — OAuth linkage storage
+
+  Teaching: [3.3]-C.4.1 settled auto-link on provider-verified email;
+  subsequent OAuth logins match by provider user identifier (Google
+  sub claim; GitHub user id) so email changes at the provider don't
+  break linkage. Storage shape for the linkage needs settling — the
+  provider user IDs are strings, unique per provider; two providers
+  settled at [0.1]-C.4.2.
+
+  Options:
+    A.2.1  Columns on user row — google_id varchar nullable unique,
+           github_id varchar nullable unique; each is the provider's
+           user identifier; auto-link match by (provider,
+           provider_user_id) first, then by verified email. Simplest
+           for 2 providers; unique constraints; no join; adding a
+           provider later = new column via migration.
+    A.2.2  Separate user_oauth_links table — id PK, user_id FK,
+           provider enum (google|github), provider_user_id, email,
+           created_at; unique (provider, provider_user_id); unique
+           (user_id, provider). Extensible — adding a provider is a
+           data change not a migration; tracks link creation time;
+           more machinery.
+    A.2.3  JSONB oauth_links column on user row. Flexible; no indexes
+           on provider_user_id by default; harder to query "who linked
+           with Google id X".
+
+  Recommendation: A.2.1 — columns on user row; two providers settled at
+  [0.1]-C.4.2; unique constraints; match by (provider,
+  provider_user_id) first then by verified email.
+  SETTLED: A.2.1.
+
+3. [3.4]-A.3 — GET /users/me response shape
+
+  Teaching: [3.1]-B.7.1 settled GET /api/v1/users/me; [3.4] owns what
+  it returns. [3.1]-B.2.1 settled GET /api/v1/jobs as the download
+  history source — so the profile response does NOT include jobs.
+  [3.1]-A.2.3 settled bare single resources. The response must give the
+  UI the identity, tier, preferences, and derived state — never
+  password_hash or cookies_blob.
+
+  Options:
+    A.3.1  Bare object: {user_id, email, email_verified, oauth_providers
+           (array of linked providers — [] if none), tier,
+           parallel_downloads (nullable), default_quality (nullable),
+           has_cookies (bool), storage_used_bytes (int, from Redis
+           counter), created_at, last_login_at}. Never: password_hash,
+           cookies_blob. Complete for the UI — profile screen, tier
+           display, preference display, storage display; one call;
+           matches [3.1]-A.2.3 bare single resource.
+    A.3.2  Minimal: {user_id, email, tier} only; preferences/derived
+           fetched per-endpoint. Smaller payload; UI makes more calls;
+           misses the display needs.
+    A.3.3  Include last_login_at + also return sessions_count. Count is
+           cheap from the Redis set (if C.1 settles one); useful but
+           optional.
+
+  Recommendation: A.3.1 — full profile response: identity + tier +
+  preferences + derived (has_cookies, oauth_providers,
+  storage_used_bytes) + timestamps; never secrets; download history
+  from GET /api/v1/jobs ([3.1]-B.2.1).
+  SETTLED: A.3.1.
+
+--------------------------------------------------------------------------------
+PART B — USER PREFERENCES
+--------------------------------------------------------------------------------
+
+4. [3.4]-B.1 — Parallel downloads preference
+
+  Teaching: [0.1]-B.5.1 settled caps 2 (noob) / 5 (premium); user
+  chooses within cap. [1.3]-B.7.1 settled TIER_CAP_NOOB=2,
+  TIER_CAP_PREMIUM=5. [1.3]-B.3.1 settled the enqueue check: atomic
+  INCR; if count ≤ cap → enqueue; else reject. The preference field
+  parallel_downloads needs a default and a validation rule.
+
+  Options:
+    B.1.1  parallel_downloads nullable int; NULL → effective cap =
+           tier_cap; PATCH validates value ≤ tier_cap (422 if above);
+           enqueue: effective_cap = tier_cap if NULL else min(pref,
+           tier_cap) — tier cap always wins. Nullable means "no
+           preference, use tier cap"; user can lower; downgrade
+           auto-clamps via min at enqueue (no hook); PATCH-time
+           validation rejects invalid values.
+    B.1.2  parallel_downloads int, default = tier_cap at creation; on
+           tier change, clamp to new cap. Always non-null; needs
+           tier-change hook; more state to manage.
+    B.1.3  No preference — always tier cap. Simplest; contradicts
+           [0.1]-B.5.1's "user chooses within cap".
+
+  Recommendation: B.1.1 — nullable; NULL → tier_cap; validate at set
+  time; effective_cap = tier_cap if NULL else min(pref, tier_cap) at
+  enqueue; downgrade clamps via min without a hook.
+  SETTLED: B.1.1.
+
+5. [3.4]-B.2 — Default quality preference
+
+  Teaching: [1.1]-B.2.3 settled global default 720p; the enqueue
+  request's quality field is optional ([3.1]-B.1.1). If the user has a
+  preference, it overrides the global default. [1.1]-B.1.5 settled 5
+  tiers — 4K premium-only; the 4K gate happens at FastAPI pre-enqueue
+  ([1.1]-B.1.5 + [3.7] details).
+
+  Options:
+    B.2.1  default_quality nullable varchar; NULL → global 720p; PATCH
+           validates value is one of the 5 tiers and available to the
+           user's current tier (4K only for premium); enqueue: quality
+           given → use it; quality omitted → preference if set else
+           720p. Standard; overrides global default; validation
+           respects tier; enqueue simple.
+    B.2.2  No preference — always 720p when omitted. Simplest; users
+           can't set their default.
+    B.2.3  Preference required at signup. Friction; requires choice
+           before any use.
+
+  Recommendation: B.2.1 — nullable; NULL → 720p; PATCH validates against
+  tier; enqueue: given → use; omitted → preference if set else 720p.
+  SETTLED: B.2.1.
+
+6. [3.4]-B.3 — Preferences on tier change
+
+  Teaching: tier changes (noob → premium via Stripe webhook at [3.9];
+  premium → noob via cancellation). Stored preferences may become
+  invalid for the new tier (parallel_downloads = 5 after downgrade;
+  default_quality = 4K after downgrade). Options: a tier-change hook
+  that clamps, or compute at use.
+
+  Options:
+    B.3.1  No tier-change hook; computed at use — parallel_downloads
+           effective = min(pref, tier_cap) ([B.1.1]); default_quality:
+           at enqueue, if the stored preference is unavailable for the
+           current tier (e.g. 4K for noob), fall back to 720p (the
+           global default); stored values untouched. Zero tier-change
+           machinery; the enqueue path handles all cases; preferences
+           survive upgrade → downgrade → upgrade cycles; stored values
+           honest.
+    B.3.2  Tier-change hook — on upgrade/downgrade, clamp
+           parallel_downloads to new cap; clear or reset default_quality
+           if invalid for new tier. Explicit; needs a hook in the
+           Stripe webhook handler ([3.9]); more code.
+    B.3.3  Tier-change blocks if preferences incompatible. Requires
+           user action; poor UX.
+
+  Recommendation: B.3.1 — no tier-change hook; computed at use;
+  parallel_downloads effective = min(pref, tier_cap); default_quality
+  falls back to 720p if unavailable for current tier; stored values
+  untouched.
+  SETTLED: B.3.1.
+
+--------------------------------------------------------------------------------
+PART C — SESSION LIST VIEW
+--------------------------------------------------------------------------------
+
+7. [3.4]-C.1 — Session list view
+
+  Teaching: [3.3]-D.7.1 settled multiple sessions allowed; deferred the
+  session list view (view + revoke per session) to [3.4] or Phase 4;
+  POST /auth/logout-all ([3.3]-D.6.1) is the bulk revoke. Sessions live
+  in Redis ([3.3]-D.1.1); listing them requires a per-user index (a
+  Redis set of session IDs) plus session metadata (created_at,
+  last_seen_at, ip_address) — a change to the session data shape. At
+  self-consumption there are 1–2 sessions; the view is low value. At
+  commercial, per-session management is standard for security.
+
+  Options:
+    C.1.1  Defer to commercial phase — logout-all ([3.3]-D.6.1) is the
+           revoke mechanism at self-consumption; the session list view
+           (endpoints + Redis set per user + session metadata) lands at
+           commercial as an appendium (additive, no rework). Keeps
+           [3.4] focused; no new endpoints; no Redis set machinery;
+           logout-all suffices at self-consumption; additive at
+           commercial.
+    C.1.2  Settle endpoints now, implement in Phase 4 —
+           GET /api/v1/users/me/sessions (list) + DELETE
+           /api/v1/users/me/sessions/{session_id} (revoke one); add a
+           Redis set user:{user_id}:sessions; store session metadata
+           (created_at, last_seen_at, ip_address); implementation at
+           devTracker/Phase 4 UI. Progressive activation — shape
+           reserved, build later; small storage change to [3.3]-D.1.1;
+           two new endpoints via appendium to [3.1].
+    C.1.3  Implement now at [3.4]. Production-ready immediately; adds
+           more decisions (session metadata schema, last_seen_at
+           semantics).
+
+  Recommendation: C.1.1 — defer to commercial phase; logout-all is the
+  sole revoke at self-consumption; the session list view is additive
+  when needed; no Redis set machinery now.
+  SETTLED: C.1.1.
+
+--------------------------------------------------------------------------------
+PART D — UPDATE SEMANTICS
+--------------------------------------------------------------------------------
+
+8. [3.4]-D.1 — PATCH /users/me patchable fields
+
+  Teaching: [3.1]-B.7.1 settled PATCH /api/v1/users/me for updating
+  settings. [3.4] owns the field set. Most user fields have their own
+  flow: email change ([3.3]-B.4.1); password change ([3.3]-B.3.1);
+  tier change (billing [3.9]); cookies ([3.3]-E.1.1); OAuth linkage
+  (OAuth flow [3.3]-C). The preferences are the natural PATCH targets.
+
+  Options:
+    D.1.1  Preferences only — {parallel_downloads?, default_quality?};
+           both optional; partial update; 422 on invalid values (B.1.1
+           / B.2.1 validation); everything else has its own flow.
+           Matches the settled flows; single-purpose PATCH; no
+           conflation.
+    D.1.2  Preferences + email (direct PATCH email change). Bypasses
+           [3.3]-B.4.1's new-email confirmation flow; bad.
+    D.1.3  All profile fields patchable. Conflates flows; tier via
+           PATCH bypasses billing.
+
+  Recommendation: D.1.1 — PATCH accepts {parallel_downloads?,
+  default_quality?} only; both optional; validation per B.1.1/B.2.1;
+  email/password/tier/cookies/OAuth have their own flows.
+  SETTLED: D.1.1.
+
+9. [3.4]-D.2 — Concurrency
+
+  Teaching: two devices (or two tabs) could PATCH /users/me
+  concurrently — device A sets parallel_downloads=3; device B sets
+  default_quality=1080p at the same instant. Without locking, one
+  write could overwrite the other depending on ordering. At
+  self-consumption: 1 user with 1–2 sessions — concurrent PATCH is
+  rare. At commercial: more users, more concurrency; still rare for
+  preference updates.
+
+  Options:
+    D.2.1  Last-write-wins — no locking; UPDATE sets provided fields;
+           concurrent partial PATCHes on different fields don't
+           conflict if the SET clause only touches provided fields;
+           concurrent PATCH on the same field → last write wins.
+           Simple; matches typical settings APIs; no version column;
+           low contention for preferences.
+    D.2.2  Optimistic locking — If-Match header + version or updated_at
+           check; 409 Conflict on mismatch; client refetches and
+           retries. Prevents lost updates; extra client logic; rarely
+           needed for preference updates.
+    D.2.3  Pessimistic — SELECT FOR UPDATE during PATCH. Simplest
+           correctness; DB lock per PATCH; overkill.
+
+  Recommendation: D.2.1 — last-write-wins; partial PATCH (only
+  provided fields in the SET clause); no locking; low contention for
+  preferences.
+  SETTLED: D.2.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.4] is ALL-NEW for 1vid1ad — VoiceBuddy [3.4] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (9 settled decision points):
+  A.1–A.3   profile field set & storage (user row field set; OAuth
+            linkage storage; GET /users/me response shape)
+  B.1–B.3   user preferences (parallel_downloads; default_quality;
+            tier-change behaviour)
+  C.1       session list view (deferral resolution)
+  D.1–D.2   update semantics (PATCH patchable fields; concurrency)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.4]): [3.3] auth settled (email; email_verified;
+password_hash; OAuth flows; cookies_blob; tier lookup; session store
+Redis); [3.3]-A.4.1 (email lowercase; unique index); [3.3]-B.4.1
+(email change flow); [3.3]-B.3.1 (password change flow); [3.3]-C.4.1
+(auto-link on verified email); [3.3]-D.7.1 (session list view
+deferred); [3.3]-E.1.1 (cookies encrypted DB blob); [3.3]-E.2.1
+(re-auth for DELETE); [3.1]-B.7.1 (GET/PATCH /users/me); [3.1]-B.9.1
+(DELETE /users/me); [3.1]-B.2.1 (GET /api/v1/jobs as download history
+source); [3.1]-A.2.3 (hybrid envelope); [1.3]-B.7.1 (tier caps);
+[1.3]-B.3.1 (enqueue atomic INCR); [1.1]-B.2.3 (global default 720p);
+[1.1]-B.1.5 (5 tiers; 4K premium-only); [1.5]-D.3.5 (quota
+infrastructure; storage_bytes counter); [1.5]-C.4.1 (hard delete on
+account deletion); [0.6]-D.1.1 (DB naming); [0.4]-E.3.1
+(services/profile/ + database/); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.4] is all-NEW.
+  VoiceBuddy [3.4] was different content. 1vid1ad [3.4] is user profile
+  management. No inheritance; anchors from earlier 1vid1ad subsections
+  ([1.1], [1.3], [1.5], [3.1], [3.3]).
+
+Note 2 — The auth-vs-profile split.
+  [3.3] settled the auth fields — email; email_verified; password_hash;
+  OAuth linkage; cookies_blob. [3.4] settles the profile fields —
+  tier; parallel_downloads; default_quality; timestamps. GET /users/me
+  returns the profile view — identity + tier + preferences + derived +
+  timestamps — never secrets (password_hash / cookies_blob). Downloads
+  history is separate: GET /api/v1/jobs ([3.1]-B.2.1), NOT in the
+  profile response.
+
+Note 3 — OAuth linkage columns.
+  [3.3]-C.4.1 settled auto-link on verified email; [3.3]-C.5.1 settled
+  email_verified=true for OAuth users. [3.4]-A.2.1 picks columns
+  google_id + github_id on the user row — varchar nullable unique.
+  Match by (provider, provider_user_id) first (so an email change at
+  the provider doesn't break the link), then by verified email (the
+  first-time link). Two providers settled at [0.1]-C.4.2 — a third
+  provider is a new column via migration.
+
+Note 4 — Derived fields.
+  [3.4]-A.3.1 — has_cookies (cookies_blob IS NOT NULL), oauth_providers
+  (array of linked providers — [] if none), storage_used_bytes (from
+  the Redis counter user:{user_id}:storage_bytes per [1.5]-D.3.5).
+  Computed at response time — not stored; no drift.
+
+Note 5 — Preference nullable semantics.
+  [3.4]-B.1.1 + B.2.1 — nullable preferences; NULL means "no
+  preference, use the global default" (tier_cap for parallel; 720p for
+  quality). Enqueue applies the effective value:
+  parallel_downloads effective = tier_cap if NULL else min(pref,
+  tier_cap); default_quality effective = given → use; omitted → pref
+  if set else 720p (and if pref is unavailable for current tier →
+  720p).
+
+Note 6 — Preferences survive tier changes.
+  [3.4]-B.3.1 — no tier-change hook; stored preference values are
+  untouched; the effective value is computed at use. Upgrade → set
+  parallel_downloads=5 → downgrade → effective becomes min(5, 2) = 2,
+  stored value remains 5 → re-upgrade → effective 5 again. Same for
+  default_quality=4K (stored) → downgrade → effective 720p (fallback)
+  → re-upgrade → effective 4K. Honest storage; zero tier-change
+  machinery.
+
+Note 7 — Session list view deferred to commercial.
+  [3.3]-D.7.1 deferred the session list view to [3.4]/Phase 4.
+  [3.4]-C.1.1 resolves the deferral: defer to commercial phase.
+  POST /auth/logout-all ([3.3]-D.6.1) is the revoke mechanism at
+  self-consumption. The view (endpoints + Redis set per user + session
+  metadata) is additive at commercial — no rework; the session store
+  change (Redis set user:{user_id}:sessions + metadata) lands with the
+  view. [3.3]-D.7.1 stays as written ("deferred").
+
+Note 8 — PATCH /users/me accepts preferences only.
+  [3.4]-D.1.1 — {parallel_downloads?, default_quality?}; both optional.
+  Email, password, tier, cookies, OAuth linkage all have their own
+  flows — not via PATCH. Validation at PATCH time: parallel_downloads
+  ≤ tier_cap (422 if above); default_quality in 5 tiers and available
+  to tier (4K only premium).
+
+Note 9 — Concurrency — last-write-wins.
+  [3.4]-D.2.1 — partial PATCH (only provided fields in the SET clause);
+  concurrent partial PATCHes on different fields don't conflict; same
+  field → last write wins; no version column; low contention for
+  preferences. Optimistic locking (D.2.2) deferred if ever needed.
+
+Note 10 — No new appendiums triggered by [3.4] at the decision level.
+  [3.4] consumes [3.3] / [3.1] settled; no earlier decision changes.
+  The session list view deferral ([3.3]-D.7.1) is re-resolved here
+  (C.1.1 — defer to commercial phase) — the [3.3] writeup stays as
+  written ("deferred to [3.4]/Phase 4"); [3.4] resolves the deferral.
+
+Note 11 — Aspects honoured.
+  Modularity — services/profile/ module; endpoints in api/;
+  preferences separable.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — tier field on user row enables gating;
+  /users/me carries tier so UI gates; preferences (parallel; quality)
+  are monetization-adjacent knobs.
+  Portability — no absolute paths; SQLAlchemy; no host-specific
+  config.
+  Local-first — storage counter from local Redis; no cloud.
+  Reproducibility — snake_case naming ([0.6]-D.1.1); Alembic
+  migrations; unique index on lowercase email ([3.3]-A.4.1).
+  Progressive activation — session list view deferred (C.1.1);
+  preferences addable; profile fields extensible; OAuth providers
+  addable (new column via migration).
+
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — profile. Sits above the
+  auth layer ([3.3]) and the API contract ([3.1]); below the queue
+  ([3.6]), tier enforcement ([3.7]), ads ([3.8]), billing ([3.9]),
+  rate limiting ([3.10]); the profile UI ([4.5]) consumes the profile
+  endpoints.
+
+POSITION
+  Phase 3, fourth subsection. Follows [3.1] (service contract), [3.2]
+  (bridge), [3.3] (auth). Precedes [3.5] (session & state), [3.6]
+  (queue), [3.7] (tier enforcement), [3.8] (ads), [3.9] (billing),
+  [3.10] (rate limiting).
+
+PREDECESSOR
+  [3.3] auth (email; email_verified; password_hash; OAuth linkage;
+  cookies_blob; tier lookup; session store Redis; session list view
+  deferral); [3.1] (GET/PATCH /users/me; DELETE /users/me; GET
+  /api/v1/jobs as download history source; hybrid envelope); [1.3]-
+  B.7.1 (tier caps); [1.3]-B.3.1 (enqueue atomic INCR); [1.1]-B.2.3
+  (global default 720p); [1.1]-B.1.5 (5 tiers; 4K premium-only);
+  [1.5]-D.3.5 (quota infrastructure; storage_bytes counter);
+  [1.5]-C.4.1 (hard delete on account deletion); [0.6]-D.1.1 (DB
+  naming); [0.4]-E.3.1 (services/profile/ + database/).
+
+SUCCESSOR
+  [3.5] session & state (owns Zustand store shapes; the auth state
+  slice; client-side session state; the profile state slice); [3.6]
+  queue (POST /jobs enqueue mechanics — uses effective_cap + effective
+  default_quality); [3.7] tier enforcement (tier from user row; 4K
+  gate; playlist cap pre-enqueue — uses preference validation); [3.8]
+  ads (ad-serving mechanics); [3.9] billing (Stripe mechanics; user
+  row entitlement; tier change); [3.10] rate limiting; Phase 4 [4.5]
+  profile UI (profile screen, preference forms); devTracker
+  (services/profile/ modules; api/ router; database/ models + Alembic
+  migrations); deployTracker (DB migrations applied at deploy);
+  dollarTracker (tier change via Stripe; tier-based features via the
+  tier field).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [3.3] auth settled; [3.1] paths + envelope +
+                       jobs list as download history source; [1.3]-B.7.1
+                       tier caps; [1.3]-B.3.1 enqueue atomic INCR;
+                       [1.1]-B.2.3 default 720p; [1.1]-B.1.5 5 tiers +
+                       4K premium-only; [1.5]-D.3.5 quota
+                       infrastructure; [1.5]-C.4.1 hard delete on
+                       account deletion; [0.6]-D.1.1 DB naming; [0.4]-
+                       E.3.1 services/profile/ + database/; engineer
+                       direction (confirm all recommendations).
+Processing           : settle the user row field set beyond auth; the
+                       OAuth linkage storage shape; GET /users/me
+                       response shape; the parallel_downloads
+                       preference; the default_quality preference;
+                       tier-change behaviour; the session list view
+                       deferral; PATCH /users/me patchable fields;
+                       concurrency semantics.
+Output               : the [3.4] spec — the profile field set + storage
+                       + preferences + update semantics + the session
+                       list view deferral resolution.
+Software / libraries : PostgreSQL 16 (via SQLAlchemy 2 + Alembic);
+                       Pydantic (validation; response models); Redis
+                       (storage counter read for storage_used_bytes);
+                       FastAPI (routes; PATCH partial update).
+Pipeline position    : pipeline stage 3 — profile (Phase 3, fourth
+                       subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.3] settled the auth fields (email; email_verified; password_hash;
+  OAuth linkage; cookies_blob). [3.4] is the profile layer above —
+  tier + preferences + derived + timestamps. [1.3]-B.7.1 settled tier
+  as a DB lookup; [0.1]-B.5.1's "user chooses within cap" implies a
+  parallel_downloads preference; [1.1]-B.2.3's global default 720p
+  implies a default_quality preference; [3.3]-D.7.1 deferred the
+  session list view to [3.4]/Phase 4 — a deferral to resolve;
+  [3.1]-B.7.1 settled GET/PATCH /users/me; [3.1]-B.2.1 settled GET
+  /api/v1/jobs as the download history source (so not in the profile
+  response). [3.4] settles the profile shape + preferences + update
+  semantics.
+
+Suggestions (if any)
+  Part A — profile field set: flat columns on user row (A.1.1); OAuth
+    linkage columns google_id + github_id unique (A.2.1); full
+    GET /users/me response with identity + tier + preferences + derived
+    (has_cookies, oauth_providers, storage_used_bytes) + timestamps;
+    never secrets; download history from GET /api/v1/jobs (A.3.1).
+  Part B — preferences: parallel_downloads nullable; effective =
+    tier_cap if NULL else min(pref, tier_cap) (B.1.1); default_quality
+    nullable; NULL → 720p; validate against tier availability (B.2.1);
+    no tier-change hook — computed at use (B.3.1).
+  Part C — session list view: defer to commercial phase; logout-all is
+    the revoke at self-consumption (C.1.1).
+  Part D — update semantics: PATCH accepts {parallel_downloads?,
+    default_quality?} only (D.1.1); last-write-wins; partial PATCH
+    (only provided fields in SET) (D.2.1).
+
+Recommendation
+  Adopt the chosen items. Flat columns on the user row (auth fields
+  from [3.3] + tier + parallel_downloads + default_quality + timestamps).
+  OAuth linkage as unique columns per provider. GET /users/me returns
+  identity + tier + preferences + derived (has_cookies, oauth_providers,
+  storage_used_bytes) + timestamps; never password_hash or cookies_blob;
+  download history from GET /api/v1/jobs. Preferences nullable —
+  NULL means "use tier_cap / 720p"; effective values computed at
+  enqueue (min(pref, tier_cap) for parallel; fallback 720p for quality);
+  stored values untouched on tier change. Session list view deferred to
+  commercial phase — logout-all is the revoke at self-consumption.
+  PATCH /users/me accepts preferences only; last-write-wins; partial
+  PATCH.
+
+Decision + reason
+  ADOPTED — engineer confirmed all four parts (A, B, C, D) after
+  consultation.
+  Settled content (cited by handle):
+    [3.4]-A.1  A.1.1  user row columns — auth (email; email_verified;
+                        password_hash; google_id; github_id;
+                        cookies_blob) + profile (tier default noob;
+                        parallel_downloads nullable int;
+                        default_quality nullable varchar) +
+                        timestamps (created_at; updated_at;
+                        last_login_at); PK user_id; derived (not
+                        stored): has_cookies; oauth_providers;
+                        storage_used_bytes
+    [3.4]-A.2  A.2.1  OAuth linkage as columns on user row —
+                        google_id varchar nullable unique; github_id
+                        varchar nullable unique; match by (provider,
+                        provider_user_id) first then by verified email
+    [3.4]-A.3  A.3.1  GET /users/me bare object: {user_id; email;
+                        email_verified; oauth_providers;
+                        tier; parallel_downloads; default_quality;
+                        has_cookies; storage_used_bytes;
+                        created_at; last_login_at}; never
+                        password_hash or cookies_blob; download
+                        history from GET /api/v1/jobs ([3.1]-B.2.1)
+    [3.4]-B.1  B.1.1  parallel_downloads nullable int; NULL →
+                        tier_cap; PATCH validates ≤ tier_cap (422 if
+                        above); enqueue effective_cap = tier_cap if
+                        NULL else min(pref, tier_cap)
+    [3.4]-B.2  B.2.1  default_quality nullable varchar; NULL → global
+                        720p; PATCH validates one of 5 tiers and
+                        available to current tier (4K only premium);
+                        enqueue: given → use it; omitted → pref if set
+                        else 720p
+    [3.4]-B.3  B.3.1  no tier-change hook; computed at use —
+                        parallel_downloads effective = min(pref,
+                        tier_cap); default_quality falls back to 720p
+                        if unavailable for current tier; stored values
+                        untouched
+    [3.4]-C.1  C.1.1  session list view deferred to commercial phase;
+                        logout-all ([3.3]-D.6.1) is the sole revoke at
+                        self-consumption; the view (endpoints + Redis
+                        set + session metadata) lands at commercial
+                        as an appendium (additive, no rework)
+    [3.4]-D.1  D.1.1  PATCH /users/me accepts {parallel_downloads?,
+                        default_quality?} only; both optional; partial
+                        update; 422 on invalid values; email/password/
+                        tier/cookies/OAuth have their own flows
+    [3.4]-D.2  D.2.1  last-write-wins; no locking; partial PATCH (only
+                        provided fields in the SET clause); concurrent
+                        partial PATCHes on different fields don't
+                        conflict; same-field → last write wins
+  Reason: filters — commercial-ready at foundation; modularity;
+  consistency with [3.3] auth and [3.1] paths; security (never
+  secrets); consistency with [3.1]-A.2.3 bare single resource;
+  local-first; progressive activation (session list view deferred).
+
+Contribution to pipeline
+  Pipeline stage 3 — profile (Phase 3, fourth subsection). Index:
+  profile field set & storage; user preferences; session list view;
+  update semantics.
+
+Expected output
+  The [3.4] spec — profile field set; OAuth linkage storage; GET
+  /users/me response shape; preferences (parallel_downloads;
+  default_quality; tier-change behaviour); session list view
+  deferral; PATCH patchable fields; concurrency. Ties to project
+  goals (user row enables tier gating; preferences honour "user
+  chooses within cap" and per-user default quality) and portfolio
+  value (clean profile layer; correct response shape; no secrets).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Profile field set & storage
+  A.1.1  user row columns — auth: email; email_verified; password_hash;
+         google_id; github_id; cookies_blob. profile: tier (default
+         noob); parallel_downloads (nullable int); default_quality
+         (nullable varchar). timestamps: created_at; updated_at;
+         last_login_at. PK: user_id. Derived (not stored): has_cookies;
+         oauth_providers; storage_used_bytes (from Redis counter
+         user:{user_id}:storage_bytes per [1.5]-D.3.5)
+  A.2.1  OAuth linkage — columns on user row: google_id varchar
+         nullable unique; github_id varchar nullable unique; match
+         by (provider, provider_user_id) first, then by verified email
+  A.3.1  GET /api/v1/users/me — bare object:
+           {user_id, email, email_verified, oauth_providers, tier,
+            parallel_downloads, default_quality, has_cookies,
+            storage_used_bytes, created_at, last_login_at}
+         never: password_hash, cookies_blob
+         download history from GET /api/v1/jobs ([3.1]-B.2.1)
+
+Part B — User preferences
+  B.1.1  parallel_downloads — nullable int; NULL → tier_cap;
+         PATCH validates value ≤ tier_cap (422 if above);
+         enqueue: effective_cap = tier_cap if NULL else min(pref,
+         tier_cap)
+  B.2.1  default_quality — nullable varchar; NULL → global 720p;
+         PATCH validates one of 5 tiers and available to current tier
+         (4K only for premium); enqueue: quality given → use it;
+         quality omitted → pref if set else 720p
+  B.3.1  tier-change behaviour — no hook; computed at use;
+         parallel_downloads effective = min(pref, tier_cap);
+         default_quality falls back to 720p if unavailable for
+         current tier; stored values untouched
+
+Part C — Session list view
+  C.1.1  session list view deferred to commercial phase; logout-all
+         ([3.3]-D.6.1) is the sole revoke at self-consumption; the
+         view (endpoints + Redis set user:{user_id}:sessions + session
+         metadata created_at/last_seen_at/ip_address) lands at
+         commercial as an appendium (additive, no rework)
+
+Part D — Update semantics
+  D.1.1  PATCH /api/v1/users/me — accepts {parallel_downloads?,
+         default_quality?} only; both optional; partial update; 422
+         on invalid values; email/password/tier/cookies/OAuth have
+         their own flows
+  D.2.1  concurrency — last-write-wins; no locking; partial PATCH
+         (only provided fields in the SET clause); concurrent partial
+         PATCHes on different fields don't conflict; same-field →
+         last write wins
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - TIER_DEFAULT = "noob" (tier default at user creation)
+  - DEFAULT_QUALITY_GLOBAL = "720p" (fallback when pref is NULL or
+    unavailable for tier)
+  - QUALITY_TIERS — 5-tier enum (already in [1.1]-B.1.5 inventory)
+  - PREMIUM_ONLY_TIERS = {"4k"} (4K gate)
+  - PATCHABLE_PROFILE_FIELDS = {"parallel_downloads",
+    "default_quality"} (validated against in the PATCH handler)
+  - STORAGE_COUNTER_KEY_TEMPLATE = "user:{user_id}:storage_bytes"
+    (already in [1.5]-D.3.5 inventory)
+
+Config / secrets (inventory per [0.7])
+  - No new config or secret parameters at [3.4]. Existing [3.3]
+    parameters unchanged. New columns land via Alembic migrations
+    (devTracker).
+
+Cross-references / amendments triggered
+  - None. [3.4] consumes [3.3] / [3.1] settled; no earlier decision
+    changes; no appendium triggered. The session list view deferral
+    ([3.3]-D.7.1 — deferred to [3.4]/Phase 4) is resolved here by
+    [3.4]-C.1.1 (defer to commercial phase); [3.3] writeup stays as
+    written ("deferred"); [3.4] resolves the deferral (mirror entry
+    optional — the deferral is already tracked).
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.5] session & state: owns Zustand store shapes; the auth state
+    slice; the profile state slice; client-side session state
+  - [3.6] queue: POST /jobs enqueue mechanics — uses effective_cap
+    (B.1.1) and effective default_quality (B.2.1)
+  - [3.7] tier enforcement: 4K gate; playlist cap pre-enqueue — uses
+    preference validation
+  - [3.8] ads: ad-serving mechanics
+  - [3.9] billing: Stripe mechanics; tier change via webhook; user row
+    entitlement
+  - [3.10] rate limiting: login rate limit; per-IP for anonymous;
+    submission rate limit
+  - Phase 4 [4.5] profile UI: profile screen; preference forms
+    (parallel_downloads, default_quality)
+  - Session list view — deferred to commercial phase (C.1.1); additive
+    appendium to [3.1] + session metadata on Redis when it lands
+  - devTracker: services/profile/ modules; api/ router; database/
+    models (SQLAlchemy) + Alembic migrations (user row columns;
+    unique index on email per [3.3]-A.4.4; unique indexes on
+    google_id + github_id per [3.4]-A.2.1)
+  - deployTracker: DB migrations applied at deploy
+  - dollarTracker: tier change via Stripe webhook; tier-based features
+    via the tier field
+  - Optimistic locking (D.2.2) deferred if real contention appears
+  - oauth_providers in GET /users/me — array derived from google_id /
+    github_id non-null
+
+================================================================================
+END OF designTracker-3.4 WRITEUP
+================================================================================
