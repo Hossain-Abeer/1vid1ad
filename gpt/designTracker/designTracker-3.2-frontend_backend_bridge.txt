@@ -1,0 +1,1017 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.2] FRONTEND–BACKEND BRIDGE
+================================================================================
+File     : designTracker-3.2-frontend_backend_bridge.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.2]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The frontend-side layer that consumes the [3.1] service contract — the
+  typed HTTP client, the per-domain endpoint functions, the error parser,
+  the OpenAPI-derived types, the SSE consumer hook, and the cache-
+  invalidation wiring between SSE events and TanStack Query. First
+  consumer of the [3.1] contract; last piece before Phase 4 UI.
+
+SCOPE
+  Includes: bridge architecture (scope & layering; HTTP client library;
+  TypeScript type source; module structure within core/api/; base URL
+  configuration; SSE consumer location); request handling (cookie auth;
+  error parsing & typing; client-side retry policy; Idempotency-Key
+  generation; X-Request-ID generation; anonymous event_token handling;
+  download URL resolution); SSE + cache (lifecycle hook; cache
+  invalidation on SSE state events; reconnect & terminal-close client
+  behaviour).
+  Explicitly excludes: backend endpoints ([3.1] settled); auth mechanism
+  ([3.3]); profile fields ([3.4]); session state / auth state management
+  ([3.5]); queue mechanics ([3.6]); tier enforcement ([3.7]); ad serving
+  ([3.8]); billing mechanics ([3.9]); rate-limit mechanics ([3.10]); SSE
+  payload internals ([1.4] settled); UI components & layout (Phase 4);
+  routing (Phase 4); Zustand store shapes ([3.5]).
+
+QUESTION
+  Where does the frontend consume the [3.1] contract — what lives in
+  core/api/, core/state/, core/models/, and web/; how are requests
+  built (auth, errors, retries, headers, tokens); and how does SSE
+  integrate with TanStack Query?
+
+SETTLED FORM
+  Part A — core/api/ = fetch client + per-domain endpoint functions +
+  ApiError; core/state/ = TanStack Query hooks + Zustand stores;
+  core/models/ = types; native fetch wrapper (zero dep); OpenAPI codegen
+  via openapi-typescript reading /openapi.json (types committed);
+  per-domain modules (jobs.ts, auth.ts, users.ts, billing.ts, health.ts
+  + shared client.ts + index.ts); base URL from config.apiBaseUrl
+  ([0.7]-C.3); SSE consumer in web/hooks/ (useJobStream) — core/ has no
+  SSE consumer (honours [0.4]-C.4 layering).
+  Part B — credentials: 'include' on every fetch (HttpOnly session
+  cookie); typed ApiError class {error_code, error_message, extras,
+  status} (422 normalised to validation_error with Pydantic detail
+  array in extras; 429 extras preserved); smart client retry (4xx
+  never; network + 5xx retried 3×; POST /jobs retried only if
+  Idempotency-Key set; engine retry [1.1]-D.3.1 separate downstream);
+  client-generated crypto.randomUUID() Idempotency-Key per submission
+  (mutation variable; reused on retry); client-generated X-Request-ID
+  per request; per-job event_token in client state (attached to SSE +
+  download only when present); bridge prepends config.apiBaseUrl to
+  relative download_urls.
+  Part C — useJobStream(job_id, event_token?) hook in web/hooks/
+  (opens EventSource on mount; closes on terminal; cleanup on unmount;
+  relies on native auto-reconnect); state events →
+  queryClient.invalidateQueries({queryKey: ['job', job_id]}); progress
+  events → direct update (no invalidation); native EventSource
+  auto-reconnect + client closes on terminal state event ([1.4]-D.3.1 +
+  [1.4]-D.5.1 confirmed).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [3.1] settled the service contract — 25 decisions: REST; hybrid
+  envelope; {error_code, error_message, …per-code extras}; FastAPI
+  defaults + settled codes; cursor pagination; Idempotency-Key; docs
+  exposed; X-Request-ID; the endpoint inventory (jobs, auth, users,
+  billing, health); CORS via config; security headers; timeouts;
+  additive versioning; deprecation. The backend contract exists; the
+  FRONTEND must consume it. [0.2]-D.5.1 settled TanStack Query + Zustand
+  as state; [0.2]-D.6.1 settled EventSource + cache invalidation; [0.4]-
+  C.2 settled core/{api/, state/, models/} + web/ directories; [0.4]-
+  C.4 settled web → core only, core no DOM imports; [0.4]-E.3.1 mapped
+  3.2 → frontend/core/api/; [0.6]-D.5.1 settled snake_case JSON at the
+  Python↔TS boundary; [0.7]-C.3 settled core/config.ts reading
+  VITE_API_BASE_URL; [1.4] settled SSE endpoint + auth + payloads +
+  reconnect + terminal close; [1.5]-B.1.1/B.2.1/B.3.1 settled the
+  download endpoint + ?token= + download_url in the completed event.
+  [3.2] settles the bridge layer between the settled contract and the
+  settled frontend stack — the transport, the error parser, the SSE
+  consumer, the cache wiring.
+
+OBJECTIVE TIE
+  [0.1]-A.3.3   core flow — "Submit a URL, choose quality, monitor
+                progress, receive the file" → bridge consumes the
+                whole flow
+  [0.1]-C.5.1 + [0.1] A1  multi-user + anonymous → B.1 cookie auth +
+                B.6 per-job event_token
+  [0.1]-C.10    ABSOLUTE MODULARITY → per-domain modules (A.4);
+                layering rule ([0.4]-C.4) honoured (A.6)
+  [0.1]-B.3.1   two-tier freemium → 429 tier_cap_reached surfaced via
+                ApiError.extras
+  [0.1]-B.5.1   caps 2/5 → 429 handled in the bridge
+  [0.1] A3      aspects — see WHERE (aspect note)
+  [0.2]-D.5.1   TanStack Query + Zustand → A.1 + C.2
+  [0.2]-D.6.1   EventSource + cache invalidation → C.1 + C.2
+  [0.2]-C.5.1   HttpOnly session cookie → B.1
+  [0.4]-C.2     core/{api/, state/, models/} → A.1
+  [0.4]-C.4     web → core only; core no DOM → A.6
+  [0.4]-E.3.1   3.2 → frontend/core/api/ → A.1 + A.4
+  [0.6]-D.5.1   snake_case JSON at Python↔TS → A.3 (types mirror)
+  [0.7]-C.3     core/config.ts reads VITE_API_BASE_URL → A.5
+  [1.1]-D.3.1   engine retry (transient 3×) — separate layer → B.3
+  [1.4]-C.1.1   SSE endpoint URL + auth → B.6 + C.1
+  [1.4]-D.1.1   page load → active jobs → SSE per job → C.1
+  [1.4]-D.3.1   EventSource auto-reconnect + DB refetch → C.3
+  [1.4]-D.5.1   server closes on terminal; client closes EventSource
+                → C.3
+  [1.5]-B.1.1   download endpoint → B.7
+  [1.5]-B.2.1   download auth reuses event_token → B.6
+  [1.5]-B.3.1   SSE completed carries download_url (relative) → B.7
+  [3.1]-A.3.1   error envelope {error_code, error_message, …extras} →
+                B.2
+  [3.1]-A.4.1   FastAPI defaults + 422 → B.2 (422 normalised)
+  [3.1]-A.6.1   Idempotency-Key → B.4
+  [3.1]-A.7.1   docs + openapi.json exposed → A.3 (codegen)
+  [3.1]-A.8.1   X-Request-ID → B.5
+  [3.1]-B.1.1   enqueue response {job_id, status, event_token?} → B.6
+  [3.1]-B.2.1   cursor pagination → bridge consumes per contract
+  [3.1]-B.6.1   auth endpoints → A.4 (auth.ts)
+  [3.1]-B.8.1   billing endpoints → A.4 (billing.ts)
+  [3.1]-C.1.1   CORS via config → B.1 (credentials: 'include')
+
+IF UNDECIDED
+  Every Phase 4 component would build its own fetch call, its own error
+  parsing, its own SSE handling — the bridge has no settled shape.
+  Types would drift between the [3.1] contract and the TS models. The
+  OpenAPI schema exposed at [3.1]-A.7.1 would have no codegen consumer.
+  The layering rule ([0.4]-C.4) would be violated when the first
+  component imports EventSource. The 422 FastAPI default would surface
+  as an untyped surprise. The Idempotency-Key client-side lifecycle
+  would be ad-hoc (generated where? reused on retry?). The relative
+  download_url from [1.5]-B.3.1 would resolve against localhost:5173
+  in dev instead of the API host. The event_token from [1.4]-C.1.1
+  would have no agreed storage. The client retry would either duplicate
+  the engine's retry ([1.1]-D.3.1) or miss it.
+
+FILTERS
+  F1  commercial-ready at foundation — typed client, error handling,
+      retry policy, cache integration stable
+  F2  modularity ([0.1] A3) — per-domain modules; layering rule
+      ([0.4]-C.4) honoured
+  F3  consistency with [3.1] contract (envelope; 429 extras; 422; docs
+      exposed; X-Request-ID; Idempotency-Key) and with [0.2]-D.5.1 /
+      D.6.1 (TanStack Query + Zustand; EventSource + cache)
+  F4  consistency with [0.4] conventions (core/api/; core/state/;
+      core/models/; web/; web → core only; core no DOM imports)
+  F5  ecosystem-standard — native fetch; TanStack Query; EventSource;
+      openapi-typescript
+  F6  local-first — no cloud SDKs; base URL from config
+  F7  progressive activation — per-domain modules additive; new domain =
+      one file; additive within [3.1]-C.4.1 v1 policy
+  F8  VoiceBuddy comparison — [3.2] is all-NEW; VoiceBuddy [3.2] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–C): [3.2] is the first consumer of
+the [3.1] contract; it sits between [0.2]'s settled frontend stack
+(TanStack Query + Zustand + EventSource; Vite + React + TS; core/ +
+web/ directories) and the [3.1] backend contract. Every decision below
+is anchored on earlier settled items — [3.1] A.3/A.4/A.6/A.7/A.8, [1.4]
+C.1.1/D.1.1/D.3.1/D.5.1, [1.5] B.1.1/B.2.1/B.3.1, [0.2] D.5.1/D.6.1,
+[0.4] C.2/C.4/E.3.1, [0.6] D.5.1, [0.7] C.3. VoiceBuddy [3.2] was a
+different subsection — [3.2] is all-NEW; no inheritance. Each part
+below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — BRIDGE ARCHITECTURE
+--------------------------------------------------------------------------------
+
+1. [3.2]-A.1 — Bridge scope & layering
+
+  Teaching: [0.4]-C.2 settled core/{api/, state/, models/} and web/;
+  [0.4]-C.4 settled web → core only, core no DOM imports; [0.4]-E.3.1
+  mapped 3.2 to frontend/core/api/. The directories are settled; what
+  lives in each must be confirmed. [0.2]-D.5.1 settled TanStack Query
+  (server state) + Zustand (client state). The question: where do the
+  fetch functions, the query hooks, and the stores live?
+
+  Options:
+    A.1.1  core/api/ = fetch client + per-domain endpoint functions
+           (fetchJobs, createJob, getJob, cancelJob, …) + ApiError
+           class; core/state/ = TanStack Query hooks (useJobsQuery,
+           useCreateJobMutation) + Zustand stores; core/models/ = types
+           (incl. API types). Clean separation: api/ = transport;
+           state/ = state (query + store); models/ = types; matches
+           [0.4]-C.2's directory names.
+    A.1.2  core/api/ = fetch client + endpoint functions + TanStack
+           Query hooks; core/state/ = Zustand stores only. Query hooks
+           co-located with the fetch functions they call; state/ purely
+           Zustand — equally common pattern.
+    A.1.3  core/api/ = everything (fetch, endpoints, query hooks,
+           Zustand stores). Everything in one place; mixes concerns;
+           misses state/'s purpose.
+
+  Recommendation: A.1.1 — clean separation; api/ = transport, state/ =
+  state (TanStack Query + Zustand), models/ = types; matches [0.4]-C.2's
+  settled naming.
+  SETTLED: A.1.1.
+
+2. [3.2]-A.2 — HTTP client library
+
+  Teaching: [0.2]-D.5.1 settled TanStack Query as the smart layer
+  (caching, retries, invalidation); the HTTP client is the fetch-level
+  detail below it. The bridge needs a small wrapper around fetch (base
+  URL, headers, error parsing). The question: build on native fetch,
+  or use ky/axios?
+
+  Options:
+    A.2.1  Native fetch — build the wrapper on fetch; zero dependency;
+           works in Node 18+ and React Native. Zero dep; TanStack Query
+           handles retry/cache; wrapper is ~50 lines; standard.
+    A.2.2  ky — ~4 kb fetch wrapper; nicer API; retries, prefix URL.
+           Adds a dep; retries redundant with TanStack Query; prefix
+           URL redundant with base URL config.
+    A.2.3  axios — ~13 kb; XHR-based; interceptors. Heavier; not fetch-
+           based; interceptors redundant with TanStack Query error
+           handlers; adds dep.
+
+  Recommendation: A.2.1 — zero dependency; TanStack Query is the smart
+  layer; wrapper is small.
+  SETTLED: A.2.1.
+
+3. [3.2]-A.3 — TypeScript type source
+
+  Teaching: [3.1]-A.7.1 settled exposing /openapi.json + /docs + /redoc;
+  FastAPI generates the OpenAPI schema from Pydantic models. The
+  frontend needs TS types mirroring the backend ([0.6]-D.5.1 snake_case).
+  The question: hand-write the TS types from the [3.1] contract, or
+  generate them from the OpenAPI schema?
+
+  Options:
+    A.3.1  Hand-written types — write the TS types from the [3.1]
+           contract. No dev dep; minimal types; drift risk (Pydantic
+           change → hand type doesn't update).
+    A.3.2  OpenAPI codegen — openapi-typescript reading /openapi.json;
+           a `pnpm run codegen` step; generated types committed. Types
+           stay in sync with Pydantic; one small dev dep; a regen step.
+    A.3.3  Codegen + hand tweaks. Generated types adjusted by hand —
+           drift reintroduced at the tweak points.
+
+  Recommendation: A.3.2 — [3.1]-A.7.1 exposes /openapi.json exactly for
+  this purpose; codegen keeps types synced; one dev dep; small regen
+  step.
+  SETTLED: A.3.2.
+
+4. [3.2]-A.4 — Module structure within core/api/
+
+  Teaching: [3.1] Part B settled the endpoint domains (jobs, auth,
+  users, billing, health). One api file vs per-domain modules.
+  [0.1] modularity ([0.1] A2 / C.10) argues for per-domain — each domain
+  is a replaceable unit. The question: one api.ts or per-domain files?
+
+  Options:
+    A.4.1  Per-domain modules — jobs.ts, auth.ts, users.ts, billing.ts,
+           health.ts + shared client.ts (fetch wrapper + ApiError) +
+           index.ts re-export. Matches [0.1] modularity; mirrors
+           backend api/ routers; a domain is one file.
+    A.4.2  Single api.ts — all endpoints in one file. Simple for small
+           surface; grows unbounded; hard to navigate.
+    A.4.3  Single client.ts with all methods on one class. OOP-style;
+           less idiomatic in React; harder to tree-shake.
+
+  Recommendation: A.4.1 — per-domain files; matches the backend router
+  structure; modularity.
+  SETTLED: A.4.1.
+
+5. [3.2]-A.5 — Base URL configuration
+
+  Teaching: [0.7]-C.3 settled core/config.ts reading
+  import.meta.env.VITE_API_BASE_URL with a fallback constant;
+  [0.7]-C.6 gave the example http://localhost:8001. The bridge calls
+  config.apiBaseUrl on every request. The question: confirm, or change
+  the shape?
+
+  Options:
+    A.5.1  Confirm — every bridge request uses config.apiBaseUrl as the
+           base; dev: http://localhost:8001; deploy: same-origin (empty
+           or current origin). Matches [0.7]-C.3; works in dev and
+           deploy.
+    A.5.2  Relative URLs everywhere (no base URL prefix). Breaks dev —
+           Vite on 5173 hitting FastAPI on 8001 needs a base URL.
+
+  Recommendation: A.5.1 — confirm; config.apiBaseUrl from [0.7]-C.3;
+  dev and deploy covered.
+  SETTLED: A.5.1.
+
+6. [3.2]-A.6 — SSE consumer location
+
+  Teaching: [0.4]-C.4 settled the layering rule: web → core only; core
+  must not import DOM APIs. EventSource is browser-only (not in Node,
+  not in React Native). fetch is available everywhere. The question:
+  does the SSE consumer live in core/ (violating the rule) or in web/
+  (browser-specific)?
+
+  Options:
+    A.6.1  SSE consumer in web/ — a useJobStream hook in web/hooks/
+           using EventSource directly; core/ has no SSE consumer.
+           Honours [0.4]-C.4's layering rule (core no DOM); a native app
+           later provides its own SSE transport; simple.
+    A.6.2  SSE consumer in core/api/ — abstraction (SseClient interface);
+           web/ implements it (EventSource). Abstraction future-proofs;
+           adds an interface layer; no native app yet.
+    A.6.3  SSE consumer in core/api/ using EventSource directly.
+           Violates [0.4]-C.4's layering rule.
+
+  Recommendation: A.6.1 — SSE in web/; honours [0.4]-C.4's layering;
+  browser-specific code lives in the browser layer.
+  SETTLED: A.6.1.
+
+--------------------------------------------------------------------------------
+PART B — REQUEST HANDLING
+--------------------------------------------------------------------------------
+
+7. [3.2]-B.1 — Auth: cookie handling
+
+  Teaching: [0.2]-C.5.1 settled server-side sessions with an HTTP-only
+  cookie. Registered users have a cookie; anonymous users have none
+  (they use event_token). [3.1] B.6.1 settled the /api/v1/auth/*
+  endpoints. The question: how does the client ensure the cookie is
+  sent?
+
+  Options:
+    B.1.1  credentials: 'include' on every fetch — the browser attaches
+           the session cookie; works in dev (cross-origin Vite→FastAPI
+           via CORS config [3.1]-C.1.1) and deploy (same-origin).
+           Standard; works in both modes; no manual cookie handling.
+    B.1.2  Read cookie manually via document.cookie — doesn't work for
+           HttpOnly cookies. Violates HttpOnly (security); broken by
+           design.
+    B.1.3  Same-origin only — no credentials option. Dev breaks
+           (cross-origin); cookie not sent to FastAPI on 8001.
+
+  Recommendation: B.1.1 — credentials: 'include'; cookie attached
+  automatically; matches [0.2]-C.5.1's HttpOnly cookie.
+  SETTLED: B.1.1.
+
+8. [3.2]-B.2 — Error handling & typing
+
+  Teaching: [3.1]-A.3.1 settled the error envelope {error_code,
+  error_message, …per-code extras}; [3.1]-A.4.1 settled status codes
+  incl. 422 (FastAPI's Pydantic validation default — {detail: [...]} —
+  not the envelope); 429 shapes carry extras (limit, active, tier). The
+  client must parse errors into a typed form the UI can read. The
+  question: one typed error class for both shapes, or separate?
+
+  Options:
+    B.2.1  Typed ApiError class — {error_code, error_message, extras,
+           status}; the fetch wrapper throws it on any non-2xx; 422's
+           {detail: [...]} normalised to error_code='validation_error'
+           with the detail array in extras; 429's extras (limit, active,
+           tier) preserved on .extras. One error type for the UI;
+           matches the [3.1]-A.3.1 envelope; 422 normalised.
+    B.2.2  Two error classes — ApiError for the envelope; separate
+           ValidationError for 422. Two types; the UI must branch; type-
+           safety cost.
+    B.2.3  Backend adds a 422 handler to match the envelope. Contradicts
+           [3.1]-A.4.1 ("no custom handlers").
+
+  Recommendation: B.2.1 — one ApiError class with error_code +
+  error_message + extras + status; 422 normalised to validation_error
+  with the Pydantic detail array in extras.
+  SETTLED: B.2.1.
+
+9. [3.2]-B.3 — Retries (client-side, TanStack Query)
+
+  Teaching: [1.1]-D.3.1 settled the ENGINE's retry policy (transient
+  only: network, rate_limited; 3 attempts; backoff 5s/15s). That's a
+  server-side concern — the wrapper's retry for a job. The CLIENT-side
+  retry is different — TanStack Query can retry a failed fetch (network
+  drop, 5xx). Default TanStack Query: queries retry 3×; mutations retry
+  0× by default. The question: what is the client retry policy?
+
+  Options:
+    B.3.1  Smart retry policy — retry on network errors + 5xx (up to
+           3×, exponential backoff); no retry on 4xx (error_code from
+           the response); shouldRetry inspects ApiError.status; POST
+           /jobs may retry if Idempotency-Key is set (safe per
+           [3.1]-A.6.1). Matches TanStack Query's defaults + is smart
+           about 4xx; Idempotency-Key makes POST /jobs retry-safe; no
+           double-retry with the engine's retry (different layers).
+    B.3.2  TanStack Query defaults verbatim (queries: 3; mutations: 0)
+           — no smart classification. 4xx retried uselessly (a 404
+           retried 3× wastes 3 requests); misses the POST /jobs retry-
+           safety.
+    B.3.3  No retries at all — user retries manually. Simple; worse UX
+           on transient network failures.
+
+  Recommendation: B.3.1 — smart retry: 4xx never retried; network
+  errors + 5xx retried 3×; POST /jobs retried only if Idempotency-Key
+  is set; the engine's own retry ([1.1]-D.3.1) is a separate, downstream
+  layer.
+  SETTLED: B.3.1.
+
+10. [3.2]-B.4 — Idempotency-Key generation
+
+  Teaching: [3.1]-A.6.1 settled Idempotency-Key header on
+  POST /api/v1/jobs; server caches the response ~10 min; retry with the
+  same key returns the cached job_id. The client must generate the key
+  per submission and reuse it across retries. The question: how does
+  the client generate and manage the key?
+
+  Options:
+    B.4.1  Client generates Idempotency-Key = crypto.randomUUID() per
+           submission action; the key is a mutation variable — TanStack
+           Query retries reuse the same variables (same key); a new
+           submission generates a fresh key. Retry-safe; standard UUID;
+           no server round-trip; safe with TanStack Query's retry model.
+    B.4.2  Server generates the key (client omits the header). Server-
+           side dedup only works if the client sends the SAME key on
+           retry — requires the client to have it; if server generates,
+           retries can't reuse.
+    B.4.3  UUID generated per component mount. Ambiguous across multiple
+           submits in one mount.
+
+  Recommendation: B.4.1 — client-generated UUID per submission; passed
+  as a mutation variable; TanStack Query retries reuse it; new
+  submission → new UUID.
+  SETTLED: B.4.1.
+
+11. [3.2]-B.5 — X-Request-ID generation
+
+  Teaching: [3.1]-A.8.1 settled the X-Request-ID header — client-
+  supplied OR server-generated; echoed; carried into logs. The client
+  can generate per request or let the server do it. The question: which?
+
+  Options:
+    B.5.1  Client generates X-Request-ID per request
+           (crypto.randomUUID()); sent in the header; server echoes +
+           logs. Client can log it independently for support (correlate
+           UI error with server log); no server round-trip to learn the
+           ID.
+    B.5.2  Server-generated — client omits the header; server generates
+           + echoes; the client reads it from the response header.
+           Simpler client; the client must wait for the response to
+           know the ID.
+
+  Recommendation: B.5.1 — client-generated per request; the client
+  knows the ID immediately; server echoes + logs it.
+  SETTLED: B.5.1.
+
+12. [3.2]-B.6 — Anonymous event_token handling
+
+  Teaching: [3.1]-B.1.1 settled POST /api/v1/jobs returns
+  201 {job_id, status, event_token?} — event_token present only for
+  anonymous. [1.4]-C.1.1 settled the event_token is passed as
+  ?token=<event_token> on SSE; [1.5]-B.2.1 settled the same for
+  download. The question: how does the client store and attach the
+  event_token?
+
+  Options:
+    B.6.1  Per-job in client state — the enqueue response's event_token
+           is stored on the job model (or a local store); the bridge
+           attaches ?token= to SSE and download URLs only when the
+           token exists; registered jobs have no token (cookie auth).
+           Matches [1.4]-C.1.1 + [1.5]-B.2.1; token is job-scoped;
+           nothing to attach for registered users; reload loses it
+           (accepted per [1.4]-C.1.1).
+    B.6.2  Store in localStorage. Persists across reloads; contradicts
+           [1.4]-C.1.1's accepted limitation; security surface.
+    B.6.3  No token — anonymous users can't SSE/download. Contradicts
+           [0.1] A1's anonymous access.
+
+  Recommendation: B.6.1 — event_token stored per-job (on the job model
+  / local store); the bridge checks presence and appends ?token= for
+  SSE + download; registered users don't have one.
+  SETTLED: B.6.1.
+
+13. [3.2]-B.7 — Download URL resolution (base-URL prepend)
+
+  Teaching: [1.5]-B.3.1 settled the SSE completed event carries
+  download_url as a RELATIVE path (/api/v1/jobs/{job_id}/download or
+  with ?token= for anonymous). In dev, the frontend is at
+  localhost:5173 and the API at localhost:8001 — a relative URL resolved
+  against the current origin would hit Vite, not FastAPI. The question:
+  how does the client resolve the relative download_url?
+
+  Options:
+    B.7.1  Bridge prepends config.apiBaseUrl to relative download_urls —
+           resolveDownloadUrl(download_url) returns config.apiBaseUrl +
+           download_url; in deploy where config.apiBaseUrl is empty
+           (same-origin), the relative URL works as-is. Matches
+           [1.5]-B.3.1's relative contract; works in dev + deploy; one
+           helper.
+    B.7.2  Server returns absolute URLs — needs new server config
+           (API_EXTERNAL_URL). More server config; contradicts
+           [1.5]-B.3.1's relative contract.
+    B.7.3  Client uses fetch + Blob for download. Bypasses browser
+           download UX; needs manual save-as.
+
+  Recommendation: B.7.1 — the bridge prepends config.apiBaseUrl to
+  relative download_urls; server stays relative per [1.5]-B.3.1.
+  SETTLED: B.7.1.
+
+--------------------------------------------------------------------------------
+PART C — SSE + CACHE
+--------------------------------------------------------------------------------
+
+14. [3.2]-C.1 — SSE lifecycle (hook abstraction)
+
+  Teaching: [1.4]-D.1.1 settled on page load → fetch active jobs → open
+  SSE per job; [1.4]-D.5.1 settled server sends terminal then closes,
+  client MUST close EventSource on terminal; [1.4]-D.3.1 settled
+  EventSource auto-reconnect + DB refetch on connect. The BEHAVIOUR is
+  settled. The question: how is the SSE lifecycle structured in the
+  frontend code?
+
+  Options:
+    C.1.1  Hook abstraction — useJobStream(job_id, event_token?) in
+           web/hooks/; opens EventSource on mount; closes on terminal;
+           invalidates TanStack Query cache on state events; cleans up
+           on unmount; relies on EventSource auto-reconnect.
+           Encapsulated; reusable; React idiom; one place to manage
+           EventSource.
+    C.1.2  Direct EventSource calls in components. Duplicates logic;
+           inconsistent lifecycle handling; no encapsulation.
+    C.1.3  Store-managed connection (a Zustand store owns the
+           EventSource). Global state; harder to reason about per-job;
+           over-engineered for per-job streams.
+
+  Recommendation: C.1.1 — the useJobStream hook encapsulates the
+  EventSource lifecycle; page components consume the hook; matches
+  React idiom.
+  SETTLED: C.1.1.
+
+15. [3.2]-C.2 — Cache invalidation on SSE state events
+
+  Teaching: [0.2]-D.6.1 settled EventSource + TanStack Query cache
+  invalidation. [1.4] settled the SSE payloads: state events carry
+  {state, job_id, timestamp, …}; progress events carry {percent, speed,
+  eta_seconds, downloaded_bytes, total_bytes}. The question: which
+  events invalidate the TanStack Query cache, and how are progress
+  updates handled?
+
+  Options:
+    C.2.1  State events invalidate the job query —
+           queryClient.invalidateQueries({queryKey: ['job', job_id]}) on
+           queued/running/completed/failed/cancelled/timeout; progress
+           events update directly (a local store or query-data update
+           — no invalidation, transient). State changes are
+           authoritative — refetch confirms; progress is ephemeral —
+           direct update is cheaper than invalidation.
+    C.2.2  All events invalidate — every state + every progress.
+           Progress is 1/s — 1 invalidation/s per job is wasteful.
+    C.2.3  No invalidation — the SSE payload IS the source of truth.
+           Cache never refetches on state change; risks desync with
+           the DB if a message was missed.
+
+  Recommendation: C.2.1 — state events → invalidate the job query
+  (refetch confirms); progress events → update the displayed progress
+  directly (transient); the DB remains the source of truth for state.
+  SETTLED: C.2.1.
+
+16. [3.2]-C.3 — Reconnect and terminal close (client view)
+
+  Teaching: [1.4]-D.3.1 settled EventSource auto-reconnect + server
+  DB-refetch on connect; [1.4]-D.5.1 settled the client MUST close
+  EventSource on terminal (else auto-reconnect → server sends terminal
+  → close → loop). These are settled behaviours — [3.2] confirms the
+  client implements them.
+
+  Options:
+    C.3.1  Confirm — EventSource auto-reconnect is native (no explicit
+           client reconnect logic); on terminal state event, the hook
+           calls eventSource.close(); on reconnect after a drop, the
+           server's DB refetch sends the current state (works
+           transparently). Matches [1.4]-D.3.1 + [1.4]-D.5.1; no extra
+           client logic.
+    C.3.2  Custom reconnect with exponential backoff. Redundant with
+           EventSource's native auto-reconnect; contradicts [1.4]-D.3.1.
+
+  Recommendation: C.3.1 — confirm [1.4]-D.3.1 + [1.4]-D.5.1; the client
+  implements EventSource auto-reconnect (native) and closes on terminal.
+  SETTLED: C.3.1.
+
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.2] is ALL-NEW for 1vid1ad — VoiceBuddy's [3.2] was a different
+subsection; no inheritance.
+
+NEW — 1vid1ad-specific (16 settled decision points):
+  A.1–A.6   bridge architecture (scope & layering; HTTP client library;
+            type source; per-domain modules; base URL; SSE consumer
+            location)
+  B.1–B.7   request handling (cookie auth; error parsing & typing;
+            client retry; Idempotency-Key; X-Request-ID; event_token;
+            download URL resolution)
+  C.1–C.3   SSE + cache (lifecycle hook; cache invalidation; reconnect
+            & terminal close)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.2]): [3.1] contract (A.3.1 error envelope; A.4.1 FastAPI
+defaults + 422; A.6.1 Idempotency-Key; A.7.1 docs exposed; A.8.1
+X-Request-ID; B.1.1 enqueue response; B.2.1 cursor pagination; B.6.1
+auth endpoints; B.8.1 billing endpoints; C.1.1 CORS via config);
+[1.4] C.1.1/D.1.1/D.3.1/D.5.1 (SSE endpoint; page-load re-attach;
+auto-reconnect; terminal close); [1.5] B.1.1/B.2.1/B.3.1 (download
+endpoint; ?token=; download_url in completed SSE); [0.2]
+D.5.1/D.6.1 (TanStack Query + Zustand; EventSource + cache
+invalidation); [0.4] C.2/C.4/E.3.1 (core/; web/; layering rule; 3.2 →
+core/api/); [0.6] D.5.1 (snake_case JSON at Python↔TS boundary);
+[0.7] C.3 (core/config.ts reads VITE_API_BASE_URL); [1.1]-D.3.1 (engine
+retry — separate layer); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.2] is all-NEW.
+  VoiceBuddy [3.2] was a different subsection. 1vid1ad [3.2] is the
+  frontend–backend bridge. No inheritance; anchors from earlier
+  1vid1ad subsections ([0.2], [0.4], [0.6], [0.7], [1.1], [1.4], [1.5],
+  [3.1]).
+
+Note 2 — The bridge is the first consumer of [3.1].
+  [3.2] targets the settled [3.1] contract. It does not re-decide any
+  [3.1] decision; it consumes them. The decisions here are about the
+  frontend-side shape that consumes the contract — transport library,
+  type source, module layout, error parsing, retry policy, SSE hook,
+  cache wiring.
+
+Note 3 — Layering rule honoured.
+  [0.4]-C.4 settled: web → core only; core no DOM imports. [3.2] A.6.1
+  puts the SSE consumer in web/hooks/ (EventSource is browser-only) —
+  core/ has no SSE consumer. The bridge split: core/api/ = transport
+  (fetch — works everywhere); core/state/ = state (TanStack Query +
+  Zustand — works in React DOM and React Native); core/models/ = types;
+  web/hooks/ = SSE (browser-specific EventSource).
+
+Note 4 — OpenAPI codegen types.
+  [3.1]-A.7.1 settled exposing /openapi.json. [3.2]-A.3.2 uses
+  openapi-typescript reading /openapi.json via `pnpm run codegen`.
+  Generated types committed. The [0.6]-D.5.1 snake_case JSON boundary
+  is preserved — the generated TS types have snake_case fields,
+  matching the wire.
+
+Note 5 — 422 normalisation.
+  [3.1]-A.4.1 settled FastAPI defaults — 422 is FastAPI's Pydantic
+  validation default with body {detail: [...]} (not the {error_code,
+  error_message} envelope). [3.2]-B.2.1 normalises the 422 to
+  error_code='validation_error' with the Pydantic detail array in
+  extras. This is a frontend normalisation — the backend stays FastAPI
+  default per [3.1]-A.4.1 (no custom 422 handler).
+
+Note 6 — Two retry layers, distinct.
+  [1.1]-D.3.1 = the ENGINE's retry (server-side; inside a job; transient
+  error codes network / rate_limited; 3 attempts; backoff 5s/15s).
+  [3.2]-B.3.1 = the CLIENT's retry (TanStack Query; fetch-level;
+  network errors + 5xx; 4xx never; 3×; POST /jobs only if Idempotency-
+  Key set). Different layers, different scopes; no double-retry.
+
+Note 7 — Idempotency-Key lifecycle on the client.
+  [3.1]-A.6.1 settled the server-side contract (Idempotency-Key header;
+  cached response ~10 min; retry with the same key returns the cached
+  job_id). [3.2]-B.4.1 settles the client-side lifecycle: a fresh
+  crypto.randomUUID() per submission action; passed as a TanStack Query
+  mutation variable; TanStack Query retries reuse the same variables
+  (same key). New submission → new UUID.
+
+Note 8 — X-Request-ID generation on the client.
+  [3.1]-A.8.1 settled the header (client-supplied OR server-generated).
+  [3.2]-B.5.1 chooses client-generated: per request via
+  crypto.randomUUID(); the client knows the ID immediately for support
+  (correlate UI error with server log); server echoes + logs.
+
+Note 9 — event_token storage on the client.
+  [1.4]-C.1.1 + [1.5]-B.2.1 settled the event_token is passed as
+  ?token=<event_token> on SSE and download; returned at enqueue
+  ([3.1]-B.1.1). [3.2]-B.6.1 stores it per-job in client state (on the
+  job model / local store); the bridge attaches ?token= only when the
+  token exists. Reload loses it — accepted per [1.4]-C.1.1 (anonymous
+  users can re-submit).
+
+Note 10 — Relative download_url resolution.
+  [1.5]-B.3.1 settled the SSE completed event carries download_url as
+  a relative path. [3.2]-B.7.1 prepends config.apiBaseUrl — in dev
+  http://localhost:8001 (else a relative URL would hit Vite 5173); in
+  deploy config.apiBaseUrl is empty (same-origin) and the relative URL
+  works as-is. One helper: resolveDownloadUrl(download_url).
+
+Note 11 — useJobStream hook.
+  [3.2]-C.1.1 — useJobStream(job_id, event_token?) in web/hooks/;
+  opens EventSource on mount; closes on terminal; cleans up on unmount;
+  relies on EventSource auto-reconnect ([1.4]-D.3.1); client closes
+  EventSource on terminal state event ([1.4]-D.5.1).
+
+Note 12 — Cache invalidation vs direct update.
+  [3.2]-C.2.1 — state events invalidate the job query
+  (queryClient.invalidateQueries({queryKey: ['job', job_id]})); progress
+  events update directly (transient; no invalidation). The DB remains
+  the source of truth for state; the refetch confirms. Progress at 1/s
+  ([1.4]-D.4.1) — invalidating on every progress event would be wasteful.
+
+Note 13 — No new appendiums triggered.
+  [3.2] consumes settled decisions; no earlier decision changes.
+  No appendium to earlier writeups.
+
+Note 14 — Aspects honoured.
+  Modularity — per-domain modules (A.4); layering rule (A.6).
+  Portability — base URL from config (A.5); no absolute host paths.
+  Local-first — native fetch; no cloud SDK; OpenAPI codegen is a build-
+  time dev dep, not a runtime cloud dependency.
+  Reproducibility — generated types committed; regen is deterministic.
+  Progressive activation — new domain = one file (A.4.1); additive
+  endpoints within v1 ([3.1]-C.4.1).
+  Monetization-readiness — billing endpoints via the same bridge
+  (A.4.1 billing.ts); 429 tier_cap_reached surfaced via
+  ApiError.extras (B.2.1).
+  Parallel CPU/GPU — DEVICE not surfaced; backend-internal ([1.1]-A.1.1).
+
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — bridge. First consumer of
+  the [3.1] service contract; last piece before Phase 4 UI. Sits between
+  the [3.1] contract and the frontend (Phase 4).
+
+POSITION
+  Phase 3, second subsection. Follows [3.1] (backend API & service
+  contract). Precedes [3.3] (auth), [3.4] (profile), [3.5] (session &
+  state), [3.6] (queue), [3.7] (tier enforcement), [3.8] (ads), [3.9]
+  (billing), [3.10] (rate limiting). Phase 4 UI consumes the bridge.
+
+PREDECESSOR
+  [3.1] service contract (endpoints; error envelope; 422; 429 shapes;
+  Idempotency-Key; X-Request-ID; docs exposed; cursor pagination);
+  [0.2]-D.5.1 (TanStack Query + Zustand); [0.2]-D.6.1 (EventSource +
+  cache invalidation); [0.2]-C.5.1 (HttpOnly session cookie); [0.4]-C.2
+  (core/{api/, state/, models/} + web/); [0.4]-C.4 (layering rule);
+  [0.4]-E.3.1 (3.2 → core/api/); [0.6]-D.5.1 (snake_case JSON at the
+  boundary); [0.7]-C.3 (core/config.ts reads VITE_API_BASE_URL);
+  [1.1]-D.3.1 (engine retry — separate layer); [1.4] (SSE endpoint;
+  payloads; reconnect; terminal close); [1.5] (download endpoint;
+  ?token=; download_url).
+
+SUCCESSOR
+  [3.3] auth (owns /auth/* bodies, mechanics; session cookie lifecycle;
+  reconciles OAUTH_REDIRECT_URI with [0.7]-C.6); [3.4] profile (owns
+  /users/me fields); [3.5] session & state (owns Zustand store shapes;
+  the auth state); [3.6] queue (owns POST /jobs enqueue mechanics); [3.7]
+  tier enforcement; [3.8] ads; [3.9] billing; [3.10] rate limiting;
+  Phase 4 UI (consumes the bridge; useJobStream hook; page components);
+  devTracker (core/api/client.ts; per-domain modules; OpenAPI codegen
+  config; useJobStream hook); deployTracker (base URL empty at deploy);
+  dollarTracker (billing via the bridge; tier_cap_reached surfaced).
+
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [3.1] service contract; [0.2] frontend stack;
+                       [0.4] directories + layering rule; [0.6]
+                       snake_case JSON at the boundary; [0.7] config
+                       reading VITE_API_BASE_URL; [1.1]-D.3.1 engine
+                       retry; [1.4] SSE endpoint + payloads + reconnect
+                       + terminal close; [1.5] download endpoint +
+                       ?token= + download_url; engineer direction
+                       (confirm all recommendations).
+Processing           : settle the bridge architecture (layering; HTTP
+                       client; type source; per-domain modules; base
+                       URL; SSE consumer location); request handling
+                       (cookie auth; error parsing; retry policy;
+                       Idempotency-Key; X-Request-ID; event_token;
+                       download URL resolution); SSE + cache (lifecycle
+                       hook; cache invalidation; reconnect + terminal
+                       close).
+Output               : the [3.2] spec — the bridge layer's complete
+                       shape: where code lives in core/api/, core/
+                       state/, core/models/, web/hooks/; how requests
+                       are built; how SSE integrates with TanStack
+                       Query.
+Software / libraries : native fetch (fetch wrapper); TanStack Query;
+                       Zustand; EventSource; openapi-typescript (dev
+                       dep); TypeScript; Vite env; crypto.randomUUID().
+Pipeline position    : pipeline stage 3 — frontend–backend bridge
+                       (Phase 3, second subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.1] settled the service contract. [0.2] settled the frontend stack
+  (TanStack Query + Zustand; EventSource + cache invalidation; Vite +
+  React + TS; core/ + web/ directories). [0.4] settled the layering rule
+  (web → core only; core no DOM imports) and mapped 3.2 to core/api/.
+  [0.6]-D.5.1 settled snake_case JSON at the boundary. [0.7]-C.3
+  settled core/config.ts reading VITE_API_BASE_URL. [1.4] settled the
+  SSE endpoint + auth + payloads + reconnect + terminal close. [1.5]
+  settled the download endpoint + ?token= + download_url in the
+  completed event. [3.2] settles the bridge layer between the settled
+  contract and the settled frontend stack.
+
+Suggestions (if any)
+  Part A — bridge architecture: core/api/ = fetch + per-domain
+    endpoints + ApiError; core/state/ = TanStack Query + Zustand; core/
+    models/ = types (A.1.1); native fetch (A.2.1); OpenAPI codegen
+    (A.3.2); per-domain modules (A.4.1); base URL from config (A.5.1);
+    SSE consumer in web/hooks/ (A.6.1).
+  Part B — request handling: credentials: 'include' (B.1.1); typed
+    ApiError with 422 normalisation (B.2.1); smart client retry (B.3.1);
+    client-generated Idempotency-Key per submission (B.4.1); client-
+    generated X-Request-ID (B.5.1); per-job event_token in client state
+    (B.6.1); bridge prepends config.apiBaseUrl to relative download_urls
+    (B.7.1).
+  Part C — SSE + cache: useJobStream hook (C.1.1); state events
+    invalidate, progress events direct-update (C.2.1); confirm
+    [1.4]-D.3.1 + [1.4]-D.5.1 (C.3.1).
+
+Recommendation
+  Adopt the chosen items. The bridge is the first consumer of the [3.1]
+  contract. core/api/ = fetch client + per-domain endpoint functions +
+  ApiError; core/state/ = TanStack Query hooks + Zustand stores; core/
+  models/ = OpenAPI-generated types; web/hooks/ = useJobStream. Native
+  fetch (no extra dep). OpenAPI codegen keeps types synced with the
+  exposed schema. Per-domain modules mirror the backend routers.
+  credentials: 'include' attaches the HttpOnly session cookie. ApiError
+  parses the envelope (and normalises 422). Client retry is smart (4xx
+  never; network + 5xx 3×; POST /jobs only if Idempotency-Key set; the
+  engine's retry is a separate layer). Idempotency-Key generated per
+  submission (mutation variable; reused on retry). X-Request-ID
+  client-generated per request. event_token stored per-job; attached to
+  SSE + download only when present. Download URL relative per [1.5]-
+  B.3.1; the bridge prepends config.apiBaseUrl. useJobStream hook
+  encapsulates EventSource lifecycle; state events invalidate the job
+  query; progress events direct-update; client closes EventSource on
+  terminal.
+
+Decision + reason
+  ADOPTED — engineer confirmed all three parts (A, B, C) after
+  partwise consultation.
+  Settled content (cited by handle):
+    [3.2]-A.1  A.1.1  core/api/ = fetch + endpoints + ApiError;
+                        core/state/ = TanStack Query + Zustand; core/
+                        models/ = types
+    [3.2]-A.2  A.2.1  native fetch wrapper; zero dep
+    [3.2]-A.3  A.3.2  OpenAPI codegen (openapi-typescript) reading
+                        /openapi.json; types committed
+    [3.2]-A.4  A.4.1  per-domain modules (jobs.ts, auth.ts, users.ts,
+                        billing.ts, health.ts + shared client.ts +
+                        index.ts)
+    [3.2]-A.5  A.5.1  base URL from config.apiBaseUrl ([0.7]-C.3)
+    [3.2]-A.6  A.6.1  SSE consumer in web/hooks/ (useJobStream); core/
+                        no SSE consumer
+    [3.2]-B.1  B.1.1  credentials: 'include' on every fetch
+    [3.2]-B.2  B.2.1  typed ApiError {error_code, error_message,
+                        extras, status}; 422 normalised to
+                        validation_error with Pydantic detail array in
+                        extras; 429 extras preserved
+    [3.2]-B.3  B.3.1  smart retry — 4xx never; network + 5xx 3×
+                        exponential backoff; POST /jobs only if
+                        Idempotency-Key set; engine retry separate
+    [3.2]-B.4  B.4.1  client-generated crypto.randomUUID()
+                        Idempotency-Key per submission; mutation
+                        variable; reused on retry
+    [3.2]-B.5  B.5.1  client-generated X-Request-ID per request;
+                        server echoes + logs
+    [3.2]-B.6  B.6.1  per-job event_token in client state; bridge
+                        attaches ?token= only when present
+    [3.2]-B.7  B.7.1  bridge prepends config.apiBaseUrl to relative
+                        download_urls; deploy (empty base) → relative
+                        works as-is
+    [3.2]-C.1  C.1.1  useJobStream(job_id, event_token?) hook in
+                        web/hooks/; opens EventSource on mount; closes
+                        on terminal; cleanup on unmount; native
+                        auto-reconnect
+    [3.2]-C.2  C.2.1  state events → queryClient.invalidateQueries(
+                        {queryKey: ['job', job_id]}); progress events →
+                        direct update (no invalidation)
+    [3.2]-C.3  C.3.1  confirm [1.4]-D.3.1 + [1.4]-D.5.1 — native
+                        EventSource auto-reconnect; client closes on
+                        terminal state event
+  Reason: filters — commercial-ready at foundation; modularity; consistency
+  with [3.1] contract and [0.2]/[0.4] frontend stack; ecosystem-standard;
+  local-first; progressive activation.
+
+Contribution to pipeline
+  Pipeline stage 3 — bridge (Phase 3, second subsection). Index:
+  bridge architecture; request handling; SSE + cache.
+
+Expected output
+  The [3.2] spec — the frontend-side bridge shape: where code lives in
+  core/api/, core/state/, core/models/, web/hooks/; how requests are
+  built (credentials; ApiError; smart retry; Idempotency-Key;
+  X-Request-ID; event_token; download URL resolution); how SSE
+  integrates with TanStack Query (useJobStream; cache invalidation;
+  reconnect + terminal close). Ties to project goals (stable frontend
+  consumption of the contract; clean transport; typed errors; cache
+  correctness) and portfolio value (clean bridge layer; typed;
+  modular; OpenAPI-generated types).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Bridge architecture
+  A.1.1  core/api/ = fetch client + per-domain endpoint functions +
+         ApiError; core/state/ = TanStack Query hooks + Zustand
+         stores; core/models/ = types (incl. API types)
+  A.2.1  native fetch wrapper; zero dependency; TanStack Query is the
+         smart layer
+  A.3.2  OpenAPI codegen — openapi-typescript reading /openapi.json;
+         pnpm run codegen; generated types committed; snake_case JSON
+         preserved
+  A.4.1  per-domain modules — jobs.ts, auth.ts, users.ts, billing.ts,
+         health.ts + shared client.ts + index.ts re-export
+  A.5.1  base URL from config.apiBaseUrl ([0.7]-C.3); dev
+         http://localhost:8001; deploy same-origin (empty base)
+  A.6.1  SSE consumer in web/hooks/ (useJobStream) — core/ has no SSE
+         consumer; honours [0.4]-C.4 layering (core no DOM imports)
+
+Part B — Request handling
+  B.1.1  credentials: 'include' on every fetch — HttpOnly session
+         cookie attached automatically; works in dev (CORS config
+         [3.1]-C.1.1) and deploy (same-origin)
+  B.2.1  typed ApiError class — {error_code, error_message, extras,
+         status}; fetch wrapper throws it on any non-2xx; 422
+         {detail: [...]} normalised to error_code='validation_error'
+         with the Pydantic detail array in extras; 429 extras (limit,
+         active, tier) preserved on .extras
+  B.3.1  smart client retry — 4xx never retried; network errors + 5xx
+         retried 3× exponential backoff; POST /jobs retried only if
+         Idempotency-Key set; engine retry ([1.1]-D.3.1) is a separate
+         downstream layer
+  B.4.1  client-generated crypto.randomUUID() Idempotency-Key per
+         submission; mutation variable; TanStack Query retries reuse
+         it; new submission → new UUID
+  B.5.1  client-generated X-Request-ID per request
+         (crypto.randomUUID()); sent in the header; server echoes +
+         logs; the client knows the ID immediately for support
+  B.6.1  per-job event_token in client state (job model / local
+         store); bridge attaches ?token= to SSE and download URLs only
+         when present; registered users have no token; reload loses it
+         (accepted per [1.4]-C.1.1)
+  B.7.1  bridge prepends config.apiBaseUrl to relative download_urls —
+         resolveDownloadUrl(download_url) returns config.apiBaseUrl +
+         download_url; in deploy config.apiBaseUrl is empty (same-
+         origin) so the relative URL works as-is
+
+Part C — SSE + cache
+  C.1.1  useJobStream(job_id, event_token?) hook in web/hooks/ — opens
+         EventSource on mount; closes on terminal; cleans up on
+         unmount; relies on EventSource native auto-reconnect
+  C.2.1  state events (queued/running/completed/failed/cancelled/
+         timeout) → queryClient.invalidateQueries({queryKey: ['job',
+         job_id]}); progress events → direct update (no invalidation;
+         transient)
+  C.3.1  confirm [1.4]-D.3.1 + [1.4]-D.5.1 — native EventSource
+         auto-reconnect (no custom reconnect logic); client closes
+         EventSource on terminal state event
+
+Constants to be declared (in frontend/core/constants.ts; [0.7])
+  - QUERY_RETRY_MAX = 3 (client-side retry attempts for network + 5xx)
+  - DEFAULT_API_BASE_URL — fallback in config.ts ([0.7]-C.3)
+  - X_REQUEST_ID_HEADER = 'X-Request-ID'
+  - IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key'
+
+Cross-references / amendments triggered
+  - None. All decisions consume earlier settled items. No earlier
+    decision changes; no appendium triggered.
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.3] auth: owns /auth/* bodies and mechanics; session cookie
+    lifecycle; reconciles OAUTH_REDIRECT_URI with [0.7]-C.6
+  - [3.3] re-auth requirement for DELETE /users/me ([3.1]-B.9.1)
+  - [3.4] profile: owns /users/me field set
+  - [3.5] session & state: owns Zustand store shapes; auth state
+  - [3.6] queue: owns POST /jobs enqueue mechanics
+  - [3.7] tier enforcement: 4K gate; playlist cap at FastAPI pre-enqueue
+  - [3.8] ads: decides if a gate endpoint is needed
+  - [3.9] billing: Stripe mechanics; Idempotency-Key pattern ([3.2]-
+    B.4.1) applies here too
+  - [3.10] rate limiting: per-IP + submission rate limits
+  - Phase 4 UI: consumes the bridge; page components; routing;
+    layout; aesthetic system; download flow UI [4.4]
+  - devTracker: core/api/client.ts; per-domain modules; OpenAPI codegen
+    config; useJobStream hook; ApiError class; query client setup
+  - deployTracker: base URL empty at deploy (same-origin); reverse
+    proxy; HTTPS
+  - dollarTracker: billing via the bridge; tier_cap_reached surfaced
+  - OpenAPI codegen tooling (openapi-typescript) — dev dep, installed
+    at devTracker
+
+================================================================================
+END OF designTracker-3.2 WRITEUP
+================================================================================
