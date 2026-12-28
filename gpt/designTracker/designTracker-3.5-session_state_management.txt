@@ -1,0 +1,1085 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.5] SESSION & STATE MANAGEMENT
+================================================================================
+File     : designTracker-3.5-session_state_management.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.5]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The client-side state layer — the taxonomy of server state vs client-only
+  state, the Zustand store organisation, the TanStack Query key structure,
+  the client-side auth state (source of truth + anonymous representation +
+  401 handling + logout reset), the job state (list/detail queries; the
+  event_token home; the progress store), and what persists across a page
+  reload with the hydration sequence on load.
+
+SCOPE
+  Includes: server-state vs client-state split (TanStack Query vs Zustand);
+  Zustand store organisation (per-concern stores; no auth store); query
+  key structure (hierarchical keys; the settled detail key; the state-
+  event invalidation extent); query hook module layout; query client
+  defaults (smart retry; staleTime overrides; refetchOnWindowFocus);
+  auth source of truth (the /users/me query); anonymous representation
+  (derived useAuth hook); 401 mid-session handling (central handler;
+  cache + store cleanup); logout state reset; jobs list queries (active
+  vs history; filter in the key; useInfiniteQuery); job detail query
+  (the settled invalidation key); the event_token home (in-memory
+  Zustand store); the progress store (Zustand; removed on terminal);
+  client-side persistence (none); hydration sequence on page load
+  (parallel fire; SSE per active job after the list resolves).
+  Explicitly excludes: the API contract ([3.1]); the bridge/transport
+  ([3.2]); auth mechanics and server-side session ([3.3]); profile
+  fields ([3.4]); UI components and rendering (Phase 4); routing and
+  route guards (Phase 4 — [4.1]); SSE payload internals ([1.4] settled);
+  cache invalidation triggers ([3.2]-C.2.1 settled); tier enforcement
+  ([3.7]); the frontend auth UI ([4.5]); the download flow UI ([4.4]).
+
+QUESTION
+  What client-side state exists and where does each piece live; what is
+  the client auth state's source of truth and how is "anonymous"
+  represented; how are job queries keyed and structured and where does
+  the per-job event_token and live progress live; and what survives a
+  page reload with what hydration sequence?
+
+SETTLED FORM
+  Part A — TanStack Query = all server state; Zustand = client-only state
+  (event_token map; progress map; ephemeral UI); server state never
+  copied into Zustand. Per-concern stores — useEventTokenStore,
+  useJobProgressStore, useUiStore; no auth store (auth = the /users/me
+  query). Hierarchical keys — ['users','me']; ['jobs','list',{status}];
+  ['job', job_id] (as [3.2]-C.2.1 settled); ['platforms'] (if used);
+  SSE state event invalidates ['job', job_id] + ['jobs'] prefix (extends
+  [3.2]-C.2.1 detail-only call so list views stay fresh). Per-domain
+  hook modules in core/state/ mirroring core/api/ — jobs.ts, user.ts,
+  platforms.ts (optional). Global query defaults: smart retry per
+  [3.2]-B.3.1; staleTime 0; gcTime default; refetchOnWindowFocus true;
+  per-query overrides — ['users','me'] staleTime 5 min; job queries
+  refetchOnWindowFocus false (SSE is the live feed).
+  Part B — the /users/me query is the auth source of truth (useMeQuery);
+  no Zustand auth store. Derived hook useAuth() over useMeQuery →
+  {status: 'loading' | 'anonymous' | 'authenticated', user?}. Central
+  401 handler in the QueryClient error path: invalidate ['users','me']
+  + remove ['jobs'] / ['job'] caches + clear event-token + progress
+  stores; UI reacts to useAuth() flipping; no redirect (route guards
+  Phase 4). Logout success: same targeted reset (invalidate
+  ['users','me'] + remove ['jobs'] / ['job'] caches + clear the stores).
+  Part C — jobs list: one list key ['jobs','list',{status}] with the
+  filter in the key; useActiveJobsQuery (status queued,running;
+  useInfiniteQuery; feeds the SSE re-attach) + useJobsHistoryQuery
+  (status completed,failed,cancelled,timeout; useInfiniteQuery). Job
+  detail query at ['job', job_id] (useJobQuery); SSE state events
+  invalidate it; refetch confirms. event_token in in-memory Zustand
+  useEventTokenStore (job_id → token) — set from the enqueue mutation
+  response; read by useJobStream and the download-URL resolver; cleared
+  on logout; lost on reload (accepted per [1.4]-C.1.1). Progress in
+  Zustand useJobProgressStore (job_id → ProgressPayload) — useJobStream
+  writes on progress events; entry removed on terminal; query cache
+  stays pure server state.
+  Part D — no client persistence — in-memory only; reload → queries
+  refetch (/users/me, active jobs); event_token lost (accepted); no
+  localStorage/sessionStorage. Hydration: parallel natural fire —
+  useMeQuery + useActiveJobsQuery both mount on app start; per-query
+  loading states; once the active list resolves, per-job useJobStream
+  mounts; SSE DB-refetches current state ([1.4]-C.5.1); registered:
+  cookie auth; anonymous: 401 → nothing to re-attach (token lost on
+  reload).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.2]-D.5.1 settled TanStack Query (server state) + Zustand (client
+  state); [3.2]-A.1.1 settled core/state/ = TanStack Query hooks +
+  Zustand stores; [3.2]-C.2.1 settled SSE state events →
+  queryClient.invalidateQueries({queryKey: ['job', job_id]}) and
+  progress → direct update (a local store or query-data update);
+  [3.2]-B.6.1 settled the per-job event_token is stored "on the job
+  model (or a local store)" — deliberately open; [3.2]-B.3.1 settled
+  the smart client retry; [3.2]-C.1.1 settled useJobStream in
+  web/hooks/; [3.2]-C.3.1 settled EventSource auto-reconnect + client
+  close on terminal; [3.1]-B.2.1 settled GET /api/v1/jobs?status= as
+  the list endpoint; [3.1]-B.3.1 settled GET /api/v1/jobs/{job_id} as
+  the detail endpoint; [3.1]-B.7.1 settled GET /api/v1/users/me;
+  [3.3] settled session-cookie auth, logout, logout-all, TTLs;
+  [3.4]-A.3.1 settled the /users/me response shape; [1.4]-D.1.1 settled
+  page load → active jobs → SSE per job; [1.4]-C.1.1 settled SSE auth
+  (cookie / ?token=); [1.3]-B.2.1 settled active = queued + running;
+  [0.1]-C.5.1 + A1 settled multi-user + anonymous. [3.5] settles the
+  client-side state layer that ties these together — where each piece
+  of client state lives, how auth state is sourced, how job state is
+  keyed, and what survives a reload.
+
+OBJECTIVE TIE
+  [0.1]-C.5.1 + A1  multi-user + anonymous → auth source of truth (B.1)
+                     + anonymous representation (B.2) + no-persistence
+                     for the event_token (D.1)
+  [0.1]-C.1.1   minimum-surface UI → loading states via useAuth (B.2);
+                     per-query loading (A.5)
+  [0.1]-A.3.3   core flow "Submit … monitor progress, receive the file"
+                     → job queries (C.1, C.2) + progress store (C.4) +
+                     event_token store (C.3)
+  [0.1]-B.5.1   caps 2/5 → active jobs bound ≤5 SSE streams (C.1)
+  [0.1]-B.3.1   two-tier freemium → tier in the auth state enables the
+                     UI to gate (B.1)
+  [0.1] A3      aspects — see WHERE (aspect note)
+  [0.2]-D.5.1   TanStack Query + Zustand → A.1 (taxonomy)
+  [0.2]-D.6.1   EventSource + cache invalidation → C.2 + C.4
+  [1.3]-B.2.1   active = queued + running → C.1 (active filter)
+  [1.4]-C.1.1   SSE auth (cookie / ?token=) → C.3 (token home) + B.1
+                     (cookie auth via /users/me query)
+  [1.4]-C.5.1   DB refetch on connect → D.2 (SSE per active job after
+                     list resolves)
+  [1.4]-D.1.1   page load → active jobs → SSE per job → D.2 (hydration)
+  [1.4]-D.4.1   progress coalescing at 1/s → C.4 (store payload shape)
+  [1.4]-D.5.1   server closes on terminal; client closes EventSource →
+                     C.4 (progress entry removed on terminal)
+  [3.1]-A.5.1   cursor pagination → C.1 (useInfiniteQuery)
+  [3.1]-B.2.1   GET /api/v1/jobs?status= → C.1 (filter in the key)
+  [3.1]-B.3.1   GET /api/v1/jobs/{job_id} → C.2 (detail query)
+  [3.1]-B.7.1   GET /api/v1/users/me → B.1 (auth source of truth)
+  [3.1]-B.11.1  GET /api/v1/platforms (optional) → A.3 (platforms key)
+  [3.2]-A.1.1   core/state/ = query hooks + Zustand stores → A.2 + A.4
+  [3.2]-A.4.1   per-domain modules in core/api/ → A.4 (mirror in state/)
+  [3.2]-B.3.1   smart retry → A.5 (global default)
+  [3.2]-B.6.1   event_token "job model (or a local store)" → C.3
+                     (resolves to a local store)
+  [3.2]-C.1.1   useJobStream → C.3 + C.4 (reads token; writes progress)
+  [3.2]-C.2.1   invalidation {queryKey: ['job', job_id]} → A.3 + C.2
+                     (extended to ['jobs'] prefix)
+  [3.3] auth    cookie auth; logout; logout-all; TTLs → B.3 + B.4
+  [3.4]-A.3.1   /users/me shape → B.1 + B.2 (user object in the cache)
+
+IF UNDECIDED
+  Server state would be duplicated into Zustand or vice versa — drift
+  between the two copies. Query keys would be ad-hoc per component —
+  invalidation would target the wrong keys. The event_token would have
+  no settled home (job model in the cache vs a store) — the SSE stream
+  could lose the token on the first invalidation/refetch. The progress
+  updates would land on the query cache and get wiped by every state-
+  event refetch (flicker). The anonymous representation would be a
+  scattered pattern. 401 mid-session would either be handled per-
+  component (inconsistent) or cause a redirect that breaks Phase 4's
+  routing plan. What persists across a reload would be picked per-
+  component. The hydration sequence would be a guessing game.
+
+FILTERS
+  F1  commercial-ready at foundation — clean taxonomy; single source per
+      datum; central 401; targeted logout reset
+  F2  modularity ([0.1] A3) — core/state/ is a module; per-concern
+      stores; per-domain hooks mirroring core/api/
+  F3  consistency with [3.2]-A.1.1 (core/state/ = hooks + stores),
+      [3.2]-C.2.1 (the settled invalidation call), [3.2]-B.6.1
+      (event_token "job model or local store" — now resolved),
+      [3.2]-B.3.1 (smart retry)
+  F4  single source of truth — no server-state duplication; no
+      transient-progress pollution of the query cache
+  F5  local-first — no cloud-backed state; no persistence surface
+      beyond memory
+  F6  reproducibility — deterministic store shapes; structured query
+      keys
+  F7  progressive activation — new domain = new hook module or store;
+      stores additive; the session-list-view deferral ([3.4]-C.1.1)
+      means no session-state machinery now
+  F8  VoiceBuddy comparison — [3.5] is all-NEW; VoiceBuddy [3.5] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [3.5] is the client-side state
+layer. It sits above the bridge ([3.2]) and the auth/profile layers
+([3.3] / [3.4]); below the UI (Phase 4). Every decision is anchored on
+[0.2]-D.5.1 (TanStack Query + Zustand); [3.2] settled (core/state/ =
+hooks + stores; the invalidation call; the event_token "job model or
+local store"; useJobStream; the retry policy); [3.1] settled (paths;
+keys; pagination; auth source /users/me; detail endpoint; platforms
+optional); [3.3] settled (cookie auth; logout; TTLs); [3.4] settled
+(/users/me shape); [1.4] settled (SSE auth; page-load re-attach;
+progress coalescing; terminal close; DB refetch on connect). VoiceBuddy
+[3.5] was different content — [3.5] is all-NEW; no inheritance. Each
+part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — STATE TAXONOMY & STORE LAYOUT
+--------------------------------------------------------------------------------
+
+1. [3.5]-A.1 — Server state vs client state split
+
+  Teaching: [0.2]-D.5.1 settled TanStack Query (server state) + Zustand
+  (client state); [3.2]-A.1.1 settled core/state/ = TanStack Query
+  hooks + Zustand stores. The division needs confirming: server data
+  (fetched from the API — /users/me, jobs list, job detail) lives in
+  the TanStack Query cache; client-only data (event tokens, live
+  progress, ephemeral UI) lives in Zustand. Mirroring server data into
+  Zustand creates a second copy that can drift.
+
+  Options:
+    A.1.1  TanStack Query = all server state (/users/me, jobs list,
+           job detail, platforms if exposed); Zustand = client-only
+           state (event_token map, progress map, ephemeral UI); server
+           state never copied into Zustand. Single source per datum;
+           no drift; matches [0.2]-D.5.1 + [3.2]-A.1.1.
+    A.1.2  Server state mirrored into Zustand (query fetches → store).
+           Two copies; sync code; drift risk.
+    A.1.3  TanStack Query only; no Zustand at all. Progress/event_token
+           must live in the query cache; [3.2]-B.6.1's "local store"
+           option unused; purity loss.
+
+  Recommendation: A.1.1 — server state stays in the query cache;
+  Zustand holds only client-only data; one source per datum.
+  SETTLED: A.1.1.
+
+2. [3.5]-A.2 — Zustand store organisation
+
+  Teaching: [3.2]-A.1.1 settled core/state/ holds both the TanStack
+  Query hooks and the Zustand stores. The client-only state settled or
+  implied so far: the per-job event_token ([3.2]-B.6.1 — "job model or
+  a local store"), the live progress (the "direct update" destination
+  of [3.2]-C.2.1 — "a local store or query-data update"), and ephemeral
+  UI state. Per-concern stores vs one store with slices vs no stores.
+
+  Options:
+    A.2.1  Per-concern stores — useEventTokenStore (job_id → token),
+           useJobProgressStore (job_id → ProgressPayload), useUiStore
+           (ephemeral UI: toasts etc.); one file each in core/state/;
+           no auth store (auth = the /users/me query — Part B). Modular
+           ([0.1] A3); clear ownership per concern; new client-only
+           concern = new store.
+    A.2.2  Single app store with slices. One file; slices within;
+           weaker module boundary.
+    A.2.3  No Zustand stores — event_token on the job model in the
+           cache; progress via setQueryData. All in the query cache;
+           conflates server state with client-only data.
+
+  Recommendation: A.2.1 — per-concern stores; no auth store (auth is
+  the /users/me query, Part B).
+  SETTLED: A.2.1.
+
+3. [3.5]-A.3 — Query key structure
+
+  Teaching: [3.2]-C.2.1 settled the invalidation call
+  queryClient.invalidateQueries({queryKey: ['job', job_id]}) — the
+  job detail key is ['job', job_id]. The list query ([3.1]-B.2.1 —
+  GET /api/v1/jobs with ?status=, cursor), the profile query
+  ([3.1]-B.7.1 — /users/me), and the optional platforms query ([3.1]-
+  B.11.1) need keys. Hierarchical prefixes make invalidation natural;
+  the detail key stays as settled.
+
+  Options:
+    A.3.1  Hierarchical keys — ['users', 'me']; ['jobs', 'list',
+           {status}] (filter in the key); ['job', job_id] (detail — as
+           [3.2]-C.2.1 settled); ['platforms'] (if used). SSE state
+           event invalidates ['job', job_id] + ['jobs'] prefix (detail
+           + lists — extends [3.2]-C.2.1's detail-only call so list
+           views stay fresh). Prefix invalidation natural; matches
+           settled ['job', job_id]; filter in the key separates active
+           vs history.
+    A.3.2  Flat keys — 'jobs-list', 'job-detail-<id>'. Simple strings;
+           no prefix matching; manual invalidation per key.
+    A.3.3  One root 'data' key. Coarse; whole-cache invalidation only.
+
+  Recommendation: A.3.1 — hierarchical; ['job', job_id] exactly as
+  [3.2]-C.2.1; state event invalidates detail + ['jobs'] prefix.
+  SETTLED: A.3.1.
+  NOTE — extension of [3.2]-C.2.1: the SSE state event now invalidates
+  TWO prefixes (['job', job_id] detail + ['jobs'] list prefix) — so
+  the list views (active + history) refresh too, not just the detail.
+  [3.2]-C.2.1's wording ("invalidate the job query") is interpreted as
+  the detail query; [3.5]-A.3.1 extends to the list queries. Recorded
+  here; an appendium to [3.2]-C.2.1 is not required — the extension is
+  additive at the caller's discretion (invalidation is a client choice
+  at the call site, not a change to the settle).
+
+4. [3.5]-A.4 — Query hook modules
+
+  Teaching: [3.2]-A.1.1 settled core/state/ = TanStack Query hooks +
+  Zustand stores; [3.2]-A.4.1 settled per-domain modules in core/api/
+  (jobs.ts, auth.ts, users.ts, billing.ts, health.ts). The query hooks
+  need a layout mirroring that: per-domain hook modules vs one
+  queries.ts vs co-location with the api modules.
+
+  Options:
+    A.4.1  Per-domain hook modules in core/state/ — jobs.ts (useActive
+           JobsQuery, useJobsHistoryQuery, useJobQuery, useCreateJob
+           Mutation, useCancelJobMutation), user.ts (useMeQuery),
+           platforms.ts (optional) — mirroring the core/api/ per-domain
+           layout. Parallel structure to api/; one file per domain.
+    A.4.2  Single queries.ts. One file; grows unbounded.
+    A.4.3  Hooks co-located in the core/api/ modules. api/ becomes
+           fetch + hooks mixed; [3.2]-A.1.1 settled state/ = hooks.
+
+  Recommendation: A.4.1 — per-domain hook modules in core/state/
+  mirroring core/api/.
+  SETTLED: A.4.1.
+
+5. [3.5]-A.5 — Query client defaults
+
+  Teaching: [3.2]-B.3.1 settled the smart retry policy (4xx never;
+  network + 5xx 3×; POST /jobs only with Idempotency-Key). TanStack
+  Query's other defaults need a stance: staleTime (0 by default —
+  refetch on mount/focus), gcTime (5 min default), refetchOnWindow
+  Focus (true by default). For job queries SSE is the live feed
+  ([1.4]) — focus-refetch is redundant noise; for /users/me a short
+  staleTime avoids refetch thrash across components.
+
+  Options:
+    A.5.1  Global defaults: retry = smart per [3.2]-B.3.1; staleTime
+           0; gcTime default; refetchOnWindowFocus true; per-query
+           overrides — ['users','me'] staleTime 5 min; job queries
+           refetchOnWindowFocus false (SSE is the live feed; state
+           events invalidate per [3.2]-C.2.1). Sensible defaults; no
+           focus-refetch noise on jobs; profile not refetched
+           constantly.
+    A.5.2  TanStack defaults verbatim (staleTime 0 everywhere; focus
+           refetch everywhere). Job queries refetch on every tab focus
+           — redundant with SSE.
+    A.5.3  Long staleTimes everywhere (e.g. 10 min). Stale screens;
+           job states lag behind SSE invalidation.
+
+  Recommendation: A.5.1 — smart retry + targeted overrides; SSE-driven
+  job updates; profile staleTime 5 min.
+  SETTLED: A.5.1.
+
+--------------------------------------------------------------------------------
+PART B — AUTH STATE (CLIENT-SIDE)
+--------------------------------------------------------------------------------
+
+6. [3.5]-B.1 — Auth source of truth on the client
+
+  Teaching: [3.1]-B.7.1 settled GET /api/v1/users/me; [3.4]-A.3.1
+  settled its response shape (identity + tier + preferences + derived
+  + timestamps). [3.3] settled session-cookie auth; the bridge sends
+  credentials: 'include' ([3.2]-B.1.1). The client-side auth state
+  must come from somewhere: the /users/me query (server state, cached)
+  vs a Zustand auth store vs both.
+
+  Options:
+    B.1.1  The /users/me query is the client auth source of truth —
+           useMeQuery; no Zustand auth store; 200 → registered (profile
+           data); 401 → anonymous. Single source; server state in the
+           query cache (A.1.1); no duplication.
+    B.1.2  Zustand auth store holds the user; the query syncs into it.
+           Second copy; sync code; drift risk.
+    B.1.3  Both (query + store). Same duplication problem.
+
+  Recommendation: B.1.1 — /users/me query is the source; no auth store;
+  matches A.1.1.
+  SETTLED: B.1.1.
+
+7. [3.5]-B.2 — Anonymous representation
+
+  Teaching: anonymous users ([0.1] A1) have no account — GET /users/me
+  returns 401. Components need a clear signal: loading (query pending),
+  anonymous (401), authenticated (200 + profile). A derived hook over
+  the query vs a separate flag vs components checking raw query state.
+
+  Options:
+    B.2.1  Derived hook useAuth() — reads useMeQuery: {status:
+           'loading' | 'anonymous' | 'authenticated', user?}; 401 →
+           anonymous; 200 → authenticated + user. One derived interface;
+           components never branch on raw query state; loading handled.
+    B.2.2  Separate Zustand flag (isLoggedIn). Duplicate state; sync
+           code.
+    B.2.3  Components check useMeQuery state directly. No shared
+           vocabulary; repeated logic.
+
+  Recommendation: B.2.1 — useAuth() derived hook over the query; three
+  states; no duplication.
+  SETTLED: B.2.1.
+
+8. [3.5]-B.3 — 401 mid-session handling
+
+  Teaching: a session can expire ([3.3]-D.4.1 TTLs) or be invalidated
+  elsewhere ([3.3]-D.6.1 — password change invalidates all; logout-
+  all). The next request returns 401. The client must react: clear
+  stale caches, flip to anonymous. Central handling in the QueryClient
+  error path vs per-component handling vs immediate redirect (routing
+  is Phase 4).
+
+  Options:
+    B.3.1  Central handler in the QueryClient error path: ApiError.
+           status === 401 → invalidate ['users','me'] (refetch → 401 →
+           anonymous) + remove auth-scoped caches (['jobs'], ['job']
+           prefix) + clear event-token + progress stores; UI reacts to
+           useAuth() flipping; no redirect (route guards Phase 4
+           [4.1]). One place; stale data cleared; single source (B.1.1).
+    B.3.2  Redirect to login immediately. Routing is Phase 4; over-
+           eager at self-consumption.
+    B.3.3  Per-component handling. Repeated logic; inconsistency.
+
+  Recommendation: B.3.1 — central 401 handler; cache + store cleanup;
+  state flips via the query.
+  SETTLED: B.3.1.
+
+9. [3.5]-B.4 — Logout state reset
+
+  Teaching: [3.3]-D.6.1 settled logout (current session) and logout-
+  all endpoints; [3.1]-B.6.1 settled the auth paths. After a
+  successful logout the client holds: the /users/me cache (stale —
+  user is now anonymous), jobs caches, the event-token store, the
+  progress store. The reset: clear everything auth-scoped; the
+  alternatives (invalidate only me; full reload) are coarser.
+
+  Options:
+    B.4.1  On logout success: invalidate ['users','me'] (→ 401 →
+           anonymous) + remove ['jobs'] / ['job'] caches (prefix) +
+           clear the event-token + progress stores; navigation is
+           Phase 4. No other user's data left in memory (shared-device
+           privacy); single reset path; matches B.3.1's 401 reset.
+    B.4.2  Invalidate ['users','me'] only. Jobs caches persist; stale
+           data leak on next login.
+    B.4.3  Full page reload. Works; loses SPA benefits; brutal.
+
+  Recommendation: B.4.1 — targeted reset; caches + stores cleared;
+  same pattern as B.3.1.
+  SETTLED: B.4.1.
+
+--------------------------------------------------------------------------------
+PART C — JOB STATE
+--------------------------------------------------------------------------------
+
+10. [3.5]-C.1 — Jobs list queries (active vs history)
+
+  Teaching: [3.1]-B.2.1 settled GET /api/v1/jobs — filters ?status=,
+  cursor pagination, {items, next_cursor}; [3.1]-A.5.1 settled cursor
+  pagination for job lists; [1.4]-D.1.1 settled page load → fetch
+  active jobs (status=queued,running) → SSE per job. History
+  (completed/failed/cancelled/timeout) is the same endpoint with a
+  different status filter. Cursor pagination → useInfiniteQuery.
+
+  Options:
+    C.1.1  One list key ['jobs','list',{status}] with the filter in
+           the key — two hooks: useActiveJobsQuery (status queued,
+           running; useInfiniteQuery; feeds the SSE re-attach) and
+           useJobsHistoryQuery (status completed,failed,cancelled,
+           timeout; useInfiniteQuery; history view). One endpoint per
+           [3.1]-B.2.1; keys distinct by filter; ['jobs'] prefix
+           invalidation covers both.
+    C.1.2  Single unfiltered list; client-side filtering. Fetches
+           everything; misses cursor pagination semantics.
+    C.1.3  Separate keys/roots per view. More keys; prefix
+           invalidation less clean.
+
+  Recommendation: C.1.1 — filtered list keys; two hooks; infinite
+  queries.
+  SETTLED: C.1.1.
+
+11. [3.5]-C.2 — Job detail query
+
+  Teaching: [3.1]-B.3.1 settled GET /api/v1/jobs/{job_id} — detail
+  projection; [3.2]-C.2.1 settled the invalidation key ['job', job_id]
+  on SSE state events. The detail query is the cache entry the SSE
+  invalidation refreshes; a page reload on a detail page needs it.
+  Detail query at ['job', job_id] vs derived from the list vs no
+  detail.
+
+  Options:
+    C.2.1  useJobQuery(job_id) at ['job', job_id] — fetched on detail
+           view mount; SSE state events invalidate it ([3.2]-C.2.1);
+           refetch confirms server truth. Matches the settled
+           invalidation key exactly; reload-safe detail view.
+    C.2.2  No detail query — derive from the list cache. Detail page
+           needs the list loaded; refresh on detail requires list
+           reload.
+    C.2.3  Detail fetched by useJobStream only (SSE). No cache entry to
+           invalidate; contradicts [3.2]-C.2.1.
+
+  Recommendation: C.2.1 — detail query at ['job', job_id]; the SSE
+  invalidation refreshes it.
+  SETTLED: C.2.1.
+
+12. [3.5]-C.3 — event_token home
+
+  Teaching: [3.2]-B.6.1 settled the per-job event_token is stored "on
+  the job model (or a local store)" — deliberately open. [1.4]-C.1.1
+  settled the token is a per-job capability for anonymous SSE/download;
+  reload loses it (accepted). The token is NOT server state (never
+  refetched; returned once at enqueue — [3.1]-B.1.1). A Zustand store
+  vs the query cache vs sessionStorage.
+
+  Options:
+    C.3.1  In-memory Zustand store useEventTokenStore (job_id →
+           token); set from the enqueue mutation response; read by
+           useJobStream and the download-URL resolver; cleared on
+           logout (B.4.1); lost on reload (accepted per [1.4]-C.1.1).
+           Not server state → not in the query cache; survives in-SPA
+           navigation; reload loss as settled.
+    C.3.2  On the job detail in the query cache (setQueryData after
+           enqueue). Cache entry vanishes on invalidation/refetch
+           (server never returns it) — token lost mid-session.
+    C.3.3  sessionStorage — survives reload. Contradicts [3.2]-B.6.1's
+           accepted reload loss; adds a persistence surface.
+
+  Recommendation: C.3.1 — dedicated in-memory store; single home;
+  matches A.2.1.
+  SETTLED: C.3.1.
+  NOTE — this resolves [3.2]-B.6.1's open "job model or a local store"
+  to the local store (Zustand useEventTokenStore). The job-model option
+  is rejected (C.3.2 — server never returns the token after enqueue;
+  invalidation would wipe it).
+
+13. [3.5]-C.4 — Progress store
+
+  Teaching: [3.2]-C.2.1 settled progress events → "direct update (a
+  local store or query-data update — no invalidation, transient)".
+  [3.2]-C.1.1 settled useJobStream in web/hooks/. The progress payload
+  shape is settled ([1.4]-A.3.1: percent, speed, eta_seconds,
+  downloaded_bytes, total_bytes; 1/s coalesced per [1.4]-D.4.1). The
+  question: where the direct update lands.
+
+  Options:
+    C.4.1  Zustand useJobProgressStore (job_id → ProgressPayload);
+           useJobStream writes on progress events; entry removed on
+           terminal event; UI reads; query cache stays pure server
+           state. Clean separation (A.1.1); refetch/invalidation can't
+           wipe progress mid-flight; removed on terminal.
+    C.4.2  setQueryData on ['job', job_id] merging progress fields.
+           Conflates transient progress with server truth; state-event
+           invalidation refetch wipes progress (flicker).
+    C.4.3  Component-local state inside useJobStream. One consumer
+           only; progress lost when the component unmounts (e.g.
+           navigation).
+
+  Recommendation: C.4.1 — progress in its own store; removed on
+  terminal; matches A.2.1's per-concern stores.
+  SETTLED: C.4.1.
+
+--------------------------------------------------------------------------------
+PART D — PERSISTENCE & HYDRATION
+--------------------------------------------------------------------------------
+
+14. [3.5]-D.1 — Client-side persistence
+
+  Teaching: what survives a page reload? TanStack Query's cache is
+  in-memory by default; Zustand stores are in-memory. [1.4]-C.1.1 /
+  [3.2]-B.6.1 accepted the anonymous event_token loss on reload.
+  Persistence options: none (everything refetches), sessionStorage for
+  the token, or persisting the query cache (persistQueryClient in
+  localStorage).
+
+  Options:
+    D.1.1  No persistence — in-memory only; reload → queries refetch
+           (/users/me, active jobs); event_token lost (accepted); no
+           localStorage/sessionStorage. Simplest; no privacy surface
+           (shared-device); reload behaviour settled ([1.4]-D.1.1
+           DB-refetch on connect).
+    D.1.2  Persist event_token in sessionStorage. Anonymous users
+           survive reload; contradicts the accepted loss; token in
+           storage = broader exposure.
+    D.1.3  Persist the query cache (persistQueryClient). Faster
+           perceived load; stale state risk; extra dep; privacy
+           surface.
+
+  Recommendation: D.1.1 — no persistence; refetch on reload; token loss
+  as settled.
+  SETTLED: D.1.1.
+
+15. [3.5]-D.2 — Hydration sequence on page load
+
+  Teaching: on app mount the client needs the auth state (/users/me
+  query — B.1.1) and the active jobs (useActiveJobsQuery — C.1.1) →
+  then SSE per active job (useJobStream — [3.2]-C.1.1; [1.4]-D.1.1).
+  The sequence: parallel fire vs sequential vs blocking.
+
+  Options:
+    D.2.1  Parallel natural fire — useMeQuery and useActiveJobsQuery
+           both mount on app start; each component handles its own
+           loading state; once the active list resolves, per-job
+           useJobStream mounts (EventSource per active job — [1.4]-
+           D.1.1); the SSE connect DB-refetches current state ([1.4]-
+           C.5.1); registered: cookie auth; anonymous: no list (401)
+           → nothing to re-attach (token lost on reload — D.1.1).
+           Fastest; no global blocking; per-query loading states.
+    D.2.2  Sequential — me first, then jobs. One extra round-trip;
+           no benefit.
+    D.2.3  Global blocking loader until both resolve. Slower perceived
+           start; hides partial-failure handling.
+
+  Recommendation: D.2.1 — parallel fire; per-query loading; SSE per
+  active job after the list resolves.
+  SETTLED: D.2.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.5] is ALL-NEW for 1vid1ad — VoiceBuddy [3.5] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (15 settled decision points):
+  A.1–A.5   state taxonomy & store layout (server vs client split;
+            Zustand organisation; query keys; hook modules; query
+            client defaults)
+  B.1–B.4   auth state (source of truth; anonymous representation;
+            401 mid-session; logout reset)
+  C.1–C.4   job state (list queries; detail query; event_token home;
+            progress store)
+  D.1–D.2   persistence & hydration (no persistence; parallel fire
+            hydration)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.5]): [0.2]-D.5.1 (TanStack Query + Zustand); [3.2]-A.1.1
+(core/state/ = hooks + stores); [3.2]-A.4.1 (per-domain modules in
+core/api/); [3.2]-B.3.1 (smart retry); [3.2]-B.6.1 (event_token "job
+model or local store" — resolved here); [3.2]-C.1.1 (useJobStream);
+[3.2]-C.2.1 (invalidation call ['job', job_id] — extended here);
+[3.2]-C.3.1 (EventSource auto-reconnect + client close on terminal);
+[3.1]-A.5.1 (cursor pagination); [3.1]-B.2.1 (GET /api/v1/jobs?status=);
+[3.1]-B.3.1 (GET /api/v1/jobs/{job_id}); [3.1]-B.7.1 (GET
+/api/v1/users/me); [3.1]-B.11.1 (GET /api/v1/platforms optional);
+[3.3] (cookie auth; logout; logout-all; TTLs); [3.4]-A.3.1
+(/users/me shape); [1.3]-B.2.1 (active = queued + running); [1.4]-
+C.1.1 (SSE auth); [1.4]-C.5.1 (DB refetch on connect); [1.4]-D.1.1
+(page load → active jobs → SSE); [1.4]-D.4.1 (progress coalescing
+1/s); [1.4]-D.5.1 (terminal close); [0.1]-C.5.1 + A1 (multi-user +
+anonymous); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.5] is all-NEW.
+  VoiceBuddy [3.5] was different content. 1vid1ad [3.5] is session &
+  state management. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.2], [1.3], [1.4], [3.1], [3.2], [3.3], [3.4]).
+
+Note 2 — [3.2]-B.6.1's event_token home resolved.
+  [3.2]-B.6.1 said the per-job event_token is stored "on the job model
+  (or a local store)". [3.5]-C.3.1 resolves to the local store —
+  Zustand useEventTokenStore. The job-model option is rejected (the
+  server never returns the token after enqueue; invalidation/refetch
+  would wipe it — C.3.2). No appendium to [3.2]-B.6.1 required — the
+  "or" was an open choice; [3.5]-C.3.1 is the pick.
+
+Note 3 — [3.2]-C.2.1 invalidation extent extended.
+  [3.2]-C.2.1 said "invalidate the job query" on state events — the
+  detail query ['job', job_id]. [3.5]-A.3.1 extends the invalidation
+  to also include the ['jobs'] list prefix, so the list views (active
+  + history) refresh on state changes too. This is a client-side
+  call-site choice (invalidation is per-caller in TanStack Query); no
+  change to the [3.2]-C.2.1 settle wording — the extension is additive
+  here.
+
+Note 4 — Server state vs client state split.
+  A.1.1 — TanStack Query holds all server state; Zustand holds only
+  client-only state. Server state is never copied into Zustand. This
+  prevents drift between two copies and matches [0.2]-D.5.1.
+
+Note 5 — No auth store.
+  B.1.1 — the /users/me query is the client auth source of truth;
+  there is NO Zustand auth store. The useAuth() derived hook (B.2.1)
+  provides the three-state interface (loading / anonymous /
+  authenticated) over useMeQuery. This avoids the duplication that
+  B.1.2 / B.1.3 would introduce.
+
+Note 6 — 401 mid-session central handler.
+  B.3.1 — a central 401 handler in the QueryClient error path handles
+  session expiry / invalidation. Actions: invalidate ['users','me'] (→
+  refetch → 401 → anonymous) + remove ['jobs'] / ['job'] caches (prefix)
+  + clear event-token + progress stores. No redirect at [3.5] —
+  routing and route guards are Phase 4 [4.1]. The UI reacts to the
+  useAuth() status flipping to 'anonymous'.
+
+Note 7 — Logout reset matches 401 reset.
+  B.4.1 — on logout success, the same targeted reset as B.3.1 fires:
+  invalidate ['users','me'] + remove ['jobs'] / ['job'] caches +
+  clear event-token + progress stores. Navigation is Phase 4. This
+  prevents another user's data leaking in memory on a shared device.
+
+Note 8 — Filter in the list key.
+  C.1.1 — the jobs list key is ['jobs','list',{status}]. Active
+  (queued,running) and history (completed,failed,cancelled,timeout)
+  are the same endpoint with different filters, each its own key. The
+  ['jobs'] prefix invalidation (A.3.1) covers both. useInfiniteQuery
+  handles cursor pagination per [3.1]-A.5.1.
+
+Note 9 — Detail key matches settled.
+  C.2.1 — the job detail query is at ['job', job_id], exactly as
+  [3.2]-C.2.1 settled. The SSE invalidation refreshes it. useJobQuery
+  (in the jobs.ts hook module, A.4.1) wraps it.
+
+Note 10 — Progress store pure client state.
+  C.4.1 — progress lives in useJobProgressStore (Zustand), not in the
+  query cache. Reason: state-event invalidation refetches the job
+  detail from the server (which does not include live progress) —
+  progress in the query cache would be wiped on every state event
+  (flicker). useJobStream writes progress events to the store;
+  terminal events remove the entry.
+
+Note 11 — No persistence.
+  D.1.1 — no localStorage / sessionStorage; the event_token loss on
+  reload is accepted (per [1.4]-C.1.1). Everything refetches on reload
+  (/users/me, active jobs). The SSE DB-refetch on connect ([1.4]-
+  C.5.1) covers missed state transitions during the reload gap.
+
+Note 12 — Hydration parallel fire.
+  D.2.1 — useMeQuery and useActiveJobsQuery both mount on app start
+  (parallel); per-query loading states; once the active list resolves,
+  per-job useJobStream mounts. Registered users: cookie auth works
+  after reload; active jobs re-attach. Anonymous users: 401 on
+  /users/me → nothing to re-attach (event_token lost on reload).
+
+Note 13 — No new appendiums triggered by [3.5] at the decision level.
+  [3.5] consumes [3.2] / [3.1] / [3.3] / [3.4] settled; no earlier
+  decision changes. Two resolutions noted: (a) [3.2]-B.6.1's
+  event_token "job model or local store" resolved to local store
+  (C.3.1); (b) [3.2]-C.2.1's invalidation extent extended to include
+  the ['jobs'] list prefix (A.3.1). Both are additive at the call
+  site, no appendium to [3.2] required (the "or" was open; the
+  extension is a per-caller choice).
+
+Note 14 — Aspects honoured.
+  Modularity — core/state/ is a module; per-concern stores; per-domain
+  hook modules mirroring core/api/.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — tier in the auth state (B.1.1 via the
+  /users/me query) → the UI gates on it; a new tier or preference is
+  a field change, not new state machinery.
+  Portability — no absolute paths; no persistence to portable media.
+  Local-first — no external state sync; no cloud-backed state.
+  Reproducibility — store shapes are deterministic; query keys are
+  structured (hierarchical).
+  Progressive activation — new domain = new query module or store;
+  stores additive; session-list-view deferral ([3.4]-C.1.1) means no
+  session-state machinery now.
+
+Note 15 — Query client defaults detail.
+  A.5.1 — global defaults: retry = smart per [3.2]-B.3.1 (4xx never;
+  network + 5xx 3×; POST /jobs only with Idempotency-Key); staleTime 0;
+  gcTime default (5 min); refetchOnWindowFocus true. Per-query
+  overrides: ['users','me'] staleTime 5 min (avoid refetch thrash across
+  components); job queries refetchOnWindowFocus false (SSE is the live
+  feed; state-event invalidation per [3.2]-C.2.1 handles freshness).
+
+Note 16 — Pending appendiums from earlier subsections are NOT touched
+by [3.5].
+  [3.3] triggered four pending appendiums ([0.7] OAuth callback
+  retirement; [1.1] cookies storage; [1.1] Turnstile scope; [3.1]
+  re-auth mechanism). [3.5] adds none. The [3.5] decisions stand
+  independently of those pending amendments.
+
+Note 17 — [1.1] appendium A8 (audio-only metadata + thumbnail
+embedding) was applied at [3.5] entry — unrelated to [3.5] state
+decisions; noted for sequence only.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — state. The client-side
+  state layer sits above the bridge ([3.2]) and the auth/profile
+  layers ([3.3] / [3.4]); below the UI (Phase 4). It ties the API
+  queries, the SSE hooks, the auth state, and the job state into one
+  settled client-side architecture.
+
+POSITION
+  Phase 3, fifth subsection. Follows [3.1] (service contract), [3.2]
+  (bridge), [3.3] (auth), [3.4] (profile). Precedes [3.6] (queue),
+  [3.7] (tier enforcement), [3.8] (ads), [3.9] (billing), [3.10]
+  (rate limiting). Phase 4 UI consumes the state layer.
+
+PREDECESSOR
+  [0.2]-D.5.1 (TanStack Query + Zustand); [3.2] settled (core/state/
+  layout; per-domain api/ modules; smart retry; event_token home open;
+  useJobStream; invalidation call; EventSource auto-reconnect; client
+  close on terminal); [3.1] settled (paths; keys; cursor pagination;
+  auth source /users/me; detail endpoint; platforms optional); [3.3]
+  settled (cookie auth; logout; logout-all; TTLs); [3.4] settled
+  (/users/me shape); [1.3]-B.2.1 (active = queued + running); [1.4]
+  settled (SSE auth; DB refetch on connect; page load → active jobs →
+  SSE; progress coalescing 1/s; terminal close); [0.1]-C.5.1 + A1
+  (multi-user + anonymous).
+
+SUCCESSOR
+  [3.6] queue (POST /jobs enqueue mechanics — the create mutation
+  writes to the event-token store on 201 response); [3.7] tier
+  enforcement (4K gate; playlist cap pre-enqueue — UI reads tier from
+  useAuth); [3.8] ads (ad-serving mechanics); [3.9] billing (Stripe
+  mechanics; tier change → invalidate ['users','me']); [3.10] rate
+  limiting; Phase 4 [4.1] routing (route guards read useAuth); [4.4]
+  download flow UI (reads useJobQuery + progress store; opens useJob
+  Stream); [4.5] profile UI (reads useMeQuery; mutation writes); [4.6]
+  billing UI (billing mutation → invalidate ['users','me']); devTracker
+  (core/state/ files — query hooks per domain; the Zustand stores; the
+  QueryClient configuration; the 401 handler); deployTracker (no
+  change); dollarTracker (tier-change invalidates ['users','me']).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.2]-D.5.1; [3.2] settled (state/ layout; hooks
+                       + stores; invalidation call; event_token home
+                       open; useJobStream); [3.1] settled (paths; keys;
+                       pagination; auth source; detail endpoint;
+                       platforms optional); [3.3] (cookie auth; logout;
+                       TTLs); [3.4] (/users/me shape); [1.4] settled
+                       (SSE auth; DB refetch on connect; page-load
+                       re-attach; progress coalescing; terminal
+                       close); [1.3]-B.2.1 (active = queued + running);
+                       [0.1]-C.5.1 + A1 (multi-user + anonymous);
+                       engineer direction (confirm all recommendations).
+Processing           : settle the server-state vs client-state split;
+                       the Zustand store organisation; the query key
+                       structure; the query hook module layout; the
+                       query client defaults; the auth source of truth;
+                       the anonymous representation; the 401 mid-
+                       session handling; the logout state reset; the
+                       jobs list queries; the job detail query; the
+                       event_token home; the progress store; the client
+                       persistence stance; the hydration sequence.
+Output               : the [3.5] spec — the client-side state layer:
+                       taxonomy; store layout; auth state; job state;
+                       persistence & hydration.
+Software / libraries : TanStack Query (server state; cache; invalidate
+                       Queries); Zustand (client state stores);
+                       EventSource (via useJobStream from [3.2]-C.1.1);
+                       FastAPI ApiError ([3.2]-B.2.1) for the 401
+                       handler.
+Pipeline position    : pipeline stage 3 — state (Phase 3, fifth
+                       subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [0.2]-D.5.1 settled TanStack Query + Zustand; [3.2] settled the
+  bridge (core/state/ = hooks + stores; the invalidation call; the
+  event_token home open; useJobStream); [3.1] settled the API
+  contract; [3.3] settled auth (cookie; logout; TTLs); [3.4] settled
+  the profile shape; [1.4] settled the SSE flow. [3.5] is the client-
+  side state layer that ties these together — where each piece of
+  client state lives, how auth state is sourced, how job state is
+  keyed, and what survives a reload.
+
+Suggestions (if any)
+  Part A — state taxonomy: server state in TanStack Query, client state
+    in Zustand, never duplicated (A.1.1); per-concern stores; no auth
+    store (A.2.1); hierarchical keys + extended invalidation (A.3.1);
+    per-domain hook modules (A.4.1); smart retry + targeted overrides
+    (A.5.1).
+  Part B — auth state: /users/me query is the source (B.1.1); useAuth()
+    derived hook (B.2.1); central 401 handler (B.3.1); targeted logout
+    reset (B.4.1).
+  Part C — job state: filtered list keys + useInfiniteQuery (C.1.1);
+    detail query at ['job', job_id] (C.2.1); event_token in Zustand
+    (C.3.1); progress in Zustand (C.4.1).
+  Part D — persistence & hydration: no persistence (D.1.1); parallel
+    fire hydration (D.2.1).
+
+Recommendation
+  Adopt the chosen items. Server state in TanStack Query; client-only
+  state in per-concern Zustand stores (event_token; progress; UI) — no
+  auth store (the /users/me query IS the auth source of truth; useAuth
+  derives the three states). Hierarchical query keys; ['job', job_id]
+  as settled; the state-event invalidation extended to the ['jobs']
+  list prefix. Per-domain hook modules mirroring core/api/. Smart retry
+  + per-query overrides (users/me staleTime 5 min; job queries no focus
+  refetch). Central 401 handler in the QueryClient error path clears
+  caches + stores; useAuth flips to anonymous; no redirect. Logout
+  reset matches. Jobs list filtered keys per status; active + history
+  useInfiniteQuery; detail at ['job', job_id]; event_token in a
+  Zustand store (resolves [3.2]-B.6.1's open); progress in a Zustand
+  store (not the query cache). No persistence — reload refetches; token
+  loss accepted. Hydration parallel fire; SSE per active job after the
+  list resolves.
+
+Decision + reason
+  ADOPTED — engineer confirmed all four parts (A, B, C, D) after
+  consultation.
+  Settled content (cited by handle):
+    [3.5]-A.1  A.1.1  TanStack Query = all server state; Zustand =
+                        client-only state; no duplication
+    [3.5]-A.2  A.2.1  per-concern stores — useEventTokenStore;
+                        useJobProgressStore; useUiStore; no auth store
+    [3.5]-A.3  A.3.1  hierarchical keys — ['users','me'];
+                        ['jobs','list',{status}]; ['job', job_id];
+                        ['platforms']; SSE state event invalidates
+                        ['job', job_id] + ['jobs'] prefix
+    [3.5]-A.4  A.4.1  per-domain hook modules in core/state/ — jobs.ts;
+                        user.ts; platforms.ts (optional)
+    [3.5]-A.5  A.5.1  query client defaults — smart retry; staleTime 0;
+                        gcTime default; refetchOnWindowFocus true;
+                        per-query overrides — ['users','me'] staleTime
+                        5 min; job queries refetchOnWindowFocus false
+    [3.5]-B.1  B.1.1  /users/me query is the auth source of truth;
+                        no Zustand auth store
+    [3.5]-B.2  B.2.1  useAuth() derived hook — {status: 'loading' |
+                        'anonymous' | 'authenticated', user?}
+    [3.5]-B.3  B.3.1  central 401 handler in the QueryClient error
+                        path; invalidate ['users','me'] + remove
+                        ['jobs'] / ['job'] caches + clear stores; no
+                        redirect
+    [3.5]-B.4  B.4.1  logout success: targeted reset — invalidate
+                        ['users','me'] + remove ['jobs'] / ['job']
+                        caches + clear stores
+    [3.5]-C.1  C.1.1  one list key ['jobs','list',{status}];
+                        useActiveJobsQuery + useJobsHistoryQuery;
+                        useInfiniteQuery
+    [3.5]-C.2  C.2.1  useJobQuery(job_id) at ['job', job_id]; SSE
+                        state events invalidate it; refetch confirms
+    [3.5]-C.3  C.3.1  in-memory Zustand useEventTokenStore (job_id →
+                        token); set from enqueue mutation; read by
+                        useJobStream + download-URL resolver; cleared
+                        on logout; lost on reload
+    [3.5]-C.4  C.4.1  Zustand useJobProgressStore (job_id →
+                        ProgressPayload); useJobStream writes; removed
+                        on terminal; query cache stays pure server
+                        state
+    [3.5]-D.1  D.1.1  no persistence; in-memory only; reload refetches
+    [3.5]-D.2  D.2.1  parallel fire hydration; SSE per active job
+                        after the list resolves; registered cookie
+                        auth; anonymous 401 → nothing to re-attach
+  Reason: filters — commercial-ready at foundation; modularity;
+  consistency with [3.2] / [3.1] / [3.3] / [3.4] settled; single
+  source of truth per datum; local-first; progressive activation.
+
+Contribution to pipeline
+  Pipeline stage 3 — state (Phase 3, fifth subsection). Index: state
+  taxonomy & store layout; auth state; job state; persistence &
+  hydration.
+
+Expected output
+  The [3.5] spec — the client-side state layer: taxonomy; store
+  layout; auth state; job state; persistence & hydration. Ties to
+  project goals (stable client consumption of the contract; clean
+  state architecture; single source per datum; reload-safe) and
+  portfolio value (clean state layer; no duplication; central 401
+  handling; documented client architecture).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — State taxonomy & store layout
+  A.1.1  TanStack Query = all server state (/users/me; jobs list; job
+         detail; platforms if exposed); Zustand = client-only state
+         (event_token map; progress map; ephemeral UI); server state
+         never copied into Zustand
+  A.2.1  per-concern Zustand stores — useEventTokenStore (job_id →
+         token); useJobProgressStore (job_id → ProgressPayload);
+         useUiStore (ephemeral UI); one file each in core/state/;
+         no auth store
+  A.3.1  hierarchical query keys — ['users','me']; ['jobs','list',
+         {status}]; ['job', job_id] (as [3.2]-C.2.1 settled);
+         ['platforms'] (if used); SSE state event invalidates
+         ['job', job_id] + ['jobs'] prefix
+  A.4.1  per-domain hook modules in core/state/ mirroring core/api/ —
+         jobs.ts (useActiveJobsQuery; useJobsHistoryQuery;
+         useJobQuery; useCreateJobMutation; useCancelJobMutation);
+         user.ts (useMeQuery); platforms.ts (optional)
+  A.5.1  query client defaults — retry = smart per [3.2]-B.3.1
+         (4xx never; network + 5xx 3×; POST /jobs only with
+         Idempotency-Key); staleTime 0; gcTime default (5 min);
+         refetchOnWindowFocus true; per-query overrides —
+         ['users','me'] staleTime 5 min; job queries
+         refetchOnWindowFocus false
+
+Part B — Auth state (client-side)
+  B.1.1  the /users/me query is the client auth source of truth —
+         useMeQuery; no Zustand auth store; 200 → registered (profile
+         data); 401 → anonymous
+  B.2.1  derived hook useAuth() over useMeQuery — {status: 'loading' |
+         'anonymous' | 'authenticated', user?}; 401 → anonymous;
+         200 → authenticated + user
+  B.3.1  central 401 handler in the QueryClient error path:
+         ApiError.status === 401 → invalidate ['users','me'] +
+         remove ['jobs'] / ['job'] caches (prefix) + clear event-token
+         + progress stores; UI reacts to useAuth() flipping; no
+         redirect (route guards Phase 4 [4.1])
+  B.4.1  on logout success: invalidate ['users','me'] + remove
+         ['jobs'] / ['job'] caches (prefix) + clear event-token +
+         progress stores; navigation Phase 4
+
+Part C — Job state
+  C.1.1  one list key ['jobs','list',{status}] with the filter in the
+         key — useActiveJobsQuery (status queued,running;
+         useInfiniteQuery; feeds the SSE re-attach) +
+         useJobsHistoryQuery (status completed,failed,cancelled,
+         timeout; useInfiniteQuery)
+  C.2.1  useJobQuery(job_id) at ['job', job_id] — fetched on detail
+         view mount; SSE state events invalidate it; refetch confirms
+         server truth
+  C.3.1  in-memory Zustand useEventTokenStore (job_id → token); set
+         from the enqueue mutation response; read by useJobStream and
+         the download-URL resolver; cleared on logout (B.4.1); lost
+         on reload (accepted per [1.4]-C.1.1)
+  C.4.1  Zustand useJobProgressStore (job_id → ProgressPayload);
+         useJobStream writes on progress events; entry removed on
+         terminal event; UI reads; query cache stays pure server state
+
+Part D — Persistence & hydration
+  D.1.1  no persistence — in-memory only; reload → queries refetch
+         (/users/me; active jobs); event_token lost (accepted); no
+         localStorage/sessionStorage
+  D.2.1  parallel natural fire — useMeQuery + useActiveJobsQuery both
+         mount on app start; per-query loading states; once the active
+         list resolves, per-job useJobStream mounts; SSE DB-refetches
+         current state ([1.4]-C.5.1); registered: cookie auth;
+         anonymous: 401 → nothing to re-attach (token lost on reload)
+
+Constants to be declared (in frontend/core/constants.ts; [0.7])
+  - QUERY_STALE_TIME_USER_MS = 5 * 60 * 1000
+  - QUERY_STALE_TIME_DEFAULT_MS = 0
+  - QUERY_RETRY_MAX = 3 (client-side retry attempts for network + 5xx)
+  - JOB_QUERY_KEY_ROOT = 'job'
+  - JOBS_LIST_QUERY_KEY_ROOT = 'jobs'
+  - USERS_ME_QUERY_KEY = ['users', 'me']
+  - JOB_ACTIVE_STATUSES = 'queued,running' (filter value)
+  - JOB_HISTORY_STATUSES = 'completed,failed,cancelled,timeout'
+
+Cross-references / amendments triggered
+  - None. [3.5] consumes [3.2] / [3.1] / [3.3] / [3.4] settled; no
+    earlier decision changes; no appendium triggered. Two resolutions
+    noted (additive at the call site): (a) [3.2]-B.6.1's event_token
+    "job model or local store" resolved to the local store (C.3.1);
+    (b) [3.2]-C.2.1's invalidation extent extended to include the
+    ['jobs'] list prefix (A.3.1).
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.6] queue: POST /jobs enqueue mechanics — the create mutation
+    writes to the event-token store on 201 response
+  - [3.7] tier enforcement: 4K gate; playlist cap pre-enqueue — UI
+    reads tier from useAuth
+  - [3.8] ads: ad-serving mechanics
+  - [3.9] billing: Stripe mechanics; tier change → invalidate
+    ['users','me'] on the client
+  - [3.10] rate limiting: login rate limit; per-IP for anonymous;
+    submission rate limit
+  - Phase 4 [4.1] routing: route guards read useAuth() status
+  - Phase 4 [4.4] download flow UI: reads useJobQuery + progress
+    store; opens useJobStream
+  - Phase 4 [4.5] profile UI: reads useMeQuery; mutation writes
+  - Phase 4 [4.6] billing UI: billing mutation → invalidate
+    ['users','me']
+  - devTracker: core/state/ files — query hooks per domain; the
+    Zustand stores; the QueryClient configuration (defaults +
+    per-query overrides); the 401 handler; the useAuth hook
+  - deployTracker: no change at [3.5]
+  - dollarTracker: tier-change invalidates ['users','me'] on the
+    client
+  - Session list view — deferred to commercial phase ([3.4]-C.1.1);
+    no session-state machinery at [3.5]
+
+================================================================================
+END OF designTracker-3.5 WRITEUP
+================================================================================
