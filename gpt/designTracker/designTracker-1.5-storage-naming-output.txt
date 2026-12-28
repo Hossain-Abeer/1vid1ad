@@ -431,6 +431,56 @@ CHANGES
 END APPENDIUM A1
 ================================================================================
 
+================================================================================
+APPENDIUM A2 — amends [1.5]
+================================================================================
+Appended : 2026-12-28
+Amends   : [1.5] — Storage, naming & output management (B.1.1 / B.2.1
+           download endpoint)
+Reason   : [3.8] settled the noob-tier ad gate. The download endpoint
+           GET /api/v1/jobs/{job_id}/download ([1.5]-B.1.1/B.2.1) gains
+           an ad_acked_at check for tier != premium (noob + anonymous):
+           if ad_acked_at IS NULL → 403 ad_required; premium skips the
+           check. New DB column ad_acked_at timestamp nullable on the
+           job row ([3.8]-B.2.1).
+
+CHANGES
+
+  A2.1  B.1.1 — download endpoint gains the ad_acked_at check
+        Was : B.1.1 — FastAPI streaming endpoint GET /api/v1/jobs/
+              {job_id}/download → StreamingResponse (reads the file;
+              streams bytes); auth in the endpoint.
+        Now : B.1.1 — FastAPI streaming endpoint GET /api/v1/jobs/
+              {job_id}/download → StreamingResponse; auth in the
+              endpoint; PLUS an ad_acked_at check for tier != premium
+              (noob + anonymous): if ad_acked_at IS NULL → 403
+              ad_required ([3.8]-D.2.1); premium skips the check;
+              premium (the ad-free tier) has no ad prompt.
+              Source: [3.8]-A.3.1.
+
+  A2.2  B.2.1 — download auth unchanged; the ad_acked_at check is
+        additional (after the auth check).
+        Was : B.2.1 — reuse the SSE event_token — registered: session
+              cookie + ownership; anonymous: ?token=<event_token>.
+        Now : unchanged; the ad_acked_at check runs after the auth
+              check. Anonymous uses the same ?token=<event_token>
+              capability for both the ack endpoint and the download
+              endpoint ([3.8]-C.2.1).
+
+  A2.3  New DB column — ad_acked_at timestamp nullable on the job row
+        (from [3.8]-B.2.1); read with the existing row fetch; no
+        separate TTL — the 24 h retention ([1.5]-C.1.1) governs
+        (after cleanup the download is 410 anyway, [1.5]-B.4.1).
+
+  A2.4  Constants — ERROR_USER_MESSAGES + ad_required ("an ad must be
+        viewed before downloading") ([3.8]-D.2.1); job_not_completed
+        ("the job is not completed yet") ([3.8]-C.5.1) — the latter
+        is the ack-endpoint precondition, not the download endpoint.
+
+================================================================================
+END APPENDIUM A2
+================================================================================
+
 
 ================================================================================
 END OF designTracker-1.5 WRITEUP

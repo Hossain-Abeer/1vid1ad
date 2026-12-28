@@ -1,0 +1,987 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.8] AD SERVING INTEGRATION
+================================================================================
+File     : designTracker-3.8-ad_serving_integration.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.8]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The noob-tier ad gate — the mechanism of "1 video downloaded for 1 ad
+  prompted" ([0.1]-B.4.1): the gate model and placement (Part A), the
+  ack endpoint and storage (Part B), the edge cases and accounting
+  (Part C), and the vendor-agnostic config, error shape, and the
+  vendor → dollarTracker boundary reconciliation (Part D). Mechanism
+  only — the vendor is dollar's.
+
+SCOPE
+  Includes: gate model (ack endpoint + download-endpoint check; server-
+  enforced on the ack); ad render position (at the download request);
+  the download endpoint amendment (ad_acked_at check for noob/anonymous);
+  the ack endpoint (POST /api/v1/jobs/{job_id}/ack-ad; auth; response;
+  idempotent); ack storage (DB column ad_acked_at); ack semantics
+  (per-job; no separate TTL; retention governs; premium ack accepted
+  but unused); ad-block / ad-load failure handling (countdown model;
+  server trusts the ack); anonymous ad-gating (yes — noob-equivalent);
+  premium (no ads — confirm); repeated downloads within retention (one
+  ad per job); ack preconditions (completed job only; 409
+  job_not_completed); the config parameter (VITE_AD_NETWORK +
+  VITE_AD_SLOT_ID); the gate-rejection error (403 ad_required); the
+  R.1 reconciliation (vendor → dollarTracker; appendium to [0.1]-B.4.1).
+  Explicitly excludes: the vendor pick — ad network/AdSense/direct
+  deal/affiliate ([0.1]-B.4.1 → dollarTracker per R.1); ad account
+  setup, terms, revenue (dollarTracker); the ad network's own SDK/
+  embed API (vendor-specific — the frontend embeds what the config
+  names); the tier-check logic ([3.7] settled — the ad gate is [3.8]'s
+  per [3.7]-D.3.1); the download endpoint mechanics ([1.5]-B.1.1 —
+  auth only as settled; [3.8] amends); the SSE payload ([1.4] settled);
+  the pipeline slot sequence ([3.6]-A.1.1 — no ad-gate slot; [3.8]
+  does not add one); pricing ([3.9] / dollarTracker); the frontend ad
+  UI rendering ([4.4] download flow UI); the ad-block detection
+  mechanics (browser-level, not a server decision); rate limiting
+  ([3.10]).
+
+QUESTION
+  How does the "1 ad per 1 video" noob-tier model work as a system
+  mechanism — what does the server enforce, where in the flow the ad
+  renders, what the ack endpoint and storage look like, how the edge
+  cases (ad-block, anonymous, premium, repeated downloads, non-
+  completed jobs) are handled, what the vendor-agnostic config
+  parameter is, and what the gate-rejection error is?
+
+SETTLED FORM
+  Part A — ack endpoint + download-endpoint check; the frontend shows
+  the ad, calls ack-ad; the download endpoint requires the ack for
+  noob/anonymous → 403 ad_required if absent; premium skips; the ack
+  is a frontend assertion — trusted (the server cannot verify a human
+  saw an ad). Ad at the download request — after completion, when the
+  user asks for the file; no pipeline change. Download endpoint check
+  gains an ad_acked_at check — [1.5]-B.1.1/B.2.1 amended.
+  Part B — POST /api/v1/jobs/{job_id}/ack-ad — no body; auth as
+  download (session cookie + ownership / ?token=); 200 {job_id,
+  ad_acked_at, timestamp}; idempotent. Storage: DB column
+  ad_acked_at timestamp nullable on the job row; read with the
+  existing row fetch. Semantics: per-job; idempotent; no separate TTL
+  — the 24 h retention governs (after cleanup the download is 410);
+  premium jobs record an ack too (harmless, unused).
+  Part C — countdown model (the frontend shows the ad slot and runs a
+  fixed countdown; at the end it calls ack-ad; the server trusts the
+  ack; ad-block → the countdown still runs — no server detection; ad-
+  block detection is a frontend concern — Phase 4). Anonymous IS ad-
+  gated — noob-equivalent; the ack endpoint accepts ?token=
+  <event_token> (the same per-job capability as SSE/download).
+  Premium skips the ack check; no ad prompt. One ad per job — the ack
+  covers all downloads of that job's file within retention; the
+  download check is ad_acked_at IS NOT NULL. Ack on a completed job
+  only — non-completed → 409 {error_code: "job_not_completed",
+  error_message: "the job is not completed yet"}.
+  Part D — VITE_AD_NETWORK + VITE_AD_SLOT_ID — two config keys in
+  .env (tracked, non-secret); the network names the provider, the
+  slot id names the placement; the frontend embeds accordingly.
+  Gate-rejection error: 403 Forbidden — {error_code: "ad_required",
+  error_message: "an ad must be viewed before downloading", job_id} —
+  new API-level code (appendium to [3.1]-A.3.1). R.1 reconciliation:
+  appendium to [0.1]-B.4.1 — vendor selection moves to dollarTracker;
+  [3.8] settles the mechanism vendor-agnostically; the vendor = a
+  config value (VITE_AD_NETWORK) set by dollar.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.1]-B.4.1 settled the noob ad model — "1 video downloaded for 1 ad
+  prompted" — AdSense or equivalent third-party ad network; concrete
+  vendor selection DEFERRED to [3.8] (Phase 3). [0.1]-B.3.1 settled
+  two-tier freemium; [0.1]-B.6.1 settled lean premium v1 — ad-free.
+  [0.1]-C.5.1 + A1 settled multi-user + anonymous. [3.1]-B.12.1
+  settled NO API-level ad endpoint at [3.1]; "[3.8] may add a gating
+  endpoint if needed (e.g. POST /api/v1/jobs/{job_id}/ack-ad to
+  release the job after an ad view)". [3.1]-A.3.1 + [3.1] appendiums
+  A1/A2 settled the API-level error envelope + set (incl. from [3.7]-
+  C.1.1/C.2.1). [3.1]-A.4.1 settled FastAPI defaults + 403/404/429.
+  [3.1]-B.1.1 + [3.6]-B.4.1 + [3.1] appendium A2 settled the 201
+  {jobs: [...], warnings: [...]} response. [3.6]-A.1.1's pipeline
+  sequence has NO ad-gate slot. [3.7]-D.3.1 confirmed the ad gate is
+  [3.8]'s and the tier string is the input. [3.7]-B.7.1 settled
+  anonymous = noob-equivalent quality/playlist gates; Turnstile is the
+  anonymous gate. [3.7]-C.3.1 settled the warnings-array precedent.
+  [1.5]-B.1.1/B.2.1 settled the download endpoint + auth — the
+  potential amendment point for a server-side gate. [1.5]-B.4.1
+  settled 410 after cleanup; retention 24 h. [3.7] discussion (pre-
+  split) confirmed the boundary — ad network is dollarTracker's;
+  vendor pick is a commercial decision. [3.8] settles the mechanism
+  vendor-agnostically and reconciles [0.1]-B.4.1's vendor deferral
+  (R.1 — vendor → dollarTracker).
+
+OBJECTIVE TIE
+  [0.1]-B.4.1   noob ad model — 1 video / 1 ad; AdSense or equivalent;
+                vendor deferred → A (gate model) + C (accounting) +
+                D.3.1 (R.1 reconciliation)
+  [0.1]-B.3.1   two-tier freemium → C.3.1 (premium no ads confirm)
+  [0.1]-B.6.1   lean premium — ad-free → C.3.1
+  [0.1]-C.5.1 + A1  multi-user + anonymous → C.2.1 (anonymous ad-gated)
+  [0.1] A3      aspects — see WHERE
+  [1.5]-B.1.1   download endpoint → A.3.1 (check amendment)
+  [1.5]-B.2.1   download auth (event_token) → B.1.1 (ack auth same model)
+  [1.5]-B.4.1   410 after cleanup → B.3.1 (no separate TTL)
+  [1.5]-C.1.1   retention 24 h → B.3.1 (retention governs)
+  [3.1]-A.3.1   error envelope → D.2.1 (ad_required) + C.5.1
+                (job_not_completed)
+  [3.1]-A.4.1   FastAPI defaults + 403 → D.2.1
+  [3.1]-B.12.1  no ad endpoint at [3.1]; [3.8] may add one → B.1.1
+                (ack endpoint)
+  [3.1]-B.1.1   POST /jobs response → A.2.1 (ad at download request —
+                no pipeline change)
+  [3.2]-B.6.1   event_token → B.1.1 (ack auth) + C.2.1 (anonymous)
+  [3.5]-C.2.1   SSE cache invalidation → not touched at [3.8]
+  [3.6]-A.1.1   pipeline sequence → A.2.1 (no pipeline change — ad at
+                download request)
+  [3.7]-D.3.1   ad gate is [3.8]'s → [3.8] fills it
+  [3.7]-B.7.1   anonymous = noob-equivalent → C.2.1 (anonymous ad-gated)
+  [3.7]-C.3.1   warnings array precedent → not used at [3.8] (the gate
+                rejection is an error, not a warning)
+  [0.7]-C.1.1   VITE_ prefix boundary → D.1.1 (VITE_AD_NETWORK +
+                VITE_AD_SLOT_ID)
+
+IF UNDECIDED
+  The noob ad model would be a statement without a mechanism — the
+  frontend and the backend would each improvise. The gate model (UI-only
+  vs server-enforced) would be picked ad-hoc — a UI-only choice leaks
+  the funnel; a server-enforced choice needs an ack endpoint + a check.
+  The ack endpoint would be absent ([3.1]-B.12.1's example unresolved).
+  The ack storage would be a choice of DB column vs Redis vs new table
+  made late. The download endpoint's check (where to enforce) would be
+  a surprise amendment. Ad-block / load-failure handling would be
+  improvised. Anonymous ad-gating would be ambiguous (does the noob-
+  equivalent include the ad gate?). Repeated downloads would double-ad
+  or single-ad without a rule. Non-completed acks would be accepted
+  silently. The config parameter (VITE_AD_NETWORK?) would be invented
+  at Phase 4. The gate-rejection error would be an ad-hoc status. The
+  [0.1]-B.4.1 vendor deferral would remain scheduled at a design
+  subsection — inconsistent with the confirmed [3.7] boundary.
+
+FILTERS
+  F1  commercial-ready at foundation — the noob funnel gate is real;
+      the ack is the accounting hook for dollar
+  F2  modularity ([0.1] A3) — the ad gate is a separable module (the
+      download-endpoint check; the ack endpoint; the config); the
+      vendor is a config value
+  F3  consistency with [0.1]-B.4.1 (noob ad model), [0.1]-B.6.1
+      (premium ad-free), [3.1]-B.12.1 (the ack endpoint example),
+      [3.7]-D.3.1 (ad gate is [3.8]'s), [3.7]-B.7.1 (anonymous =
+      noob-equivalent), [1.5]-B.1.1/B.2.1 (download endpoint + auth)
+  F4  honesty — the server cannot verify a human saw an ad; the ack is
+      a trusted frontend assertion; no fake verification
+  F5  local-first — no cloud dependency beyond the client-side ad
+      embed; the vendor is dollar's choice
+  F6  reproducibility — ack storage deterministic; the gate check
+      deterministic
+  F7  progressive activation — the ad gate is the noob tier's gate;
+      the vendor is a config value swap
+  F8  VoiceBuddy comparison — [3.8] is all-NEW; VoiceBuddy [3.8] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [3.8] fills the ad-gate slot
+[3.7]-D.3.1 confirmed. It sits above [3.7] (tier checks); below [3.9]
+billing and [3.10] rate limiting; above Phase 4 [4.4] download flow UI
+(the frontend renders the ad). Anchors: [0.1]-B.4.1/B.3.1/B.6.1/C.5.1
++A1; [3.1]-B.12.1/A.3.1/A.4.1/B.1.1; [3.1] appendiums A1/A2; [3.6]-
+A.1.1/B.4.1; [3.7]-D.3.1/B.7.1/C.3.1; [1.5]-B.1.1/B.2.1/B.4.1/C.1.1;
+[0.7]-C.1.1; [3.2]-B.6.1. VoiceBuddy [3.8] was different content —
+[3.8] is all-NEW; no inheritance. Each part below is settled with a
+handle.
+
+--------------------------------------------------------------------------------
+PART A — GATE MODEL & PLACEMENT
+--------------------------------------------------------------------------------
+
+1. [3.8]-A.1 — Gate model (enforcement)
+
+  Teaching: [0.1]-B.4.1 settled the noob model — "1 video downloaded
+  for 1 ad prompted"; [3.1]-B.12.1 left the ad endpoint to [3.8] with
+  the example POST /api/v1/jobs/{job_id}/ack-ad "to release the job
+  after an ad view"; [3.7]-D.3.1 confirmed the ad gate is [3.8]'s and
+  the tier string is the input. The ad network renders client-side —
+  the server cannot verify a human saw an ad. The gate model decides
+  what the server DOES enforce.
+
+  Options:
+    A.1.1  Ack endpoint + download-endpoint check — the frontend shows
+           the ad, calls ack-ad; the download endpoint requires the
+           ack for noob/anonymous jobs → 403 ad_required if absent.
+           Server-enforced (a direct API call without ack is blocked);
+           the ack is a frontend assertion — trusted; matches [3.1]-
+           B.12.1's example.
+    A.1.2  UI-only — the frontend shows the ad; no server check.
+           Simplest; a direct API call bypasses the gate entirely —
+           the noob model is honour-system only.
+    A.1.3  Pre-submission gate — ad before the job is created. The
+           user pays before the worker runs; but adds a slot to the
+           [3.6]-A.1.1 pipeline (a bigger amendment).
+
+  Recommendation: A.1.1 — ack endpoint + download-endpoint check;
+  server-enforced on the ack; matches [3.1]-B.12.1's example.
+  SETTLED: A.1.1.
+
+2. [3.8]-A.2 — Ad render position in the flow
+
+  Teaching: the core flow ([0.1]-A.3.3) is submit → monitor → receive.
+  The ad has to be prompted at some point. [3.6]-A.1.1's pipeline
+  sequence has no ad-gate slot — a pre-submission gate would amend it.
+  The download request is where the file is handed over — the thing
+  the ad pays for.
+
+  Options:
+    A.2.1  At the download request — after completion, when the user
+           asks for the file; the frontend shows the ad, then acks,
+           then downloads. The ad is prompted where the value is
+           delivered; no pipeline change ([3.6]-A.1.1 sequence
+           untouched); the ack is per-job.
+    A.2.2  At submission — before POST /jobs. User pays before the
+           worker runs; but amends [3.6]-A.1.1 (a new slot); the ack
+           isn't tied to a job yet.
+    A.2.3  At completion — when the job finishes (SSE terminal). The
+           frontend shows the ad on the terminal event; the user may
+           not be looking; awkward.
+
+  Recommendation: A.2.1 — ad at the download request; the ack is per-
+  job; no pipeline change.
+  SETTLED: A.2.1.
+
+3. [3.8]-A.3 — Download endpoint check (amendment to [1.5]-B.1.1 /
+   B.2.1)
+
+  Teaching: [1.5]-B.1.1 settled GET /api/v1/jobs/{job_id}/download
+  (StreamingResponse); [1.5]-B.2.1 settled its auth (session cookie +
+  ownership / ?token=<event_token>). The check must fire there for
+  noob/anonymous jobs; premium is ad-free.
+
+  Options:
+    A.3.1  The existing download endpoint checks ad_acked_at — for
+           tier != premium (noob + anonymous): if ad_acked_at IS NULL
+           → 403 ad_required; premium skips the check; [1.5]-B.1.1/
+           B.2.1 amended via appendium. One endpoint; one branch; no
+           new route; the auth is already there.
+    A.3.2  A separate ad-gated download path — e.g. /download-after-ad.
+           Duplicates the streaming + auth; two routes to maintain.
+    A.3.3  No server check (UI-only). Contradicts A.1.1.
+
+  Recommendation: A.3.1 — the existing download endpoint gains the
+  ad_acked_at check for noob/anonymous; premium skips; appendium to
+  [1.5].
+  SETTLED: A.3.1.
+
+--------------------------------------------------------------------------------
+PART B — ACK ENDPOINT & STORAGE
+--------------------------------------------------------------------------------
+
+4. [3.8]-B.1 — Ack endpoint (path, method, auth, response)
+
+  Teaching: [3.1]-B.12.1's example was POST /api/v1/jobs/{job_id}/
+  ack-ad. The endpoint needs auth (same as the download — session
+  cookie + ownership / ?token= anonymous), a response shape, and
+  idempotent semantics. It records the ack; it does not verify the ad.
+
+  Options:
+    B.1.1  POST /api/v1/jobs/{job_id}/ack-ad — no body; auth as
+           download (cookie + ownership / ?token=); 200 {job_id,
+           ad_acked_at, timestamp}; idempotent (already acked → 200
+           no-op with the existing timestamp). Matches [3.1]-B.12.1's
+           example; same auth model as SSE/download; idempotent.
+    B.1.2  PATCH /api/v1/jobs/{job_id} {ad_acked: true}. Conflates
+           with a general job PATCH; no such PATCH exists.
+    B.1.3  No endpoint (UI-only). Contradicts A.1.1.
+
+  Recommendation: B.1.1 — POST .../ack-ad; download auth; 200 {job_id,
+  ad_acked_at, timestamp}; idempotent.
+  SETTLED: B.1.1.
+
+5. [3.8]-B.2 — Ack storage
+
+  Teaching: [1.3]-C.9.1 / [1.4]-A.4.1 settled the DB job row as the
+  durable record; [1.5]-C.1.1 settled the 24 h retention — the file
+  is gone after the window; the ack is moot then. The ack must be
+  visible to the download check (same DB read).
+
+  Options:
+    B.2.1  DB column ad_acked_at timestamp nullable on the job row.
+           Durable; visible to the download check's existing row read;
+           one column via migration; no extra store.
+    B.2.2  Redis key job:{job_id}:ad_acked. Ephemeral (lost on Redis
+           restart → download locked again); extra store; the download
+           check needs a second read.
+    B.2.3  Separate ad_acks table. Over-engineered for one timestamp.
+
+  Recommendation: B.2.1 — DB column ad_acked_at on the job row; read
+  with the existing row fetch.
+  SETTLED: B.2.1.
+
+6. [3.8]-B.3 — Ack semantics
+
+  Teaching: the ack is a timestamp on the job — per-job (one ack per
+  job), idempotent (a repeat call is a no-op), and its lifetime is
+  governed by retention (the file is gone after 24 h → the ack is
+  moot; no separate TTL). The download check is the only consumer.
+
+  Options:
+    B.3.1  Per-job; idempotent; no separate TTL — the 24 h retention
+           governs (after cleanup the download is 410 anyway); the ack
+           endpoint works on any owned job — premium jobs record an
+           ack too (harmless, unused). Simple; no TTL machinery;
+           [1.5]-B.4.1's 410 already covers the expired window.
+    B.3.2  Per-job; idempotent; TTL 24 h in Redis. Duplicates
+           retention semantics; extra store.
+    B.3.3  Per-download — each download request requires a new ack.
+           See C.4.
+
+  Recommendation: B.3.1 — per-job; idempotent; no separate TTL
+  (retention governs); premium ack accepted but unused.
+  SETTLED: B.3.1.
+
+--------------------------------------------------------------------------------
+PART C — EDGE CASES & ACCOUNTING
+--------------------------------------------------------------------------------
+
+7. [3.8]-C.1 — Ad-block / ad-load failure handling
+
+  Teaching: the server cannot verify an ad was shown — the ad network
+  renders client-side; an ad-blocker blocks the embed. The frontend's
+  behaviour on ad failure is Phase 4's; [3.8] settles the server-side
+  stance and the accounting model. The honest default: the server
+  trusts the ack.
+
+  Options:
+    C.1.1  Countdown model — the frontend shows the ad slot and runs a
+           fixed countdown; at the end it calls ack-ad; the server
+           trusts the ack; ad-block → the countdown still runs (no
+           server detection). Honest — no fake verification; the
+           user's experience is consistent; ad-block detection is a
+           frontend concern (Phase 4).
+    C.1.2  Hard-block — the frontend refuses if the ad fails to load.
+           Punishes ad-block users; detection is unreliable.
+    C.1.3  Ad-block detection → block ack. Fragile; false positives.
+
+  Recommendation: C.1.1 — countdown model; the server trusts the ack;
+  no server-side ad verification (impossible); ad-block detection is
+  frontend's concern.
+  SETTLED: C.1.1.
+
+8. [3.8]-C.2 — Anonymous — ad-gated
+
+  Teaching: [3.7]-B.7.1 settled anonymous = noob-equivalent quality/
+  playlist gates; the cap check is skipped (no counter); Turnstile is
+  the anonymous gate. Is the ad gate also part of the "noob-equivalent"
+  package for anonymous?
+
+  Options:
+    C.2.1  Anonymous IS ad-gated — noob-equivalent includes the ad
+           gate; the ack endpoint accepts ?token=<event_token> (the
+           same per-job capability as SSE/download). Closes the
+           loophole — otherwise users never register (anonymous
+           bypasses the noob funnel); consistent with "noob-
+           equivalent".
+    C.2.2  Anonymous not ad-gated — Turnstile only. Anonymous bypasses
+           the noob ad model — the funnel leaks.
+    C.2.3  Anonymous fully premium-equivalent. Gives away everything.
+
+  Recommendation: C.2.1 — anonymous is ad-gated; ?token=<event_token>
+  auth for the ack; consistent with [3.7]-B.7.1.
+  SETTLED: C.2.1.
+
+9. [3.8]-C.3 — Premium — no ads (confirm)
+
+  Teaching: [0.1]-B.6.1 settled lean premium v1 — ad-free; [3.7]-
+  B.1.1's 4K gate already treats premium as the paid tier. Confirm
+  the download check skips premium.
+
+  Options:
+    C.3.1  Confirm — premium downloads skip the ack check; no ad
+           prompt; the download endpoint's check fires only for tier
+           != premium (noob + anonymous). Consistent with [0.1]-B.6.1
+           + [3.7]-B.1.1.
+    C.3.2  Re-decide. Contradicts [0.1]-B.6.1.
+
+  Recommendation: C.3.1 — confirm; premium skips the check.
+  SETTLED: C.3.1.
+
+10. [3.8]-C.4 — Repeated downloads within retention
+
+  Teaching: after the ack the file is downloadable for the 24 h
+  retention window ([1.5]-C.1.1). A second download click of the same
+  job within the window — another ad or the same ack covering it?
+
+  Options:
+    C.4.1  One ad per job — the ack covers all downloads of that
+           job's file within retention; the download check is
+           ad_acked_at IS NOT NULL. Matches "1 ad per 1 video" — the
+           unit is the video/job; simple; a re-download is not a new
+           video.
+    C.4.2  One ad per download — every download request needs a fresh
+           ack. More revenue; more friction; contradicts "1 ad per 1
+           video".
+    C.4.3  One ad per job per day. Extra tracking.
+
+  Recommendation: C.4.1 — one ad per job; the ack covers all downloads
+  within retention.
+  SETTLED: C.4.1.
+
+11. [3.8]-C.5 — Ack preconditions
+
+  Teaching: the download check only fires on a completed job (the file
+  exists only then). The ack endpoint should validate the job state —
+  acking a queued/running/failed job is meaningless. The ad is shown
+  when the user asks for the file — which is only possible for a
+  completed job.
+
+  Options:
+    C.5.1  Ack on a completed job only — non-completed → 409
+           {error_code: "job_not_completed", error_message: "the job
+           is not completed yet"}. Honest; the ad is prompted at the
+           download request (A.2.1) — the job is completed by then.
+    C.5.2  Ack anytime — any job state. Acks on non-completed jobs are
+           pointless; no validation.
+    C.5.3  Ack on any job; the download check ignores non-completed.
+           No validation at the ack endpoint.
+
+  Recommendation: C.5.1 — ack on completed only; 409 job_not_completed
+  otherwise.
+  SETTLED: C.5.1.
+
+--------------------------------------------------------------------------------
+PART D — CONFIG, ERRORS & BOUNDARY
+--------------------------------------------------------------------------------
+
+12. [3.8]-D.1 — Config parameter (vendor-agnostic)
+
+  Teaching: [0.7]-C.1.1 settled the VITE_ prefix as the public boundary
+  (build-time inlined; anything VITE_-prefixed ships in the bundle);
+  [0.7]-C.6's combined .env shape shows the pattern. The ad embed is
+  the frontend's; the vendor is dollar's (R.1). The config names the
+  network and the slot — vendor-agnostic.
+
+  Options:
+    D.1.1  VITE_AD_NETWORK + VITE_AD_SLOT_ID — two config keys in .env
+           (tracked, non-secret); the network names the provider, the
+           slot id names the placement; the frontend embeds
+           accordingly. Vendor-agnostic; the vendor value is set by
+           dollar; the frontend code handles the named network.
+    D.1.2  A single VITE_AD_CONFIG JSON string. One key; opaque; harder
+           to validate.
+    D.1.3  Hard-coded in the frontend. Not configurable; vendor change
+           = code change.
+
+  Recommendation: D.1.1 — VITE_AD_NETWORK + VITE_AD_SLOT_ID; config in
+  .env; the values are dollar's to set.
+  SETTLED: D.1.1.
+
+13. [3.8]-D.2 — Gate-rejection error
+
+  Teaching: [3.1]-A.3.1 settled the error envelope {error_code,
+  error_message, …per-code extras}; [3.1] appendium A2 added the API-
+  level set entries from [3.7]; the download check rejects with 403 —
+  matching [3.7]-C.1.1's 403 precedent for "authenticated but not
+  allowed".
+
+  Options:
+    D.2.1  403 Forbidden — {error_code: "ad_required", error_message:
+           "an ad must be viewed before downloading", job_id} — new
+           API-level code (appendium to [3.1]-A.3.1). 403 in the
+           settled set; same pattern as quality_requires_premium;
+           extras carry the job.
+    D.2.2  402 Payment Required. Not in [3.1]-A.4.1's settled list;
+           rare support.
+    D.2.3  409 Conflict. Wrong semantics — not a state conflict.
+
+  Recommendation: D.2.1 — 403 + ad_required; extras job_id; appendium
+  to [3.1]-A.3.1.
+  SETTLED: D.2.1.
+
+14. [3.8]-D.3 — R.1 reconciliation (vendor → dollarTracker)
+
+  Teaching: [0.1]-B.4.1 settled "AdSense or equivalent third-party ad
+  network; concrete vendor selection DEFERRED to [3.8] (Phase 3)" — a
+  commercial decision scheduled in a design subsection. The [3.7]
+  boundary (confirmed) put the ad network under dollarTracker; the
+  [3.7] discussion agreed this needs reconciling. The [3.8] mechanism
+  is vendor-agnostic (D.1.1 — the config names the network).
+
+  Options:
+    D.3.1  Appendium to [0.1]-B.4.1 — vendor selection moves to
+           dollarTracker; [3.8] settles the mechanism vendor-
+           agnostically; the vendor = a config value (VITE_AD_NETWORK)
+           set by dollar. Consistent with [3.7]'s confirmed boundary;
+           [3.8] stays pure mechanism.
+    D.3.2  [3.8] picks a default vendor (AdSense) as shape-settling.
+           Workable; but a vendor is a business relationship, not a
+           product config.
+    D.3.3  Leave [0.1]-B.4.1 as-is. Breaks the [3.7] boundary.
+
+  Recommendation: D.3.1 — appendium to [0.1]-B.4.1: vendor →
+  dollarTracker; [3.8] settles the mechanism; vendor = config value.
+  SETTLED: D.3.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.8] is ALL-NEW for 1vid1ad — VoiceBuddy [3.8] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (14 settled decision points):
+  A.1–A.3   gate model & placement (ack endpoint + download check;
+            ad at download request; download endpoint amendment)
+  B.1–B.3   ack endpoint & storage (path/method/auth/response;
+            DB column; semantics)
+  C.1–C.5   edge cases & accounting (countdown model; anonymous ad-
+            gated; premium confirm; one ad per job; ack preconditions)
+  D.1–D.3   config, errors & boundary (VITE_AD_NETWORK +
+            VITE_AD_SLOT_ID; 403 ad_required; R.1 reconciliation)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.8]): [0.1]-B.4.1 (noob ad model); [0.1]-B.3.1 (two-tier
+freemium); [0.1]-B.6.1 (lean premium); [0.1]-C.5.1 + A1 (multi-user +
+anonymous); [0.7]-C.1.1 (VITE_ prefix); [1.5]-B.1.1/B.2.1 (download
+endpoint + auth); [1.5]-B.4.1 (410 after cleanup); [1.5]-C.1.1
+(retention 24 h); [3.1]-A.3.1 (error envelope); [3.1]-A.4.1 (FastAPI
+defaults + 403); [3.1]-B.1.1 (POST /jobs response); [3.1]-B.12.1 (no
+ad endpoint at [3.1]; [3.8] may add one); [3.1] appendiums A1/A2
+(API-level set); [3.2]-B.6.1 (event_token); [3.6]-A.1.1 (pipeline
+sequence); [3.6]-B.4.1 (201 {jobs: [...]}); [3.7]-D.3.1 (ad gate is
+[3.8]'s); [3.7]-B.7.1 (anonymous = noob-equivalent); [3.7]-C.3.1
+(warnings array precedent); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.8] is all-NEW.
+  VoiceBuddy [3.8] was different content. 1vid1ad [3.8] is ad serving
+  integration. No inheritance; anchors from earlier 1vid1ad subsections
+  ([0.1], [0.7], [1.5], [3.1], [3.2], [3.6], [3.7]).
+
+Note 2 — Design vs dollar — the [3.8] discussion.
+  Before the split, the question arose whether [3.8] belongs in
+  designTracker or dollarTracker. Verdict: designTracker — the gate
+  mechanism is design; the vendor is dollar's (per the [3.7]
+  confirmed boundary). designTracker [3.8] = the gate (model;
+  placement; ack endpoint; storage; edge cases; accounting; config
+  parameter; error shape; R.1 reconciliation). dollarTracker = the
+  vendor pick; ad account setup; terms; revenue; pricing; commercial
+  docs; provisioning. Same pattern as [3.7] (design = mechanism;
+  dollar = business).
+  R.1 — appendium to [0.1]-B.4.1 — vendor selection moves to
+  dollarTracker; [3.8] settles the mechanism vendor-agnostically; the
+  vendor = a config value (VITE_AD_NETWORK) set by dollar.
+
+Note 3 — Gate model — server-enforced on the ack.
+  [3.8]-A.1.1 — ack endpoint + download-endpoint check. The frontend
+  shows the ad → calls ack-ad → the download endpoint checks
+  ad_acked_at for noob/anonymous → 403 ad_required if absent. The
+  ack is a frontend assertion — trusted (the server cannot verify a
+  human saw an ad). The gate blocks direct API calls without an ack
+  (a minor loophole if someone calls ack-ad programmatically — no
+  better option exists given the client-side ad network).
+
+Note 4 — Ad at the download request — no pipeline change.
+  [3.8]-A.2.1 — the ad is prompted at the download request (after
+  completion, when the user asks for the file). No slot in the
+  [3.6]-A.1.1 pipeline sequence — that sequence is untouched. The
+  ack is per-job (the download request is per-job).
+
+Note 5 — Download endpoint amendment.
+  [3.8]-A.3.1 — the existing download endpoint GET /api/v1/jobs/
+  {job_id}/download ([1.5]-B.1.1/B.2.1) gains an ad_acked_at check:
+  for tier != premium (noob + anonymous): if ad_acked_at IS NULL →
+  403 ad_required; premium skips. Appendium to [1.5] (A2).
+
+Note 6 — Ack endpoint + storage.
+  [3.8]-B.1.1 — POST /api/v1/jobs/{job_id}/ack-ad — no body; auth as
+  download (session cookie + ownership / ?token=); 200 {job_id,
+  ad_acked_at, timestamp}; idempotent.
+  [3.8]-B.2.1 — DB column ad_acked_at timestamp nullable on the job
+  row; read with the existing row fetch.
+  [3.8]-B.3.1 — per-job; idempotent; no separate TTL — the 24 h
+  retention governs (after cleanup the download is 410 anyway);
+  premium jobs record an ack too (harmless, unused).
+
+Note 7 — Countdown model — the honest default.
+  [3.8]-C.1.1 — the frontend shows the ad slot and runs a fixed
+  countdown; at the end it calls ack-ad; the server trusts the ack;
+  ad-block → the countdown still runs (no server detection). No fake
+  verification; ad-block detection is a frontend concern (Phase 4).
+
+Note 8 — Anonymous is ad-gated.
+  [3.8]-C.2.1 — anonymous = noob-equivalent includes the ad gate;
+  the ack endpoint accepts ?token=<event_token> (the same per-job
+  capability as SSE/download). Closes the loophole — otherwise users
+  never register. Consistent with [3.7]-B.7.1.
+
+Note 9 — One ad per job.
+  [3.8]-C.4.1 — the ack covers all downloads of that job's file
+  within retention; the download check is ad_acked_at IS NOT NULL.
+  Matches "1 ad per 1 video" — the unit is the video/job.
+
+Note 10 — Ack preconditions — completed job only.
+  [3.8]-C.5.1 — ack on a completed job only; non-completed → 409
+  {error_code: "job_not_completed", error_message: "the job is not
+  completed yet"}. The ad is prompted at the download request — the
+  job is completed by then.
+
+Note 11 — Config parameter — vendor-agnostic.
+  [3.8]-D.1.1 — VITE_AD_NETWORK + VITE_AD_SLOT_ID in .env (tracked,
+  non-secret; [0.7]-C.1.1's VITE_ boundary). The vendor value is
+  dollar's to set; the frontend code handles the named network.
+
+Note 12 — Gate-rejection error.
+  [3.8]-D.2.1 — 403 Forbidden — {error_code: "ad_required",
+  error_message: "an ad must be viewed before downloading", job_id}
+  — new API-level code (appendium to [3.1]-A.3.1). Same pattern as
+  quality_requires_premium ([3.7]-C.1.1).
+  The 409 job_not_completed code (C.5.1) — also API-level; appendium
+  to [3.1]-A.3.1.
+
+Note 13 — R.1 reconciliation.
+  [3.8]-D.3.1 — appendium to [0.1]-B.4.1 — vendor selection moves to
+  dollarTracker; [3.8] settles the mechanism vendor-agnostically; the
+  vendor = a config value (VITE_AD_NETWORK) set by dollar.
+  [0.1]-B.4.1's "vendor selection DEFERRED to [3.8]" is retired; the
+  mechanism is settled here; the vendor is dollar's.
+
+Note 14 — Pending appendiums triggered by [3.8].
+  [0.1] appendium — B.4.1 vendor selection → dollarTracker (R.1;
+  D.3.1).
+  [3.1] appendium A3 — B.12.1 inventory + ack endpoint (B.1.1);
+  A.3.1 API-level set + ad_required (403) + job_not_completed (409)
+  (D.2.1, C.5.1).
+  [1.5] appendium A2 — B.1.1/B.2.1 download endpoint gains the
+  ad_acked_at check for noob/anonymous (A.3.1).
+
+Note 15 — Aspects honoured.
+  Modularity — the ad gate is a separable module (a check in the
+  download endpoint; an ack endpoint; a config value); the vendor is
+  a config value.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — this IS a monetization gate (the noob
+  funnel); the ack is the accounting hook for dollar.
+  Portability — no absolute paths; config-driven.
+  Local-first — no cloud dependency beyond the ad embed the client
+  renders (which is user-triggered); the ad network is dollar's
+  choice.
+  Reproducibility — ack storage deterministic; the gate check
+  deterministic.
+  Progressive activation — the ad gate is the noob tier's gate; the
+  vendor is a config value swap.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — ad serving integration.
+  Sits above [3.7] (tier checks); below [3.9] billing and [3.10] rate
+  limiting; above Phase 4 [4.4] download flow UI (the frontend
+  renders the ad). The ack endpoint + the download check fill the ad-
+  gate slot [3.7]-D.3.1 confirmed.
+
+POSITION
+  Phase 3, eighth subsection. Follows [3.1] (service contract), [3.2]
+  (bridge), [3.3] (auth), [3.4] (profile), [3.5] (session & state),
+  [3.6] (queue handling), [3.7] (tier enforcement). Precedes [3.9]
+  (billing), [3.10] (rate limiting).
+
+PREDECESSOR
+  [0.1] (noob ad model; two-tier freemium; lean premium; multi-user +
+  anonymous; aspects); [0.7]-C.1.1 (VITE_ boundary); [1.5]-B.1.1/B.2.1
+  (download endpoint + auth); [1.5]-B.4.1 (410 after cleanup);
+  [1.5]-C.1.1 (retention 24 h); [3.1]-A.3.1 (error envelope);
+  [3.1]-A.4.1 (FastAPI defaults + 403); [3.1]-B.1.1 (POST /jobs
+  response); [3.1]-B.12.1 (no ad endpoint at [3.1]; [3.8] may add
+  one); [3.1] appendiums A1/A2 (API-level set); [3.2]-B.6.1
+  (event_token); [3.6]-A.1.1 (pipeline sequence); [3.6]-B.4.1 (201
+  {jobs: [...]}); [3.7]-D.3.1 (ad gate is [3.8]'s); [3.7]-B.7.1
+  (anonymous = noob-equivalent); [3.7]-C.3.1 (warnings array
+  precedent).
+
+SUCCESSOR
+  [3.9] billing (Stripe mechanics; tier change via webhook → the
+  premium tier makes the user ad-free — the tier field is the input
+  to the download check's skip); [3.10] rate limiting (per-IP for
+  anonymous; submission rate limit); Phase 4 [4.4] download flow UI
+  (the ad slot + countdown + ack call + download; the ad-block
+  handling; the warning/error rendering); Phase 4 [4.6] billing UI
+  (upgrade prompt); devTracker (the ack endpoint; the download check
+  amendment; the ad_acked_at column migration; ERROR_USER_MESSAGES
+  entries; VITE_AD_NETWORK + VITE_AD_SLOT_ID in .env); deployTracker
+  (no change at [3.8]); dollarTracker (vendor pick; ad account
+  setup; terms; revenue).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1]-B.4.1 (noob ad model; AdSense or
+                       equivalent; vendor deferred); [0.1]-B.3.1
+                       (freemium); [0.1]-B.6.1 (lean premium);
+                       [0.1]-C.5.1 + A1 (multi-user + anonymous);
+                       [0.7]-C.1.1 (VITE_ boundary); [1.5]-B.1.1/
+                       B.2.1/B.4.1/C.1.1 (download endpoint; 410;
+                       retention); [3.1]-A.3.1/A.4.1/B.1.1/B.12.1
+                       (error envelope; statuses; POST /jobs;
+                       no ad endpoint at [3.1]); [3.1] appendiums
+                       A1/A2 (API-level set); [3.2]-B.6.1
+                       (event_token); [3.6]-A.1.1/B.4.1 (pipeline
+                       sequence; 201 response); [3.7]-D.3.1/B.7.1/
+                       C.3.1 (ad gate is [3.8]'s; anonymous = noob-
+                       equivalent; warnings precedent); engineer
+                       direction (confirm all recommendations).
+Processing           : settle the gate model (enforcement); the ad
+                       render position; the download endpoint check
+                       amendment; the ack endpoint (path; method;
+                       auth; response; idempotent); the ack storage
+                       (DB column); the ack semantics (per-job; no
+                       TTL; retention governs); the ad-block / load-
+                       failure handling (countdown model); anonymous
+                       ad-gating; premium confirm; repeated downloads
+                       (one ad per job); ack preconditions (completed
+                       only); the config parameter (vendor-agnostic);
+                       the gate-rejection error; the R.1 reconciliation
+                       (vendor → dollarTracker).
+Output               : the [3.8] spec — the ad gate mechanism:
+                       gate model; ack endpoint & storage; edge cases
+                       & accounting; config, errors & boundary.
+Software / libraries : FastAPI (the ack endpoint; the download
+                       endpoint check); PostgreSQL (ad_acked_at
+                       column); the frontend ad embed (vendor-
+                       specific — Phase 4; config-named via
+                       VITE_AD_NETWORK); Pydantic (validation).
+Pipeline position    : pipeline stage 3 — ad serving integration
+                       (Phase 3, eighth subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.7]-D.3.1 confirmed the ad gate is [3.8]'s and the tier string
+  is the input. [0.1]-B.4.1 settled the noob ad model — "1 video
+  downloaded for 1 ad prompted" — vendor deferred to [3.8] (to be
+  reconciled via R.1). [3.1]-B.12.1 settled no API-level ad endpoint
+  at [3.1] — "[3.8] may add a gating endpoint if needed (e.g. POST
+  /api/v1/jobs/{job_id}/ack-ad)". [1.5]-B.1.1/B.2.1 settled the
+  download endpoint + auth. [3.7] discussion confirmed the boundary
+  — ad network is dollar's; vendor pick is a commercial decision.
+  [3.8] settles the mechanism vendor-agnostically and reconciles
+  [0.1]-B.4.1's vendor deferral.
+
+Suggestions (if any)
+  Part A — gate model: ack endpoint + download-endpoint check (A.1.1);
+    ad at the download request (A.2.1); download endpoint check
+    amendment (A.3.1).
+  Part B — ack: POST .../ack-ad (B.1.1); DB column ad_acked_at
+    (B.2.1); per-job; no TTL; retention governs (B.3.1).
+  Part C — edge cases: countdown model (C.1.1); anonymous ad-gated
+    (C.2.1); premium confirm (C.3.1); one ad per job (C.4.1);
+    completed-only precondition (C.5.1).
+  Part D — config/errors/boundary: VITE_AD_NETWORK +
+    VITE_AD_SLOT_ID (D.1.1); 403 ad_required (D.2.1); R.1
+    reconciliation — vendor → dollarTracker (D.3.1).
+
+Recommendation
+  Adopt the chosen items. The gate is server-enforced on the ack: the
+  frontend shows the ad, calls POST /api/v1/jobs/{job_id}/ack-ad
+  (auth as download), the download endpoint checks ad_acked_at for
+  noob/anonymous (403 ad_required if absent); premium skips. Ad at
+  the download request — no pipeline change. Storage: DB column
+  ad_acked_at; per-job; no separate TTL (retention governs); premium
+  ack accepted but unused. Countdown model — server trusts the ack;
+  no fake verification. Anonymous is ad-gated (noob-equivalent;
+  ?token= auth); premium skips (confirm); one ad per job; ack on
+  completed jobs only (409 job_not_completed otherwise). Vendor-
+  agnostic config: VITE_AD_NETWORK + VITE_AD_SLOT_ID in .env; the
+  vendor value is dollar's. Gate-rejection: 403 ad_required. R.1 —
+  appendium to [0.1]-B.4.1: vendor → dollarTracker; [3.8] settles
+  the mechanism; vendor = config value.
+
+Decision + reason
+  ADOPTED — engineer confirmed all four parts (A, B, C, D) after
+  consultation.
+  Settled content (cited by handle):
+    [3.8]-A.1  A.1.1  ack endpoint + download-endpoint check; the
+                       frontend shows the ad, calls ack-ad; download
+                       endpoint requires ack for noob/anonymous →
+                       403 ad_required if absent; premium skips
+    [3.8]-A.2  A.2.1  ad at the download request; no pipeline change
+    [3.8]-A.3  A.3.1  existing download endpoint gains ad_acked_at
+                       check for noob/anonymous; appendium to [1.5]
+    [3.8]-B.1  B.1.1  POST /api/v1/jobs/{job_id}/ack-ad — no body;
+                       auth as download; 200 {job_id, ad_acked_at,
+                       timestamp}; idempotent
+    [3.8]-B.2  B.2.1  DB column ad_acked_at timestamp nullable on
+                       the job row; read with the existing row fetch
+    [3.8]-B.3  B.3.1  per-job; idempotent; no separate TTL — 24 h
+                       retention governs; premium ack accepted but
+                       unused
+    [3.8]-C.1  C.1.1  countdown model; server trusts the ack; ad-
+                       block detection is frontend's concern
+    [3.8]-C.2  C.2.1  anonymous ad-gated — noob-equivalent; ?token=
+                       <event_token> auth for the ack
+    [3.8]-C.3  C.3.1  confirm — premium downloads skip the ack
+                       check; no ad prompt
+    [3.8]-C.4  C.4.1  one ad per job — the ack covers all downloads
+                       of that job's file within retention;
+                       download check is ad_acked_at IS NOT NULL
+    [3.8]-C.5  C.5.1  ack on a completed job only — non-completed →
+                       409 job_not_completed
+    [3.8]-D.1  D.1.1  VITE_AD_NETWORK + VITE_AD_SLOT_ID in .env
+                       (tracked, non-secret); vendor-agnostic
+    [3.8]-D.2  D.2.1  403 Forbidden — {error_code: "ad_required",
+                       error_message: "an ad must be viewed before
+                       downloading", job_id} — new API-level code
+                       (appendium to [3.1]-A.3.1)
+    [3.8]-D.3  D.3.1  appendium to [0.1]-B.4.1 — vendor selection →
+                       dollarTracker; [3.8] settles the mechanism
+                       vendor-agnostically; vendor = config value
+  Reason: filters — commercial-ready at foundation; modularity;
+  consistency with [0.1]-B.4.1 / B.6.1, [3.1]-B.12.1, [3.7]-D.3.1 /
+  B.7.1, [1.5]-B.1.1/B.2.1; honesty (no fake verification); local-
+  first; reproducibility; progressive activation.
+
+Contribution to pipeline
+  Pipeline stage 3 — ad serving integration (Phase 3, eighth
+  subsection). Index: gate model & placement; ack endpoint &
+  storage; edge cases & accounting; config, errors & boundary.
+
+Expected output
+  The [3.8] spec — the ad gate mechanism. Ties to project goals
+  (noob funnel; ad accounting; honest ack; vendor-agnostic config;
+  boundary reconciled) and portfolio value (clean gate module;
+  documented edge cases; honest boundaries).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Gate model & placement
+  A.1.1  ack endpoint + download-endpoint check — the frontend shows
+         the ad, calls ack-ad; the download endpoint requires the
+         ack for noob/anonymous jobs → 403 ad_required if absent;
+         the ack is a frontend assertion — trusted; matches [3.1]-
+         B.12.1's example
+  A.2.1  ad at the download request — after completion, when the user
+         asks for the file; no pipeline change ([3.6]-A.1.1 sequence
+         untouched); the ack is per-job
+  A.3.1  the existing download endpoint checks ad_acked_at — for
+         tier != premium (noob + anonymous): if ad_acked_at IS NULL
+         → 403 ad_required; premium skips the check; [1.5]-B.1.1/
+         B.2.1 amended via appendium
+
+Part B — Ack endpoint & storage
+  B.1.1  POST /api/v1/jobs/{job_id}/ack-ad — no body; auth as
+         download (session cookie + ownership / ?token=); 200
+         {job_id, ad_acked_at, timestamp}; idempotent (already
+         acked → 200 no-op with the existing timestamp)
+  B.2.1  DB column ad_acked_at timestamp nullable on the job row;
+         read with the existing row fetch
+  B.3.1  per-job; idempotent; no separate TTL — the 24 h retention
+         governs (after cleanup the download is 410 anyway); the
+         ack endpoint works on any owned job — premium jobs record
+         an ack too (harmless, unused)
+
+Part C — Edge cases & accounting
+  C.1.1  countdown model — the frontend shows the ad slot and runs a
+         fixed countdown; at the end it calls ack-ad; the server
+         trusts the ack; ad-block → the countdown still runs (no
+         server detection); ad-block detection is a frontend concern
+  C.2.1  anonymous IS ad-gated — noob-equivalent includes the ad
+         gate; the ack endpoint accepts ?token=<event_token> (the
+         same per-job capability as SSE/download)
+  C.3.1  confirm — premium downloads skip the ack check; no ad
+         prompt; the download endpoint's check fires only for tier
+         != premium (noob + anonymous)
+  C.4.1  one ad per job — the ack covers all downloads of that job's
+         file within retention; the download check is ad_acked_at
+         IS NOT NULL
+  C.5.1  ack on a completed job only — non-completed → 409
+         {error_code: "job_not_completed", error_message: "the job
+         is not completed yet"}
+
+Part D — Config, errors & boundary
+  D.1.1  VITE_AD_NETWORK + VITE_AD_SLOT_ID — two config keys in .env
+         (tracked, non-secret); the network names the provider, the
+         slot id names the placement; the frontend embeds
+         accordingly
+  D.2.1  403 Forbidden — {error_code: "ad_required", error_message:
+         "an ad must be viewed before downloading", job_id} — new
+         API-level code (appendium to [3.1]-A.3.1)
+  D.3.1  appendium to [0.1]-B.4.1 — vendor selection moves to
+         dollarTracker; [3.8] settles the mechanism vendor-
+         agnostically; the vendor = a config value (VITE_AD_NETWORK)
+         set by dollar
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - ERROR_USER_MESSAGES — + ad_required ("an ad must be viewed before
+    downloading"); + job_not_completed ("the job is not completed
+    yet")
+  - AD_ACKED_COLUMN = "ad_acked_at" (the DB column name)
+  - (no other constants at [3.8])
+
+Config / secrets (inventory per [0.7])
+  - .env (config): VITE_AD_NETWORK; VITE_AD_SLOT_ID — the network
+    name and the slot id; the vendor value is dollar's; tracked
+    (non-secret); [0.7]-C.1.1's VITE_ boundary (they are public —
+    inlined in the frontend bundle)
+  - No new secrets at [3.8]
+
+Cross-references / amendments triggered
+  - [0.1] appendium — B.4.1 vendor selection → dollarTracker (R.1;
+    D.3.1)
+  - [3.1] appendium A3 — B.12.1 inventory + ack endpoint (B.1.1);
+    A.3.1 API-level set + ad_required (403) + job_not_completed
+    (409) (D.2.1, C.5.1)
+  - [1.5] appendium A2 — B.1.1/B.2.1 download endpoint gains the
+    ad_acked_at check for noob/anonymous (A.3.1)
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.9] billing: Stripe mechanics; tier change via webhook → the
+    premium tier makes the user ad-free — the tier field is the input
+    to the download check's skip
+  - [3.10] rate limiting: per-IP for anonymous; submission rate
+    limit; login rate limit
+  - Phase 4 [4.4] download flow UI: the ad slot + countdown + ack
+    call + download; the ad-block handling; the warning/error
+    rendering (ad_required; job_not_completed)
+  - Phase 4 [4.6] billing UI: upgrade prompt
+  - devTracker: the ack endpoint; the download check amendment; the
+    ad_acked_at column migration; ERROR_USER_MESSAGES entries
+    (ad_required; job_not_completed); VITE_AD_NETWORK +
+    VITE_AD_SLOT_ID in .env
+  - deployTracker: no change at [3.8]
+  - dollarTracker: vendor pick (AdSense or equivalent — per R.1);
+    ad account setup; terms; revenue; pricing; commercial docs
+  - The pending appendiums: [0.1]-B.4.1 (vendor → dollarTracker);
+    [3.1] appendium A3 (ack endpoint + ad_required +
+    job_not_completed); [1.5] appendium A2 (download endpoint
+    ad_acked_at check)
+
+================================================================================
+END OF designTracker-3.8 WRITEUP
+================================================================================

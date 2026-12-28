@@ -799,9 +799,14 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
             delivery.
     How   : Settled at 1.5.
     Where : pipeline stage 1 — output storage.
-    Appendium A1: new periodic script + timer — src/ops-digest.py +
+      Appendium A1: new periodic script + timer — src/ops-digest.py +
                   1vid1ad-ops-digest.timer (daily 00:05 UTC; [2.1]-C.4
                   daily ops digest). See [1.5] writeup, appendium A1.
+      Appendium A2: B.1.1/B.2.1 amended — download endpoint gains
+                  ad_acked_at check for noob/anonymous ([3.8]-A.3.1;
+                  403 ad_required; premium skips; [1.5] writeup,
+                  appendium A2). New DB column ad_acked_at ([3.8]-
+                  B.2.1).
 
 
 ================================================================================
@@ -876,6 +881,11 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
                   top-level warnings array — playlist_truncated +
                   playlist_requires_premium ([3.7]-C.3.1). See [3.1]
                   writeup, appendium A2.
+      Appendium A3: B.12.1 ad endpoint inventory + POST /api/v1/jobs/
+                  {job_id}/ack-ad ([3.8]-B.1.1); A.3.1 API-level set
+                  + ad_required (403) + job_not_completed (409)
+                  ([3.8]-D.2.1 / C.5.1). See [3.1] writeup,
+                  appendium A3.
 
 [ ] 3.2  FRONTEND–BACKEND BRIDGE
     What  : Decide transport between frontend and backend.

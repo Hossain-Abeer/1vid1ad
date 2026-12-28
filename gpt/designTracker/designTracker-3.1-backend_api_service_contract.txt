@@ -1407,3 +1407,66 @@ CHANGES
 ================================================================================
 END APPENDIUM A2
 ================================================================================
+
+================================================================================
+APPENDIUM A3 — amends [3.1]
+================================================================================
+Appended : 2026-12-28
+Amends   : [3.1] — Backend API & service contract (A.3.1 error envelope;
+           B.12.1 ad endpoint inventory)
+Reason   : [3.8] settled the ad-gate mechanism. Two [3.1] contract-
+           level items were updated: (a) B.12.1 — the ad endpoint
+           inventory gains POST /api/v1/jobs/{job_id}/ack-ad (the
+           example named at [3.1]-B.12.1 is now settled); (b) A.3.1
+           API-level error_code set extended with ad_required (403)
+           and job_not_completed (409) from [3.8]-D.2.1 / C.5.1.
+
+CHANGES
+
+  A3.1  B.12.1 — ack endpoint added to the inventory
+        Was : B.12.1 — no API-level ad endpoint at [3.1]; the ad
+              network's client-side embed is the ad-serving mechanism;
+              [3.8] may add a gating endpoint if needed (e.g. POST
+              /api/v1/jobs/{job_id}/ack-ad to release the job after an
+              ad view).
+        Now : B.12.1 — the ack endpoint is settled: POST /api/v1/jobs/
+              {job_id}/ack-ad — no body; auth as download (session
+              cookie + ownership / ?token=); 200 {job_id, ad_acked_at,
+              timestamp}; idempotent. The download endpoint
+              GET /api/v1/jobs/{job_id}/download ([1.5]-B.1.1/B.2.1)
+              gains an ad_acked_at check for tier != premium (noob +
+              anonymous) → 403 ad_required if absent; premium skips
+              ([1.5] appendium A2; [3.8]-A.3.1). No other ad endpoint.
+
+  A3.2  A.3.1 — API-level error_code set extended
+        Was : the API-level error_code set included tier_cap_reached;
+              quota_exceeded; rate_limited; service_unavailable ([3.1]
+              appendium A1); quality_requires_premium;
+              quality_unavailable ([3.1] appendium A2); not_found;
+              auth errors; Turnstile errors; validation_error
+              (normalised 422).
+        Now : the API-level set is extended with:
+                ad_required — 403 Forbidden; from [3.8]-D.2.1; body
+                  {error_code: "ad_required", error_message: "an ad
+                  must be viewed before downloading", job_id}; the
+                  download-endpoint check for noob/anonymous without
+                  an ack ([3.8]-A.3.1)
+                job_not_completed — 409 Conflict; from [3.8]-C.5.1;
+                  body {error_code: "job_not_completed", error_message:
+                  "the job is not completed yet"}; the ack endpoint
+                  precondition (completed jobs only)
+              Envelope shape unchanged: {error_code, error_message,
+              …per-code extras}.
+              The job-terminal error_code set ([1.1]-D.2.1 +
+              appendiums) is unaffected — these are API-level.
+
+  A3.3  Constants — ERROR_USER_MESSAGES gets the two new entries
+        ([3.8]-C.5.1 / D.2.1; in constants.py per [0.7]).
+
+  A3.4  Boundary note — the API-level error_code set and the job-
+        terminal error_code set remain distinct categories. No
+        merging.
+
+================================================================================
+END APPENDIUM A3
+================================================================================
