@@ -1,0 +1,1391 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.3] AUTHENTICATION & ACCOUNT SYSTEM
+================================================================================
+File     : designTracker-3.3-authentication_account_system.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.3]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The authentication and account system — how users register, log in, prove
+  identity, persist a session, and manage the credentials and OAuth-linked
+  identities that gate every other API capability. Includes the account
+  lifecycle flows that need email delivery, OAuth integration, session
+  management, and the three logged-in-user follow-ups that land at the
+  auth/profile boundary ([1.1]-B.5.5 cookies; [3.1]-B.9.1 re-auth;
+  [1.1]-B.5.6 Turnstile for logged-in users).
+
+SCOPE
+  Includes: email + password auth core (registration; login; argon2
+  hashing; password policy; email normalisation; login failure handling);
+  account lifecycle flows (email verification; password reset; password
+  change; email change; email delivery; session invalidation on credential
+  changes); OAuth integration (Authlib setup; state/CSRF; callback path
+  reconciliation; account linking rules; OAuth-created user record; edge
+  cases); session management (storage — Redis; session ID generation;
+  cookie attributes; TTL absolute + idle; rotation; invalidation triggers;
+  concurrent sessions); logged-in-user follow-ups (per-user yt-dlp cookies
+  storage; re-auth for DELETE /users/me; Turnstile for logged-in users).
+  Explicitly excludes: profile fields ([3.4]); profile data storage schema
+  ([3.4]); Zustand store shapes ([3.5]); client-side session/auth state
+  management ([3.5]); /auth/* endpoint paths ([3.1]-B.6.1 settled);
+  /users/me path ([3.1]-B.7.1 settled); HTTP error shapes ([3.1]-A.3.1
+  settled); the 429 rate-limit shape and per-IP rate limit ([3.10]); the
+  login rate limit specifically ([3.10]); the frontend auth UI ([4.5]);
+  the backend auth router and services/auth/ modules (devTracker);
+  Turnstile anonymous mechanics ([1.1]-B.5.6 settled); yt-dlp engine
+  cookie decrypt-use-delete mechanics ([1.1]-B.5.5 settled); OAuth client
+  secret storage ([0.7] inventory; creds/secrets.env).
+
+QUESTION
+  How do users register, log in, prove identity, and persist a session;
+  how does the account lifecycle (verification, reset, change) work;
+  how is OAuth integrated and how are accounts linked; how is the session
+  stored, rotated, and invalidated; and what happens at the three
+  logged-in-user follow-up boundaries (per-user cookies; destructive
+  re-auth; Turnstile scope)?
+
+SETTLED FORM
+  Part A — register → create + auto-login; argon2id (passlib defaults:
+  time_cost=3, memory_cost=65536, parallelism=4; params in constants);
+  password policy NIST 800-63B (min 8; no complexity; HIBP deferred);
+  email normalisation lowercase + trim, unique index lowercase; login
+  failure generic "invalid credentials", no lockout, identical timing,
+  rate limit [3.10].
+  Part B — email verification sent if SMTP configured, no login block,
+  no feature gate at self-consumption; password reset email-based
+  single-use token TTL 30 min, all sessions invalidated on confirm;
+  password change requires current password + policy, session
+  invalidation per B.6; email change confirms via link to NEW email +
+  notify OLD, email_verified resets to false; email delivery SMTP
+  config-driven (SMTP_HOST/PORT/USER/PASSWORD/FROM in creds/secrets.env;
+  provider-agnostic; deferred activation); credential changes
+  invalidate ALL sessions (password change / reset / email change).
+  Part C — Authlib; google + github; per-provider credentials in
+  creds/secrets.env; Authlib built-in state param (CSRF); callback path
+  `/api/v1/auth/oauth/{provider}/callback` ([3.1]-B.6.1 confirmed);
+  per-provider env vars GOOGLE_OAUTH_REDIRECT_URI +
+  GITHUB_OAUTH_REDIRECT_URI ([0.7]-C.6 example retired via appendium);
+  auto-link on provider-verified email; OAuth user email_verified=true,
+  password_hash=null, profile row created, can set password later;
+  edge cases: no-email rejected; OAuth-only email login → generic
+  invalid credentials; OAuth-only user can set password; unverified
+  provider email → reject with guidance.
+  Part D — Redis only (ephemeral; resolves [0.2]-C.5.1 ambiguity);
+  session ID secrets.token_urlsafe(32); cookie HttpOnly + SameSite=Lax
+  + Path=/ + Secure config-driven; absolute TTL 30 d, idle TTL 7 d
+  (Redis TTL; constants); rotate on login + password change; invalidation
+  current on logout, ALL on credential change + account deletion +
+  POST /auth/logout-all; multiple sessions allowed, session list view
+  deferred to [3.4]/Phase 4.
+  Part E — per-user yt-dlp cookies: encrypted DB blob on user row
+  (SECRET_KEY encryption; Fernet or AES-GCM; cascades on user deletion);
+  POST/DELETE /api/v1/users/me/cookies; worker decrypts → temp →
+  --cookies → delete temp ([1.1]-B.5.5); DELETE /users/me re-auth:
+  explicit at DELETE time (password body for password users; OAuth
+  re-consent for OAuth-only; no time window); Turnstile only for
+  anonymous (logged-in bypasses; [1.1]-B.5.6 unchanged).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.1]-C.4.2 settled email + password + OAuth Google/GitHub;
+  [0.1]-C.5.1 + A1 settled multi-user + anonymous via Turnstile;
+  [0.2]-C.5.1 settled server-side sessions with an HTTP-only cookie
+  (store "Redis/Postgres" — ambiguity to resolve);
+  [0.2]-C.6.1 settled Authlib + passlib/argon2; [0.4]-E.3.1 mapped 3.3
+  to api/ + services/auth/ + core/ (security); [0.5]-B.6.1 settled
+  Redis ephemeral ("sessions/queue/counters regenerate"); [0.7]
+  inventory settled the auth parameter names; [3.1]-B.6.1 settled
+  /auth/* endpoint paths (with the callback reconciliation open);
+  [3.1]-B.9.1 settled DELETE /users/me with "re-auth" (mechanism open);
+  [1.1]-B.5.5 settled per-user yt-dlp cookies (storage location open);
+  [1.1]-B.5.6 settled Turnstile for anonymous (logged-in open);
+  [1.4]-C.1.1 settled SSE auth via session cookie; [1.5]-C.4.1 settled
+  hard delete on account deletion; [3.2]-B.1.1 settled credentials:
+  'include' on the bridge. [3.3] settles the mechanics of auth — the
+  credential verification, the account lifecycle flows, the OAuth
+  integration, the session lifecycle, and the three follow-ups.
+
+OBJECTIVE TIE
+  [0.1]-C.4.2   email + password + OAuth Google/GitHub → A core + C
+                OAuth
+  [0.1]-C.5.1 + [0.1] A1  multi-user + anonymous → A registration,
+                D session, E.3 Turnstile scope
+  [0.1]-D.6.1   commercial docs before charging → B.5 email delivery
+                (permit password reset + account recovery at commercial)
+  [0.1]-D.2     public portfolio repo → no secrets in code; creds/
+                secrets.env; encrypted at rest
+  [0.1] A3      aspects — see WHERE
+  [0.2]-C.5.1   server-side sessions; HTTP-only cookie → D
+  [0.2]-C.6.1   Authlib + passlib/argon2 → A.2 + C.1
+  [0.4]-E.3.1   3.3 → api/ + services/auth/ + core/ security
+  [0.5]-A.8     repo abeer:hosted; data/logs 1vid1ad:hosted 2775 → auth
+                module runs as service user
+  [0.5]-B.6.1   Redis ephemeral → D.1 Redis-only sessions
+  [0.7]-A.2     creds/secrets.env (secrets) → B.5 SMTP creds;
+                C.1 OAuth client secrets; E.1 SECRET_KEY
+  [0.7]-B.5.1   SecretStr; fail-fast → OAuth secrets + SMTP password +
+                SECRET_KEY typed SecretStr
+  [0.7]-C.6     OAUTH_REDIRECT_URI example (reconciliation open) → C.3
+  [1.1]-B.5.5   per-user yt-dlp cookies (storage open) → E.1
+  [1.1]-B.5.6   Turnstile anonymous (logged-in open) → E.3
+  [1.4]-C.1.1   SSE session cookie → D cookie attributes
+  [1.5]-C.4.1   account deletion hard delete → D.6 all sessions
+                invalidated; E.1 cookies cascade
+  [3.1]-B.6.1   /auth/* paths; callback path → C.3 reconcile
+  [3.1]-B.9.1   DELETE /users/me re-auth → E.2 mechanism
+  [3.2]-B.1.1   credentials: 'include' → D cookie attributes (SameSite
+                must allow cross-origin dev flow)
+  [3.2]-B.6.1   per-job event_token (orthogonal — auth model)
+
+IF UNDECIDED
+  The auth mechanics would be improvised at devTracker — hashing
+  variant, password policy, email normalisation, login error shape,
+  session storage (Redis vs Postgres), cookie attributes, session TTL,
+  rotation, invalidation triggers, OAuth linking rules, callback path,
+  re-auth mechanism, cookies storage, Turnstile scope. Session fixation
+  risk if rotation unsettled. Account enumeration risk if login failure
+  shape unsettled. Duplicate-account risk if email normalisation
+  unsettled. [0.2]-C.5.1's ambiguity (Redis vs Postgres for sessions)
+  would drift between auth module and the [0.5]-B.6.1 ephemeral stance.
+  The [0.7]-C.6 callback example and the [3.1]-B.6.1 path would sit
+  contradictory in the tracker. Turnstile-for-logged-in would be decided
+  ad-hoc. Password reset would need email delivery (B.5) with no plan.
+  OAuth auto-link would be guessed (security-sensitive).
+
+FILTERS
+  F1  commercial-ready at foundation — argon2id, sessions, OAuth,
+      password reset, email delivery seams all in place
+  F2  modularity ([0.1] A3) — services/auth/ is a module; sub-concerns
+      (hashing, OAuth, session, email) separable; the auth module
+      boundary is replaceable
+  F3  consistency with [0.2]-C.5.1 (HTTP-only session cookie),
+      [0.2]-C.6.1 (Authlib + passlib/argon2), [0.5]-B.6.1 (Redis
+      ephemeral), [3.1]-B.6.1 (paths), [3.1]-B.9.1 (re-auth),
+      [1.1]-B.5.5 (per-user cookies), [1.1]-B.5.6 (Turnstile)
+  F4  security standard — argon2id; generic login errors; SameSite=Lax;
+      CSRF state param; session rotation; invalidation on credential
+      change; encrypted cookies at rest
+  F5  local-first — no external auth SaaS; OAuth providers user-
+      triggered; SMTP optional at self-consumption
+  F6  reproducibility — pinned argon2/Authlib; deterministic session
+      ID generation; secret rotation evidence trail
+  F7  progressive activation — email delivery deferred at self-
+      consumption; email verification flow activates when SMTP
+      configured; breach-list check deferred; Turnstile-for-logged-in
+      stays skipped
+  F8  VoiceBuddy comparison — [3.3] is all-NEW; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–E): [3.3] resolves the auth-related
+open items from [1.1] (cookies storage; Turnstile scope), [0.2] (session
+store ambiguity), [3.1] (re-auth for DELETE /users/me; callback path
+reconciliation), [0.7] (per-provider env var shape), and settles the
+mechanics the auth module runs on. Anchors: [0.1]-C.4.2 / C.5.1 / A1;
+[0.2]-C.5.1 / C.6.1; [0.4]-E.3.1; [0.5]-B.6.1; [0.7] inventory;
+[1.1]-B.5.5 / B.5.6; [1.4]-C.1.1; [1.5]-C.4.1; [3.1]-B.6.1 / B.9.1;
+[3.2]-B.1.1 / B.6.1. VoiceBuddy [3.3] was different content — [3.3]
+is all-NEW; no inheritance. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — EMAIL + PASSWORD AUTH CORE
+--------------------------------------------------------------------------------
+
+1. [3.3]-A.1 — Registration flow
+
+  Teaching: [3.1]-B.6.1 settled POST /api/v1/auth/register as the path;
+  [3.3] owns the mechanics. [0.1]-C.4.2 settled email + password. The
+  question: what does registration actually do — create user only,
+  create user + auto-login, or gate on email verification?
+
+  Options:
+    A.1.1  Register → create user (email_verified=false) → return 201,
+           no session; user must then login. Clean separation register/
+           login; extra step for user; no session issued until login.
+    A.1.2  Register → create user → immediately create session
+           (auto-login) → 201 + cookie. Standard UX; user lands logged-
+           in; email verification (B.1) is a separate flow.
+    A.1.3  Register → create user → send verification email → no
+           session until verified. Requires email delivery (B.5) at
+           self-consumption; blocks the only user.
+
+  Recommendation: A.1.2 — auto-login on register is standard; email
+  verification is a separate flow (B.1); no hard gate.
+  SETTLED: A.1.2.
+
+2. [3.3]-A.2 — Password hashing
+
+  Teaching: [0.2]-C.6.1 settled passlib/argon2 — the variant (i/d/id)
+  and params were never settled. argon2id is the recommended default
+  (hybrid data-independent + data-dependent); passlib exposes all three
+  with tunable time_cost / memory_cost / parallelism.
+
+  Options:
+    A.2.1  argon2id — passlib defaults (time_cost=3, memory_cost=65536,
+           parallelism=4); params in constants; documented. argon2id is
+           the recommended default — hybrid; well-tested params.
+    A.2.2  argon2id — tuned params (time_cost=2, memory_cost=19456 —
+           OWASP 2024 minimum). Slightly lighter; fine; documented
+           rationale needed.
+    A.2.3  bcrypt — simpler; passlib supports it. Not [0.2]-C.6.1's
+           settled choice; memory-hardness lost.
+
+  Recommendation: A.2.1 — argon2id; passlib defaults; params in
+  constants.py; documented in services/auth/ docstring.
+  SETTLED: A.2.1.
+
+3. [3.3]-A.3 — Password policy
+
+  Teaching: [0.1]-C.4.2 settled email + password; no policy was settled.
+  Modern guidance (NIST 800-63B): minimum length, no forced complexity,
+  optional breach-list check.
+
+  Options:
+    A.3.1  NIST 800-63B — min 8 chars; no complexity requirements;
+           breach-list check (HIBP) deferred. Modern standard; better
+           UX; breach-list check needs outbound API (deferred).
+    A.3.2  Min 12 chars, no complexity. Stronger; slightly worse UX;
+           uncommon.
+    A.3.3  Min 8 chars + upper + lower + digit + symbol. Familiar;
+           NIST 800-63B discouraged (predictable patterns).
+    A.3.4  Min 8 chars only — no policy beyond length. Minimal; same as
+           A.3.1 without the NIST framing.
+
+  Recommendation: A.3.1 — min 8 chars; no complexity; breach-list check
+  (HIBP) deferred to commercial.
+  SETTLED: A.3.1.
+
+4. [3.3]-A.4 — Email normalisation
+
+  Teaching: the email is the identity key — used for login, password
+  reset, verification. Case sensitivity and whitespace must be settled
+  so Foo@x.com and foo@x.com are the same account.
+
+  Options:
+    A.4.1  Lowercase + trim on input; store lowercase; unique index on
+           lowercase email. Prevents duplicate accounts; standard.
+    A.4.2  Preserve case; case-insensitive compare at login. Storage
+           preserves display; comparison adds a lookup step.
+    A.4.3  No normalisation. Duplicates possible; not recommended.
+
+  Recommendation: A.4.1 — lowercase + trim on input; store lowercase;
+  unique index.
+  SETTLED: A.4.1.
+
+5. [3.3]-A.5 — Login failure handling
+
+  Teaching: on wrong email or wrong password — what does the user see?
+  Generic error prevents account enumeration. Account lockout is a DoS
+  vector and requires email delivery to unlock; rate limiting lives at
+  [3.10]. The question: generic or specific errors; lockout or no
+  lockout.
+
+  Options:
+    A.5.1  Generic error "invalid credentials" for wrong email OR wrong
+           password; no lockout; rate limit at [3.10]; same response
+           timing for both paths. No enumeration; DoS-resistant;
+           standard.
+    A.5.2  Specific errors (email not found / wrong password). Better
+           UX; leaks account existence.
+    A.5.3  Account lockout after N failures. Brute-force protection;
+           DoS vector; needs unlock email (B.5).
+
+  Recommendation: A.5.1 — generic "invalid credentials"; no lockout;
+  rate limit is [3.10]; identical response timing.
+  SETTLED: A.5.1.
+
+--------------------------------------------------------------------------------
+PART B — ACCOUNT LIFECYCLE FLOWS
+--------------------------------------------------------------------------------
+
+6. [3.3]-B.1 — Email verification
+
+  Teaching: the email_verified field exists on the user row. Does the
+  user have to verify their email before using the account? At self-
+  consumption there is one user (you) — verification has no practical
+  value; email delivery (B.5) may not be configured. Aspect 7
+  (progressive activation) — the field is reserved; the flow activates
+  when SMTP is configured.
+
+  Options:
+    B.1.1  Send verification email if SMTP configured (B.5); login
+           allowed regardless; no feature gate at self-consumption;
+           commercial phase adds gates for premium/billing. Field
+           reserved; flow activates when email delivery exists; no
+           self-consumption friction.
+    B.1.2  Send verification email; login blocked until verified.
+           Stronger commercial posture; self-consumption blocks the
+           only user if SMTP is not configured.
+    B.1.3  No email verification at all (deferred to commercial).
+           Simplest; field unused at self-consumption.
+
+  Recommendation: B.1.1 — email sent when SMTP configured; no login
+  block; no feature gate at self-consumption; commercial phase may gate
+  premium/billing.
+  SETTLED: B.1.1.
+
+7. [3.3]-B.2 — Password reset
+
+  Teaching: user forgets password → needs a way back in. Email-based
+  single-use token is standard. At self-consumption you can reset via
+  DB; the flow needs email delivery to be useful.
+
+  Options:
+    B.2.1  Email-based — POST /auth/reset-request → email with single-
+           use token (TTL 30 min) → POST /auth/reset-confirm with token
+           + new password → all sessions invalidated. Standard; safe;
+           requires B.5 email delivery.
+    B.2.2  Admin-only reset (DB update). At self-consumption this is
+           what you'd do anyway; no email needed; no commercial path.
+    B.2.3  Security questions. Weaker than email; not recommended.
+
+  Recommendation: B.2.1 — email-based single-use token (TTL 30 min);
+  all sessions invalidated on confirm; activates when B.5 email delivery
+  is configured.
+  SETTLED: B.2.1.
+
+8. [3.3]-B.3 — Password change (logged-in)
+
+  Teaching: logged-in user changes their own password. Requires current
+  password (proof of identity); new password enters policy (A.3);
+  sessions invalidated (B.6).
+
+  Options:
+    B.3.1  Current password required; new password checked against
+           policy; all sessions invalidated except the current one (or
+           all — B.6 decides); returns 204. Standard UX; proof of
+           identity.
+    B.3.2  No current password check. Risk if session is hijacked.
+    B.3.3  Current password + email confirmation. Extra friction; not
+           necessary.
+
+  Recommendation: B.3.1 — current password required; new password
+  validated; session invalidation per B.6.
+  SETTLED: B.3.1.
+
+9. [3.3]-B.4 — Email change
+
+  Teaching: user wants to change their login email. Changing identity is
+  sensitive — must prove control of the account. Standard: confirm via
+  link to the NEW email (proves new email is reachable); optionally
+  notify old email.
+
+  Options:
+    B.4.1  POST /users/me/email with new email → send confirm token to
+           NEW email → confirm via link → email updated; notify OLD
+           email. Proves new email reachable; standard; doesn't require
+           old email access (user may have lost it).
+    B.4.2  Confirm via OLD email. Proves current account; fails if old
+           email is lost.
+    B.4.3  Confirm via both old AND new. Maximum proof; friction; two
+           emails.
+
+  Recommendation: B.4.1 — confirm new email via link to new email;
+  notify old email (informational); email_verified resets to false on
+  change.
+  SETTLED: B.4.1.
+
+10. [3.3]-B.5 — Email delivery
+
+  Teaching: email is needed for verification (B.1), password reset (B.2),
+  email change (B.4), and commercial docs ([0.1]-D.6.1). At self-
+  consumption no SMTP is configured — email flows are inactive. Commercial
+  needs delivery. The question: what delivery mechanism, and is it
+  active now or later?
+
+  Options:
+    B.5.1  SMTP via config (SMTP_HOST, SMTP_PORT, SMTP_USER,
+           SMTP_PASSWORD, SMTP_FROM in creds/secrets.env); provider-
+           agnostic; deferred activation — at self-consumption no SMTP
+           is configured so email flows are no-ops with a clear log
+           message. Provider-agnostic; activates when SMTP is
+           configured; no vendor lock-in.
+    B.5.2  Transactional provider (SendGrid, Mailgun, Postmark) — API
+           key + SDK. Simpler at commercial; vendor lock-in; needs
+           commercial setup.
+    B.5.3  No email at self-consumption; activate at commercial. Same
+           effect as B.5.1 — just framing.
+
+  Recommendation: B.5.1 — SMTP config-driven; provider-agnostic;
+  deferred activation at self-consumption (no SMTP configured → email
+  flows log "email delivery not configured" and no-op).
+  SETTLED: B.5.1.
+
+11. [3.3]-B.6 — Session invalidation on credential changes
+
+  Teaching: [0.2]-C.5.1 settled server-side sessions; [1.4] settled
+  session cookie auth. When a credential changes (password change,
+  password reset, email change), the security expectation is that other
+  sessions are invalidated — a compromised session must not persist.
+
+  Options:
+    B.6.1  Password change / reset / email change → invalidate ALL
+           sessions; user re-logs in. Security-conscious; forces re-
+           login everywhere; standard for sensitive changes.
+    B.6.2  Invalidate all EXCEPT the current session. Keeps the user
+           logged in; compromised sessions invalidated.
+    B.6.3  Invalidate the current session only. Weakest; other sessions
+           persist.
+
+  Recommendation: B.6.1 — invalidate ALL sessions on password change /
+  reset / email change; user re-logs in.
+  SETTLED: B.6.1.
+
+--------------------------------------------------------------------------------
+PART C — OAUTH INTEGRATION
+--------------------------------------------------------------------------------
+
+12. [3.3]-C.1 — OAuth setup
+
+  Teaching: [0.1]-C.4.2 settled email + password + OAuth (Google/
+  GitHub); [0.2]-C.6.1 settled Authlib as the OAuth library; [0.7]
+  inventory listed GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET /
+  GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET / OAUTH_REDIRECT_URI /
+  VITE_OAUTH_REDIRECT_URI. [3.1]-B.6.1 settled the auth paths with
+  {provider} — GET /api/v1/auth/oauth/{provider} + /callback. Providers:
+  google, github.
+
+  Options:
+    C.1.1  Authlib with per-provider config in creds/secrets.env + .env;
+           providers = google | github; enabled providers exposed on a
+           /api/v1/auth/providers endpoint (or hardcoded). Matches
+           [3.1]-B.6.1; Authlib handles the OAuth dance; per-provider
+           credentials.
+    C.1.2  One provider at a time. Simpler; [0.1]-C.4.2 settled both.
+    C.1.3  No OAuth (deferred). Contradicts [0.1]-C.4.2.
+
+  Recommendation: C.1.1 — Authlib; google + github; per-provider
+  credentials in creds/secrets.env; callback path per [3.1]-B.6.1 with
+  C.3 reconciliation.
+  SETTLED: C.1.1.
+
+13. [3.3]-C.2 — State parameter / CSRF
+
+  Teaching: OAuth flows are vulnerable to CSRF attacks (attacker
+  initiates a flow with their own provider account, tricks victim into
+  completing). The state parameter protects against this — Authlib
+  handles it when configured.
+
+  Options:
+    C.2.1  Authlib's built-in state parameter — generated per OAuth
+           init, validated on callback, stored in session; CSRF-safe.
+           Standard; Authlib handles it; no manual code.
+    C.2.2  No state parameter. CSRF vulnerability; not recommended.
+    C.2.3  Custom CSRF token. Reimplements Authlib's built-in.
+
+  Recommendation: C.2.1 — Authlib's built-in state parameter validation.
+  SETTLED: C.2.1.
+
+14. [3.3]-C.3 — Callback path reconciliation ([0.7]-C.6 vs [3.1]-B.6.1)
+
+  Teaching: [0.7]-C.6's example showed OAUTH_REDIRECT_URI=http://
+  localhost:8001/api/v1/auth/callback — no {provider} segment.
+  [3.1]-B.6.1 settled the callback path as /api/v1/auth/oauth/{provider}/
+  callback and noted the reconciliation was deferred to [3.3]. Now: the
+  path needs finalising and the env var shape updated.
+
+  Options:
+    C.3.1  Confirm [3.1]-B.6.1 path: /api/v1/auth/oauth/{provider}/
+           callback; retire [0.7]-C.6's single OAUTH_REDIRECT_URI
+           example via appendium; per-provider env vars —
+           GOOGLE_OAUTH_REDIRECT_URI, GITHUB_OAUTH_REDIRECT_URI (or one
+           OAUTH_REDIRECT_URI_TEMPLATE with {provider}). Path is
+           provider-parametrized; each provider can have its own
+           registered URL; standard.
+    C.3.2  Revert [3.1]-B.6.1 to /api/v1/auth/callback?provider=google.
+           Query param instead of path segment; less REST-idiomatic.
+    C.3.3  Two separate paths: /api/v1/auth/google/callback +
+           /api/v1/auth/github/callback. Explicit; more paths; adds two
+           endpoint registrations.
+
+  Recommendation: C.3.1 — confirm /api/v1/auth/oauth/{provider}/callback;
+  retire [0.7]-C.6 example via appendium; per-provider env vars
+  GOOGLE_OAUTH_REDIRECT_URI + GITHUB_OAUTH_REDIRECT_URI.
+  SETTLED: C.3.1.
+
+15. [3.3]-C.4 — Account linking rules
+
+  Teaching: a user registers with email + password, then later signs in
+  with Google using the same email. Two accounts? Linked? Or — an OAuth
+  user first, then later tries email login. What happens?
+
+  Options:
+    C.4.1  Auto-link IF provider email is verified (Google
+           email_verified=true; GitHub primary verified email); if
+           OAuth account is new → create new user; if OAuth email
+           matches existing account → link OAuth provider to existing
+           user. Standard UX; no duplicate accounts; requires provider-
+           verified email.
+    C.4.2  Reject auto-link; require explicit "link account" action
+           from logged-in user. Safer (no takeover via provider email);
+           more friction; requires UX for linking.
+    C.4.3  Always create new account; no auto-link. Account
+           fragmentation; confusing.
+
+  Recommendation: C.4.1 — auto-link on provider-verified email; new
+  account if no match; both providers must supply a verified email.
+  SETTLED: C.4.1.
+
+16. [3.3]-C.5 — OAuth-created user record
+
+  Teaching: when the OAuth callback returns a new user (no existing
+  match), what does the user row look like? Email verified? Password
+  set? Profile fields?
+
+  Options:
+    C.5.1  OAuth user created with email_verified=true (trusted from
+           provider); password_hash=null (OAuth-only user); profile
+           row created; user can later set a password (adds
+           password_hash — becomes both email+pwd and OAuth). Trusts
+           provider's verified email; OAuth-only user can't login with
+           email+pwd until password is set.
+    C.5.2  email_verified=false; must verify separately. Extra step;
+           provider already verified.
+    C.5.3  Must set a password during OAuth signup. Forces second
+           factor; breaks OAuth UX.
+
+  Recommendation: C.5.1 — email_verified=true from provider;
+  password_hash=null; profile row created; user can set a password
+  later.
+  SETTLED: C.5.1.
+
+17. [3.3]-C.6 — OAuth edge cases
+
+  Teaching: a few cases need a rule: provider returns no email (GitHub
+  users can hide their email); OAuth-only user tries email login (no
+  password_hash); OAuth-only user wants to set a password; provider
+  email not verified.
+
+  Options:
+    C.6.1  No-email → error "email required" (reject flow); OAuth-only
+           user tries email login → "invalid credentials" (no
+           enumeration, matches A.5.1); OAuth-only user sets password →
+           adds password_hash (works thereafter for both); provider
+           email unverified → reject with "verify email on provider".
+           Consistent with A.5.1's no-enumeration; safe defaults.
+    C.6.2  Looser handling — fallbacks per case. More UX but more edge
+           cases.
+    C.6.3  Strict — reject all edge cases with generic errors.
+           Simplest; loses cases that are recoverable.
+
+  Recommendation: C.6.1 — no-email rejected with a clear message;
+  OAuth-only user's email login → generic invalid credentials (no
+  enumeration); OAuth-only users can set a password later; provider
+  email unverified → reject with guidance.
+  SETTLED: C.6.1.
+
+--------------------------------------------------------------------------------
+PART D — SESSION MANAGEMENT
+--------------------------------------------------------------------------------
+
+18. [3.3]-D.1 — Session storage
+
+  Teaching: [0.2]-C.5.1 said "store in Redis/Postgres" — ambiguous.
+  [0.5]-B.6.1 settled Redis is ephemeral ("sessions/queue/counters
+  regenerate"). Session data is reconstructible (user re-logs in);
+  storing in Postgres makes sessions survive Redis restarts but adds DB
+  write per request.
+
+  Options:
+    D.1.1  Redis only — ephemeral; sessions lost on Redis restart (user
+           re-logs in); standard practice. Fast; no persistent storage
+           for ephemeral data; matches [0.5]-B.6.1.
+    D.1.2  Postgres only — sessions durable; survives restarts; DB
+           write per auth check. Slower; writes to a relational DB for
+           ephemeral data.
+    D.1.3  Redis primary + Postgres fallback. Hybrid; more complex; no
+           real benefit.
+
+  Recommendation: D.1.1 — Redis only; ephemeral; resolves [0.2]-C.5.1
+  ambiguity in favour of Redis; matches [0.5]-B.6.1's ephemeral stance.
+  SETTLED: D.1.1.
+
+19. [3.3]-D.2 — Session ID generation
+
+  Teaching: the session ID is the cookie's value; must be unguessable
+  (cryptographically random); URL-safe (it's a cookie value with no
+  special handling expected).
+
+  Options:
+    D.2.1  secrets.token_urlsafe(32) — 256 bits of entropy; URL-safe;
+           standard. Cryptographically random; URL-safe; standard.
+    D.2.2  UUID v4. Weaker randomness (122 bits); still fine; standard
+           format.
+    D.2.3  Custom. Not recommended.
+
+  Recommendation: D.2.1 — secrets.token_urlsafe(32).
+  SETTLED: D.2.1.
+
+20. [3.3]-D.3 — Cookie attributes
+
+  Teaching: [0.2]-C.5.1 settled HTTP-only cookie; the rest of the
+  attributes need settling. Secure requires HTTPS — at self-consumption
+  we run HTTP on the internal network; commercial is HTTPS. The Secure
+  flag must be conditional or the cookie won't be sent over HTTP at
+  self-consumption.
+
+  Options:
+    D.3.1  HttpOnly + SameSite=Lax + Path=/ + Secure config-driven
+           (true at HTTPS/commercial; false at HTTP/self-consumption).
+           HttpOnly blocks JS access; SameSite=Lax blocks cross-site
+           CSRF; Secure config-driven; works at both self-consumption
+           and commercial.
+    D.3.2  HttpOnly + SameSite=Strict + Secure config-driven. Stricter
+           CSRF posture; breaks OAuth callback (the redirect back from
+           provider is cross-site → cookie not sent with Strict).
+    D.3.3  HttpOnly + Secure always. Breaks self-consumption over HTTP
+           (cookie won't be sent).
+
+  Recommendation: D.3.1 — HttpOnly, SameSite=Lax, Path=/, Secure
+  config-driven.
+  SETTLED: D.3.1.
+  NOTE: SameSite=Lax (not Strict) is required so the OAuth callback
+  redirect (a cross-site top-level navigation) still carries the
+  session cookie the state parameter lives in.
+
+21. [3.3]-D.4 — TTL (absolute + idle)
+
+  Teaching: sessions expire. Absolute TTL caps total lifetime regardless
+  of activity; idle TTL caps inactivity. Both should exist — a stolen
+  session should die eventually even if actively used; an unused session
+  should expire fast.
+
+  Options:
+    D.4.1  Absolute TTL = 30 days; idle TTL = 7 days (Redis TTL) —
+           sessions expire after 30 d regardless of activity, or 7 d of
+           inactivity. Balanced security/UX; standard.
+    D.4.2  Absolute only = 30 days. Simpler; a stolen session lives up
+           to 30 days.
+    D.4.3  Idle only = 7 days. No absolute cap; a stolen session lives
+           forever if used.
+    D.4.4  Long session = 1 year. Bad for security; convenient.
+
+  Recommendation: D.4.1 — absolute 30 d, idle 7 d (Redis TTL);
+  constants in constants.py.
+  SETTLED: D.4.1.
+
+22. [3.3]-D.5 — Session rotation
+
+  Teaching: rotating the session ID on certain events prevents session-
+  fixation attacks. Standard: rotate on login; rotate on password change
+  (also invalidate others — B.6).
+
+  Options:
+    D.5.1  Rotate on login (new session ID issued); rotate on password
+           change (all sessions invalidated + new one for the current
+           session); no rotation on every request. Standard; prevents
+           fixation; low overhead.
+    D.5.2  No rotation. Session fixation risk.
+    D.5.3  Rotate on every request. Prevents fixation completely; high
+           overhead.
+
+  Recommendation: D.5.1 — rotate on login + password change; no per-
+  request rotation.
+  SETTLED: D.5.1.
+
+23. [3.3]-D.6 — Invalidation triggers
+
+  Teaching: what events invalidate sessions? Logout (current),
+  credential changes (B.6 — all), account deletion ([1.5]-C.4.1 — all).
+  A "log out everywhere" action is a user-facing convenience.
+
+  Options:
+    D.6.1  Logout → current session; password change / reset / email
+           change → ALL (B.6.1); account deletion → ALL; POST /auth/
+           logout-all → ALL sessions for the user. Comprehensive; user-
+           controllable.
+    D.6.2  Fewer triggers. Missing per-session management.
+    D.6.3  More triggers — invalidate on any profile change. Over-
+           invalidation; annoying.
+
+  Recommendation: D.6.1 — logout current; credential changes all;
+  account deletion all; POST /auth/logout-all endpoint for "log out
+  everywhere".
+  SETTLED: D.6.1.
+
+24. [3.3]-D.7 — Concurrent sessions
+
+  Teaching: can a user be logged in on multiple devices simultaneously?
+  Device A (laptop) + Device B (phone) — both have session cookies.
+  Standard: yes, multiple sessions allowed. Optionally, the user can
+  view and revoke their sessions.
+
+  Options:
+    D.7.1  Multiple sessions allowed; a session list view (view +
+           revoke per session) — this is a profile feature, defer to
+           [3.4] or Phase 4. Standard; safe; user can manage if needed.
+    D.7.2  Single session — new login invalidates the old. Simpler;
+           poor UX on multi-device.
+    D.7.3  Multiple allowed; no management view. Simplest; no revoke-a-
+           single-session.
+
+  Recommendation: D.7.1 — multiple sessions allowed; the session list
+  view is a profile feature (deferred to [3.4] / Phase 4); POST /auth/
+  logout-all (D.6.1) is the bulk revoke.
+  SETTLED: D.7.1.
+
+--------------------------------------------------------------------------------
+PART E — LOGGED-IN-USER FOLLOW-UPS
+--------------------------------------------------------------------------------
+
+25. [3.3]-E.1 — Per-user yt-dlp cookies storage
+
+  Teaching: [1.1]-B.5.5 settled per-user yt-dlp cookies — encrypted at
+  rest; per-user isolated; never logged; rotatable; deleted with
+  account; expiry → clear error; re-upload. The storage location was
+  left open ("DB blob vs data/users/<user_id>/cookies.enc"). [0.5]
+  didn't settle a data/users/ subdir; [0.5]-B.4.1 settled data/downloads/
+  <user_id>/; [0.5]-B.7.1 settled data/tmp/<user_id>/<job_id>/.
+
+  Options:
+    E.1.1  DB blob — encrypted cookies_blob column on user row;
+           encrypted with SECRET_KEY from creds/secrets.env (Fernet or
+           AES-GCM); cascades on user deletion. Simplest; no new
+           directory; cascade delete free.
+    E.1.2  File — data/cookies/<user_id>.enc; encrypted; delete
+           separately. No DB schema change; needs a new subdir;
+           separate deletion.
+    E.1.3  File under existing data/users/<user_id>/cookies.enc. New
+           subdir; not settled in [0.5].
+
+  Recommendation: E.1.1 — encrypted DB blob on the user row; cascades
+  on user deletion; SECRET_KEY encryption; upload endpoint
+  POST /api/v1/users/me/cookies + DELETE /api/v1/users/me/cookies
+  (cookies upload/delete); download hook in the worker decrypts → temp
+  file → --cookies → delete temp (per [1.1]-B.5.5).
+  SETTLED: E.1.1.
+
+26. [3.3]-E.2 — Re-auth for DELETE /users/me
+
+  Teaching: [3.1]-B.9.1 settled DELETE /api/v1/users/me with "recent
+  password confirmation or OAuth re-consent". The mechanism needs
+  settling — what is "recent", how does OAuth-only re-consent work.
+
+  Options:
+    E.2.1  Explicit re-auth at DELETE time — password users provide
+           current password in the DELETE body; OAuth-only users go
+           through an OAuth re-consent flow; no time window (re-entry
+           required every time). Maximum safety; standard for
+           destructive actions.
+    E.2.2  Window-based — if user authenticated within last 5 min, allow
+           without re-auth. More convenient; the window is a security
+           gap.
+    E.2.3  Email confirmation link. Requires email delivery; slower.
+
+  Recommendation: E.2.1 — explicit re-auth at DELETE time (password
+  body for password users; OAuth re-consent for OAuth-only users); no
+  time window.
+  SETTLED: E.2.1.
+
+27. [3.3]-E.3 — Turnstile for logged-in users
+
+  Teaching: [1.1]-B.5.6 settled Turnstile for anonymous users at
+  submission. Open item: also required for logged-in users? Logged-in
+  users have a session cookie — proving they are a real user; anonymous
+  users have no identity. The bot concern is mainly anonymous.
+
+  Options:
+    E.3.1  Turnstile only for anonymous; logged-in users bypass (session
+           cookie is the identity signal); [1.1]-B.5.6 unchanged.
+           Simplest; session cookie + tier cap already limit logged-in
+           abuse; no extra friction.
+    E.3.2  Turnstile for all (anonymous + logged-in). Extra friction;
+           no real benefit for logged-in.
+    E.3.3  Turnstile only for logged-in. Inverted; anonymous is the
+           bot-prone surface.
+
+  Recommendation: E.3.1 — Turnstile only for anonymous; logged-in
+  bypasses; [1.1]-B.5.6 stays as settled.
+  SETTLED: E.3.1.
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.3] is ALL-NEW for 1vid1ad — VoiceBuddy [3.3] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (27 settled decision points):
+  A.1–A.5   email + password auth core (registration; argon2; policy;
+            normalisation; login failure)
+  B.1–B.6   account lifecycle flows (verification; reset; password
+            change; email change; SMTP delivery; session invalidation)
+  C.1–C.6   OAuth integration (Authlib; state/CSRF; callback path
+            reconciliation; linking; OAuth user record; edge cases)
+  D.1–D.7   session management (storage — Redis; ID; cookie attributes;
+            TTL; rotation; invalidation; concurrency)
+  E.1–E.3   logged-in-user follow-ups (cookies storage; re-auth;
+            Turnstile scope)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.3]): [0.1]-C.4.2 (email + password + OAuth Google/GitHub);
+[0.1]-C.5.1 + A1 (multi-user + anonymous); [0.1]-D.6.1 (commercial docs
+before charging); [0.2]-C.5.1 (server-side sessions; HTTP-only cookie);
+[0.2]-C.6.1 (Authlib + passlib/argon2); [0.4]-E.3.1 (3.3 → api/ +
+services/auth/ + core/); [0.5]-A.8 (repo abeer:hosted; data/logs
+1vid1ad:hosted 2775); [0.5]-B.6.1 (Redis ephemeral); [0.7]-A.2 /
+B.5.1 (creds/secrets.env; SecretStr; fail-fast); [0.7]-C.6
+(OAUTH_REDIRECT_URI example — reconciled C.3.1); [1.1]-B.5.5 (per-user
+yt-dlp cookies); [1.1]-B.5.6 (Turnstile — scope confirmed E.3.1);
+[1.4]-C.1.1 (SSE session cookie); [1.5]-C.4.1 (hard delete on account
+deletion); [3.1]-B.6.1 (auth paths; callback path); [3.1]-B.9.1
+(re-auth for DELETE /users/me); [3.2]-B.1.1 (credentials: 'include');
+[3.2]-B.6.1 (event_token); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.3] is all-NEW.
+  VoiceBuddy [3.3] was different content. 1vid1ad [3.3] is the
+  authentication and account system. No inheritance; anchors from
+  earlier 1vid1ad subsections ([0.1], [0.2], [0.4], [0.5], [0.7],
+  [1.1], [1.4], [1.5], [3.1], [3.2]).
+
+Note 2 — [0.2]-C.5.1 ambiguity resolved.
+  [0.2]-C.5.1 said "server-side sessions; HTTP-only cookie; store in
+  Redis/Postgres". [3.3]-D.1.1 settles Redis-only (ephemeral) — matches
+  [0.5]-B.6.1's ephemeral stance. No change to [0.2]-C.5.1 as written
+  (it allowed either); [3.3]-D.1.1 is the pick.
+
+Note 3 — OAuth callback path reconciliation.
+  [0.7]-C.6 showed OAUTH_REDIRECT_URI=http://localhost:8001/api/v1/
+  auth/callback (no {provider} segment). [3.1]-B.6.1 settled the callback
+  path as /api/v1/auth/oauth/{provider}/callback and deferred the
+  reconciliation to [3.3]. [3.3]-C.3.1 confirms the [3.1]-B.6.1 path
+  and retires [0.7]-C.6's example via a [0.7] appendium; per-provider
+  env vars GOOGLE_OAUTH_REDIRECT_URI + GITHUB_OAUTH_REDIRECT_URI.
+
+Note 4 — Session cookie SameSite=Lax (not Strict).
+  SameSite=Strict breaks the OAuth callback — the provider redirect is
+  a cross-site top-level navigation; a Strict cookie is not sent with
+  it, and the state parameter (stored in the session) would be lost on
+  callback. SameSite=Lax still blocks cross-site CSRF on state-changing
+  requests (POST/subresource) while allowing top-level navigations
+  (which is what the OAuth redirect is). This nuance is why D.3.1
+  chose Lax over Strict.
+
+Note 5 — Per-user yt-dlp cookies storage — DB blob.
+  [1.1]-B.5.5 left the storage location open (DB blob vs file). [3.3]-
+  E.1.1 picks the DB blob: encrypted cookies_blob column on user row;
+  SECRET_KEY encryption; cascades on user deletion (free — no separate
+  file cleanup). Worker downloads cookies to a temp file → --cookies →
+  delete temp (per [1.1]-B.5.5). Upload/delete endpoints:
+  POST /api/v1/users/me/cookies + DELETE /api/v1/users/me/cookies.
+
+Note 6 — Turnstile scope.
+  [1.1]-B.5.6 settled Turnstile for anonymous. [3.3]-E.3.1 confirms
+  logged-in users bypass — the session cookie IS the identity signal;
+  the per-user tier cap ([1.3]-B.1.1) is the abuse bound for logged-in.
+  No change to [1.1]-B.5.6; scope confirmed.
+
+Note 7 — Re-auth for DELETE /users/me — mechanism settled.
+  [3.1]-B.9.1 said "recent password confirmation or OAuth re-consent"
+  without mechanism. [3.3]-E.2.1 settles: explicit re-auth at DELETE
+  time (password body for password users; OAuth re-consent for OAuth-
+  only users); no time window.
+
+Note 8 — Session invalidation on credential changes.
+  [3.3]-B.6.1 + D.6.1 — password change / reset / email change → ALL
+  sessions invalidated; account deletion → ALL; logout → current; POST
+  /auth/logout-all → ALL. Consistent across Parts B and D.
+
+Note 9 — Email delivery deferred activation.
+  [3.3]-B.5.1 — SMTP config-driven; provider-agnostic; deferred
+  activation at self-consumption (no SMTP configured → email flows
+  log "email delivery not configured" and no-op). Email verification
+  (B.1.1), password reset (B.2.1), email change (B.4.1) flows are
+  dormant at self-consumption; activate when SMTP configured at
+  commercial.
+
+Note 10 — Password reset requires email delivery.
+  [3.3]-B.2.1 — email-based single-use token TTL 30 min. Dormant at
+  self-consumption (B.5.1). At self-consumption, use DB-level admin
+  update if needed. At commercial, SMTP activates the flow.
+
+Note 11 — Argon2id params in constants.
+  [3.3]-A.2.1 — passlib defaults (time_cost=3, memory_cost=65536,
+  parallelism=4). Params in constants.py; amendment evidence trail via
+  [0.7]-D.6 if amended.
+
+Note 12 — Password policy NIST 800-63B.
+  [3.3]-A.3.1 — min 8; no complexity; HIBP breach-list check deferred.
+  NIST 800-63B discourages forced complexity (predictable patterns).
+  Breach-list check needs outbound API (HIBP) — deferred to commercial
+  phase.
+
+Note 13 — Login failure handling — generic, no lockout, same timing.
+  [3.3]-A.5.1 — generic "invalid credentials" for wrong email or wrong
+  password; identical response timing (defends against timing-based
+  enumeration); no account lockout (DoS vector); rate limit at [3.10].
+
+Note 14 — Same UIDs/GIDs; auth module runs as service user.
+  [0.5]-A.8 — repo abeer:hosted; data/logs 1vid1ad:hosted 2775. The
+  auth module runs as the `1vid1ad` service user (systemd unit User=
+  1vid1ad); read access to code via group hosted; write access to data/
+  logs via 2775.
+
+Note 15 — OAuth auto-link security.
+  [3.3]-C.4.1 — auto-link ONLY if the provider email is verified
+  (Google email_verified=true; GitHub primary verified email). This
+  prevents takeover — an unverified provider email matching an existing
+  account would otherwise link the provider to the existing account
+  without proof. Providers that don't supply a verified email are
+  rejected at C.6.1.
+
+Note 16 — OAuth user email_verified=true.
+  [3.3]-C.5.1 — OAuth-created users start with email_verified=true
+  (trusted from the provider's verified email). Email + password users
+  start with email_verified=false (B.1.1 — no gate at self-consumption;
+  commercial may gate).
+
+Note 17 — OAuth-only user edge cases.
+  [3.3]-C.6.1 — no-email rejected ("email required"); OAuth-only user's
+  email login → generic "invalid credentials" (no enumeration, matches
+  A.5.1); OAuth-only user can set a password later (adds password_hash
+  → dual mode); provider email unverified → reject with guidance
+  ("verify email on provider").
+
+Note 18 — Pending appendiums triggered by [3.3].
+  [0.7] appendium — retire [0.7]-C.6's OAUTH_REDIRECT_URI example (no
+  {provider} segment) in favour of per-provider env vars
+  GOOGLE_OAUTH_REDIRECT_URI + GITHUB_OAUTH_REDIRECT_URI (from C.3.1).
+  [1.1] appendium — [1.1]-B.5.5 cookies storage location settled to DB
+  blob at [3.3]-E.1.1 (was open at [1.1]).
+  [1.1] appendium — [1.1]-B.5.6 Turnstile scope confirmed anonymous-
+  only at [3.3]-E.3.1 (was open at [1.1]).
+  [3.1] appendium — [3.1]-B.9.1 re-auth mechanism settled at [3.3]-
+  E.2.1 (was "recent password confirmation or OAuth re-consent").
+
+Note 19 — Aspects honoured.
+  Modularity — services/auth/ is a module; sub-concerns (hashing, OAuth,
+  session, email) separable; auth module replaceable.
+  Parallel CPU/GPU — no GPU-relevant work in auth.
+  Monetization-readiness — auth is the prerequisite for tier gating;
+  OAuth providers additive; commercial privacy (GDPR right-to-erasure)
+  can attach at [3.9] / commercial phase.
+  Portability — no absolute paths; secrets from creds/secrets.env;
+  session storage per-deployment (Redis).
+  Local-first — no external auth SaaS; OAuth providers user-triggered;
+  SMTP optional at self-consumption.
+  Reproducibility — pinned argon2/Authlib; deterministic session ID
+  generation; secret rotation evidence trail.
+  Progressive activation — email delivery deferred; verification flow
+  activates when SMTP configured; breach-list check deferred;
+  Turnstile-for-logged-in stays skipped.
+
+Note 20 — No new appendiums triggered by [3.3] at the decision level
+  (pending appendiums are cross-references to earlier writeups recording
+  the [3.3] decision; see Note 18).
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — auth. Sits above the
+  download pipeline (Phases 1–2) and the API contract ([3.1]); below
+  the profile ([3.4]), session/state ([3.5]), queue ([3.6]), tier
+  enforcement ([3.7]), ads ([3.8]), billing ([3.9]), rate limiting
+  ([3.10]); the frontend auth UI (Phase 4 [4.5]) consumes the auth
+  endpoints.
+
+POSITION
+  Phase 3, third subsection. Follows [3.1] (backend API & service
+  contract) and [3.2] (frontend–backend bridge). Precedes [3.4]
+  (profile), [3.5] (session & state), [3.6] (queue), [3.7] (tier
+  enforcement), [3.8] (ads), [3.9] (billing), [3.10] (rate limiting).
+
+PREDECESSOR
+  [0.1] (email+pwd+OAuth; multi-user; anonymous; commercial docs);
+  [0.2] (server-side sessions; Authlib + passlib/argon2);
+  [0.4]-E.3.1 (services/auth/ home); [0.5]-A.8 (permissions);
+  [0.5]-B.6.1 (Redis ephemeral); [0.7] inventory (auth parameter
+  names); [1.1]-B.5.5 / B.5.6 (cookies; Turnstile); [1.4]-C.1.1 (SSE
+  session cookie); [1.5]-C.4.1 (hard delete on account deletion);
+  [3.1]-B.6.1 (auth paths); [3.1]-B.9.1 (re-auth); [3.2]-B.1.1
+  (credentials: 'include').
+
+SUCCESSOR
+  [3.4] profile (owns /users/me fields; the session list view per
+  D.7.1); [3.5] session & state (owns Zustand store shapes; the auth
+  state slice); [3.6] queue (POST /jobs enqueue mechanics — uses the
+  session); [3.7] tier enforcement (tier from user row; 4K gate;
+  playlist cap pre-enqueue — auth identifies the user);
+  [3.8] ads (ad-serving mechanics; per-tier); [3.9] billing (Stripe
+  mechanics; Idempotency-Key pattern; entitlement from the user row);
+  [3.10] rate limiting (login rate limit; per-IP for anonymous;
+  submission rate limit); Phase 4 [4.5] auth UI (login, register,
+  OAuth buttons, password reset); devTracker (services/auth/ modules;
+  api/ router; core/ security; SMTP config; worker cookie decrypt
+  hook); deployTracker (HTTPS + Secure cookie; SMTP provider at
+  commercial; OAuth app registration); dollarTracker (billing gating
+  via the user row; commercial privacy flows).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.2] stack (Authlib;
+                       passlib/argon2; sessions); [0.4] layout;
+                       [0.5] paths/permissions; [0.7] config policy;
+                       [1.1] per-user cookies; Turnstile; [1.4] SSE
+                       auth; [1.5] account deletion; [3.1] auth paths
+                       + re-auth; [3.2] bridge (credentials: 'include';
+                       event_token); engineer direction (confirm all
+                       recommendations).
+Processing           : settle the email+password auth core (registration;
+                       argon2; policy; normalisation; login failure);
+                       account lifecycle flows (verification; reset;
+                       change; SMTP delivery; session invalidation);
+                       OAuth integration (Authlib; CSRF state; callback
+                       path; linking; user record; edge cases); session
+                       management (storage — Redis; ID; cookie
+                       attributes; TTL; rotation; invalidation;
+                       concurrency); logged-in-user follow-ups (cookies
+                       storage; re-auth; Turnstile scope).
+Output               : the [3.3] spec — the complete auth and account
+                       system: credential verification, lifecycle
+                       flows, OAuth, session lifecycle, follow-ups.
+Software / libraries : Authlib (OAuth providers); passlib/argon2
+                       (password hashing); Python secrets (session ID
+                       generation); Redis (session store; sessions /
+                       counters ephemeral); Pydantic (validation;
+                       SecretStr); SMTP (email delivery — deferred at
+                       self-consumption); Fernet / AES-GCM (cookies
+                       encryption at rest).
+Pipeline position    : pipeline stage 3 — auth (Phase 3, third
+                       subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.3] is the auth and account system. [0.1]-C.4.2 settled email +
+  password + OAuth Google/GitHub; [0.1]-C.5.1 + A1 settled multi-user
+  + anonymous; [0.2]-C.5.1 settled server-side sessions with HTTP-only
+  cookie (ambiguity: Redis vs Postgres); [0.2]-C.6.1 settled Authlib +
+  passlib/argon2; [0.4]-E.3.1 mapped 3.3 to api/ + services/auth/ +
+  core/ (security); [0.5]-B.6.1 settled Redis ephemeral; [0.7]
+  inventory settled the auth parameter names; [1.1]-B.5.5 settled
+  per-user yt-dlp cookies (storage open); [1.1]-B.5.6 settled Turnstile
+  anonymous (logged-in open); [1.4]-C.1.1 settled SSE auth via session
+  cookie; [1.5]-C.4.1 settled hard delete on account deletion;
+  [3.1]-B.6.1 settled auth paths (callback reconciliation deferred);
+  [3.1]-B.9.1 settled DELETE /users/me re-auth (mechanism open);
+  [3.2]-B.1.1 settled credentials: 'include' on the bridge; [3.2]-B.6.1
+  settled per-job event_token. [3.3] settles the mechanics and closes
+  the open items.
+
+Suggestions (if any)
+  Part A — auth core: register auto-login (A.1.2); argon2id passlib
+    defaults (A.2.1); NIST 800-63B min 8 (A.3.1); lowercase + trim
+    email normalisation + unique index (A.4.1); generic "invalid
+    credentials" + no lockout + same timing (A.5.1).
+  Part B — lifecycle: verification flow activates when SMTP configured,
+    no gate at self-consumption (B.1.1); email-based reset TTL 30 min
+    (B.2.1); password change requires current password (B.3.1); email
+    change confirms new email (B.4.1); SMTP config-driven deferred
+    activation (B.5.1); invalidate ALL sessions on credential change
+    (B.6.1).
+  Part C — OAuth: Authlib; google + github; per-provider creds (C.1.1);
+    Authlib built-in state param (C.2.1); callback path
+    /api/v1/auth/oauth/{provider}/callback confirmed; retire [0.7]-C.6
+    example; per-provider env vars (C.3.1); auto-link on verified
+    provider email (C.4.1); email_verified=true, password_hash=null
+    (C.5.1); no-email rejected, generic credentials, set password
+    later, unverified provider email rejected (C.6.1).
+  Part D — session: Redis only (D.1.1); token_urlsafe(32) (D.2.1);
+    HttpOnly + SameSite=Lax + Path=/ + Secure config-driven (D.3.1);
+    absolute 30 d / idle 7 d TTL (D.4.1); rotate on login + password
+    change (D.5.1); logout current, credential change + account
+    deletion + logout-all → ALL (D.6.1); multiple sessions allowed,
+    session list view deferred (D.7.1).
+  Part E — follow-ups: cookies encrypted DB blob (E.1.1); explicit
+    re-auth at DELETE (E.2.1); Turnstile anonymous-only (E.3.1).
+
+Recommendation
+  Adopt the chosen items. Register auto-logins; argon2id with passlib
+  defaults (params in constants); password policy NIST 800-63B (min 8;
+  no complexity; HIBP deferred); email normalisation lowercase; generic
+  login error, no lockout, identical timing. Email verification flow
+  activates when SMTP configured (B.5.1 — provider-agnostic;
+  deferred at self-consumption); password reset email-based single-use
+  token TTL 30 min; credential changes invalidate ALL sessions. OAuth
+  via Authlib; state param built-in; callback path per [3.1]-B.6.1
+  confirmed ([0.7]-C.6 example retired; per-provider env vars); auto-
+  link on provider-verified email; OAuth user email_verified=true,
+  password_hash=null; edge cases handled safely. Session store Redis-
+  only (resolves [0.2]-C.5.1 ambiguity); session ID
+  token_urlsafe(32); cookie HttpOnly + SameSite=Lax + Path=/ + Secure
+  config-driven; TTL 30 d absolute / 7 d idle; rotation on login +
+  password change; invalidation triggers confirmed; multiple sessions
+  allowed. Per-user cookies encrypted DB blob; DELETE /users/me
+  explicit re-auth; Turnstile anonymous-only (logged-in bypasses).
+
+Decision + reason
+  ADOPTED — engineer confirmed all five parts (A, B, C, D, E) after
+  consultation.
+  Settled content (cited by handle):
+    [3.3]-A.1  A.1.2   register → create + auto-login
+    [3.3]-A.2  A.2.1   argon2id passlib defaults (time_cost=3,
+                        memory_cost=65536, parallelism=4); params in
+                        constants.py
+    [3.3]-A.3  A.3.1   NIST 800-63B — min 8; no complexity; HIBP
+                        deferred
+    [3.3]-A.4  A.4.1   lowercase + trim; unique index on lowercase
+    [3.3]-A.5  A.5.1   generic "invalid credentials"; no lockout;
+                        same timing; rate limit [3.10]
+    [3.3]-B.1  B.1.1   email verification sent if SMTP configured;
+                        no login block; no feature gate at self-
+                        consumption
+    [3.3]-B.2  B.2.1   email-based password reset; single-use token
+                        TTL 30 min; all sessions invalidated
+    [3.3]-B.3  B.3.1   password change requires current password;
+                        session invalidation per B.6
+    [3.3]-B.4  B.4.1   email change confirm new email; notify old;
+                        email_verified resets to false
+    [3.3]-B.5  B.5.1   SMTP config-driven; provider-agnostic; deferred
+                        activation
+    [3.3]-B.6  B.6.1   password change / reset / email change → ALL
+                        sessions invalidated
+    [3.3]-C.1  C.1.1   Authlib; google + github; per-provider creds
+    [3.3]-C.2  C.2.1   Authlib built-in state param (CSRF)
+    [3.3]-C.3  C.3.1   callback path /api/v1/auth/oauth/{provider}/
+                        callback confirmed; [0.7]-C.6 example retired
+                        via appendium; per-provider env vars
+                        GOOGLE_OAUTH_REDIRECT_URI +
+                        GITHUB_OAUTH_REDIRECT_URI
+    [3.3]-C.4  C.4.1   auto-link on provider-verified email; new
+                        account if no match
+    [3.3]-C.5  C.5.1   OAuth user email_verified=true; password_hash=
+                        null; can set password later
+    [3.3]-C.6  C.6.1   no-email rejected; OAuth-only email login →
+                        generic invalid credentials; can set password;
+                        unverified provider email rejected with
+                        guidance
+    [3.3]-D.1  D.1.1   Redis only (ephemeral); resolves [0.2]-C.5.1
+                        ambiguity in favour of Redis
+    [3.3]-D.2  D.2.1   session ID secrets.token_urlsafe(32)
+    [3.3]-D.3  D.3.1   cookie HttpOnly + SameSite=Lax + Path=/ +
+                        Secure config-driven
+    [3.3]-D.4  D.4.1   absolute TTL 30 d; idle TTL 7 d; constants
+    [3.3]-D.5  D.5.1   rotate on login + password change; no per-
+                        request rotation
+    [3.3]-D.6  D.6.1   logout current; credential change + account
+                        deletion + logout-all → ALL
+    [3.3]-D.7  D.7.1   multiple sessions allowed; session list view
+                        deferred to [3.4]/Phase 4
+    [3.3]-E.1  E.1.1   per-user yt-dlp cookies encrypted DB blob
+                        (SECRET_KEY encryption; cascades); POST/DELETE
+                        /api/v1/users/me/cookies; worker decrypts →
+                        temp → --cookies → delete temp
+    [3.3]-E.2  E.2.1   explicit re-auth at DELETE /users/me (password
+                        body for password users; OAuth re-consent for
+                        OAuth-only; no time window)
+    [3.3]-E.3  E.3.1   Turnstile anonymous-only; logged-in bypasses;
+                        [1.1]-B.5.6 unchanged
+  Reason: filters — commercial-ready; modularity; consistency with
+  [0.2]-C.5.1 / C.6.1, [0.5]-B.6.1, [3.1]-B.6.1 / B.9.1, [1.1]-B.5.5
+  / B.5.6; security standard; local-first; reproducibility; progressive
+  activation.
+
+Contribution to pipeline
+  Pipeline stage 3 — auth (Phase 3, third subsection). Index: auth core;
+  account lifecycle flows; OAuth; session lifecycle; follow-ups.
+
+Expected output
+  The [3.3] spec — the complete auth and account system. Ties to project
+  goals (email+pwd+OAuth auth; multi-user + anonymous; commercial
+  readiness; commercial docs before charging) and portfolio value (clean
+  auth module; security-standard choices; reusable patterns).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Email + password auth core
+  A.1.2  register → create user + auto-login (201 + cookie); email
+         verification is a separate flow (B.1); no hard gate
+  A.2.1  argon2id — passlib defaults (time_cost=3, memory_cost=65536,
+         parallelism=4); params in constants.py
+  A.3.1  password policy — NIST 800-63B: min 8 chars; no complexity;
+         HIBP breach-list check deferred
+  A.4.1  email normalisation — lowercase + trim on input; store
+         lowercase; unique index on lowercase email
+  A.5.1  login failure — generic "invalid credentials" for wrong email
+         or password; no account lockout; identical response timing;
+         rate limit at [3.10]
+
+Part B — Account lifecycle flows
+  B.1.1  email verification — sent if SMTP configured; login allowed
+         regardless; no feature gate at self-consumption; commercial
+         may gate premium/billing
+  B.2.1  password reset — email-based single-use token TTL 30 min;
+         POST /auth/reset-request → email; POST /auth/reset-confirm →
+         new password; all sessions invalidated on confirm
+  B.3.1  password change (logged-in) — current password required; new
+         password validated against policy; session invalidation per
+         B.6; returns 204
+  B.4.1  email change — POST /users/me/email → confirm token to NEW
+         email → confirm → email updated; notify OLD email; email_
+         verified resets to false
+  B.5.1  email delivery — SMTP config (SMTP_HOST, SMTP_PORT, SMTP_USER,
+         SMTP_PASSWORD, SMTP_FROM in creds/secrets.env); provider-
+         agnostic; deferred activation at self-consumption (no SMTP
+         configured → email flows log "email delivery not configured"
+         and no-op)
+  B.6.1  session invalidation — password change / reset / email change
+         → ALL sessions invalidated; user re-logs in
+
+Part C — OAuth integration
+  C.1.1  Authlib; providers google | github; per-provider credentials
+         in creds/secrets.env (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
+         / GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET); callback path
+         per [3.1]-B.6.1 + C.3 reconciliation; enabled providers
+         exposed via /api/v1/auth/providers (or hardcoded)
+  C.2.1  Authlib built-in state parameter — generated per OAuth init;
+         validated on callback; stored in session; CSRF-safe
+  C.3.1  callback path confirmed: /api/v1/auth/oauth/{provider}/callback
+         ([3.1]-B.6.1); [0.7]-C.6 example retired via appendium;
+         per-provider env vars GOOGLE_OAUTH_REDIRECT_URI +
+         GITHUB_OAUTH_REDIRECT_URI
+  C.4.1  account linking — auto-link ONLY if provider email is verified
+         (Google email_verified=true; GitHub primary verified email);
+         new account if no match
+  C.5.1  OAuth user record — email_verified=true from provider;
+         password_hash=null (OAuth-only); profile row created; can set
+         password later (adds password_hash → dual mode)
+  C.6.1  OAuth edge cases — no-email rejected ("email required");
+         OAuth-only email login → generic "invalid credentials" (no
+         enumeration); OAuth-only user can set password; unverified
+         provider email → reject with guidance ("verify email on
+         provider")
+
+Part D — Session management
+  D.1.1  Redis only — ephemeral; sessions lost on Redis restart (user
+         re-logs in); resolves [0.2]-C.5.1 ambiguity in favour of
+         Redis; matches [0.5]-B.6.1
+  D.2.1  session ID = secrets.token_urlsafe(32) — 256 bits entropy;
+         URL-safe
+  D.3.1  cookie attributes — HttpOnly + SameSite=Lax + Path=/ + Secure
+         config-driven (true at HTTPS/commercial; false at HTTP/self-
+         consumption)
+  D.4.1  TTL — absolute 30 d; idle 7 d (Redis TTL); constants in
+         constants.py
+  D.5.1  rotation — rotate on login + password change; no per-request
+         rotation
+  D.6.1  invalidation triggers — logout current; password change /
+         reset / email change ALL; account deletion ALL; POST
+         /auth/logout-all → ALL sessions for the user
+  D.7.1  multiple sessions allowed; session list view (view + revoke
+         per session) is a profile feature — deferred to [3.4] / Phase 4;
+         logout-all is the bulk revoke
+
+Part E — Logged-in-user follow-ups
+  E.1.1  per-user yt-dlp cookies — encrypted cookies_blob column on
+         user row (SECRET_KEY encryption; Fernet or AES-GCM; cascades
+         on user deletion); POST /api/v1/users/me/cookies (upload);
+         DELETE /api/v1/users/me/cookies; worker decrypts → temp file
+         → --cookies → delete temp (per [1.1]-B.5.5)
+  E.2.1  re-auth for DELETE /users/me — explicit at DELETE time
+         (password body for password users; OAuth re-consent for OAuth-
+         only users); no time window
+  E.3.1  Turnstile only for anonymous; logged-in bypasses (session
+         cookie is identity signal; tier cap [1.3]-B.1.1 is the abuse
+         bound); [1.1]-B.5.6 unchanged
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - ARGON2_TIME_COST = 3
+  - ARGON2_MEMORY_COST = 65536
+  - ARGON2_PARALLELISM = 4
+  - PASSWORD_MIN_LENGTH = 8
+  - SESSION_COOKIE_NAME (e.g. "1vid1ad_session")
+  - SESSION_ABSOLUTE_TTL_SECONDS = 30 * 24 * 3600
+  - SESSION_IDLE_TTL_SECONDS = 7 * 24 * 3600
+  - RESET_TOKEN_TTL_SECONDS = 30 * 60
+  - COOKIE_SAMESITE = "Lax"
+  - COOKIE_PATH = "/"
+  - OAUTH_STATE_KEY (Authlib)
+  - EMAIL_VERIFICATION_TOKEN_TTL_SECONDS (default; e.g. 24 * 3600)
+  - EMAIL_CHANGE_TOKEN_TTL_SECONDS (default; e.g. 60 * 60)
+
+Config / secrets (inventory per [0.7])
+  - creds/secrets.env : SECRET_KEY (encryption key — cookies blob,
+    session signing if applicable); GOOGLE_CLIENT_SECRET;
+    GITHUB_CLIENT_SECRET; SMTP_PASSWORD; COOKIE_SECURE flag not secret
+    (config) but often named here
+  - .env (config)     : GOOGLE_CLIENT_ID; GITHUB_CLIENT_ID;
+    GOOGLE_OAUTH_REDIRECT_URI; GITHUB_OAUTH_REDIRECT_URI;
+    VITE_OAUTH_REDIRECT_URI; SMTP_HOST; SMTP_PORT; SMTP_USER;
+    SMTP_FROM; COOKIE_SECURE=true|false; SESSION_COOKIE_NAME
+
+Cross-references / amendments triggered
+  - [0.7] appendium — retire [0.7]-C.6's OAUTH_REDIRECT_URI example
+    (no {provider} segment) in favour of per-provider env vars
+    GOOGLE_OAUTH_REDIRECT_URI + GITHUB_OAUTH_REDIRECT_URI (from C.3.1)
+  - [1.1] appendium — [1.1]-B.5.5 cookies storage location settled to
+    DB blob at [3.3]-E.1.1 (was open)
+  - [1.1] appendium — [1.1]-B.5.6 Turnstile scope confirmed
+    anonymous-only at [3.3]-E.3.1 (was open)
+  - [3.1] appendium — [3.1]-B.9.1 re-auth mechanism settled at [3.3]-
+    E.2.1 (was "recent password confirmation or OAuth re-consent")
+  - [0.2]-C.5.1 — Redis vs Postgres ambiguity resolved by [3.3]-D.1.1
+    (Redis); no [0.2] amendment needed — [0.2]-C.5.1 allowed either;
+    [3.3]-D.1.1 is the pick
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.4] profile: owns /users/me field set; the session list view
+    (D.7.1 deferred to [3.4]/Phase 4); profile data storage schema
+  - [3.5] session & state: owns Zustand store shapes; the auth state
+    slice; client-side session state
+  - [3.6] queue: owns POST /jobs enqueue mechanics (auth identifies the
+    user)
+  - [3.7] tier enforcement: tier from user row; 4K gate; playlist cap
+    pre-enqueue
+  - [3.8] ads: ad-serving mechanics
+  - [3.9] billing: Stripe mechanics; Idempotency-Key pattern; user row
+    entitlement
+  - [3.10] rate limiting: login rate limit; per-IP for anonymous;
+    submission rate limit
+  - Phase 4 [4.5] auth UI: login, register, OAuth buttons, password
+    reset UI
+  - devTracker: services/auth/ modules (hashing, OAuth, session, email);
+    api/ auth router; core/ security; SMTP config; worker cookie
+    decrypt hook; constants
+  - deployTracker: HTTPS + Secure cookie; SMTP provider at commercial;
+    OAuth app registration (Google Cloud Console, GitHub OAuth App)
+  - dollarTracker: billing gating via user row; commercial privacy
+    flows (GDPR right-to-erasure)
+  - HIBP breach-list check — deferred to commercial
+  - Session list view (D.7.1) — deferred to [3.4]/Phase 4
+  - Email verification gating for commercial — deferred (B.1.1)
+  - OAuth providers enabled-exposure endpoint (/api/v1/auth/providers)
+    — confirm at [3.1] appendium or land at devTracker; the endpoint
+    wasn't in [3.1]'s settled inventory (B.6.1 was /auth/*); it may
+    be hardcoded in the frontend auth UI ([4.5])
+
+================================================================================
+END OF designTracker-3.3 WRITEUP
+================================================================================
