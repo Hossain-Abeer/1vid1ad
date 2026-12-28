@@ -749,6 +749,13 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
     Appendium A7: D.2.1 error_code set extended — validation_failed
                   ([2.4]-C.1.1; wrapper-side output validation gate).
                   See [1.1] writeup, appendium A7.
+    Appendium A8: B.4.1 + B.1.5 + B.7.1 amended — audio-only tier
+                  embeds metadata + thumbnail into the audio file
+                  (--embed-metadata --convert-thumbnails jpg
+                  --embed-thumbnail --parse-metadata
+                  "uploader:%(artist)s"); tier-specific -o templates
+                  (audio-only: %(title).150s-audio.%(ext)s). Video
+                  tiers unchanged. See [1.1] writeup, appendium A8.
 
 [x] 1.2  PLATFORM ABSTRACTION LAYER
     What  : Decide the adapter interface enabling later platforms beyond
@@ -1095,6 +1102,8 @@ CHANGES APPLIED (top of the tracker).
 
 - v1.6 : §11 teaching-presentation amendment — strict teaching item
          shape; per-part DECISION PROMPT placement; part-split preamble.
+         [1.1] appendium A8 — audio-only metadata + thumbnail embedding
+         + tier-specific -o template (appendium only; no version bump).
 - v1.5 : §3 subsection-retirement rule (retired numbers kept, not
          abolished or reused; categories a–e); Phase 2 complete — 2.4
          Output Validation settled; [1.1] appendium A7

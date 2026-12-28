@@ -1350,6 +1350,120 @@ END APPENDIUM A7
 ================================================================================
 
 
+
+================================================================================
+APPENDIUM A8 — amends [1.1]
+================================================================================
+Appended : 2026-12-28
+Amends   : [1.1] — Download engine core (B.4.1 sidecars; B.1.5 audio-only
+           tier selector; B.7.1 output template)
+Reason   : Engineer direction — audio-only tier should deliver a
+           self-contained mp3 with embedded metadata (title, artist) and
+           album art (thumbnail). Embedding writes inside the file —
+           a different mechanism from sidecars (which [1.1]-B.4.1
+           rejected). ffmpeg is already pinned ([0.2]-E.6.1) — no new
+           dependency; yt-dlp supports the flags natively — no custom
+           code.
+
+CHANGES
+
+  A8.1  B.4.1 amended — audio-only tier embeds metadata + thumbnail
+        Was : "no subtitles / thumbnails / info-JSON sidecar; metadata
+               via stdout JSON (C.1)"
+        Now : sidecars still rejected (no separate .jpg / .vtt / .json
+               files); audio-only tier ADDITIONALLY embeds metadata +
+               thumbnail INTO the audio file via yt-dlp's post-
+               processors; video tiers unchanged (no sidecars, no
+               embedding).
+               Rationale: embedded tags + album art are standard UX in
+               music players / podcasts — the mp3 is self-contained;
+               video files have no "album art" convention and gain
+               nothing user-visible from embedding.
+
+  A8.2  B.1.5 amended — audio-only tier selector gains embedding flags
+        Was : audio-only tier — bestaudio --extract-audio
+               --audio-format mp3
+        Now : audio-only tier — bestaudio --extract-audio
+               --audio-format mp3
+               --embed-metadata
+               --convert-thumbnails jpg
+               --embed-thumbnail
+               --parse-metadata "uploader:%(artist)s"
+               Flag roles:
+                 --embed-metadata       writes title (automatic from
+                                        info dict); other tags as
+                                        available
+                 --embed-thumbnail      embeds the thumbnail as album
+                                        art (ID3v2 APIC for MP3)
+                 --convert-thumbnails jpg — YouTube thumbnails are often
+                                        webp; some players do not decode
+                                        webp inside ID3v2 APIC; jpg
+                                        conversion avoids the gap
+                 --parse-metadata       maps uploader (channel name)
+                 "uploader:%(artist)s"  to the artist tag — YouTube
+                                        sets uploader, not artist; without
+                                        this the mp3's artist tag stays
+                                        empty
+               Title is automatic — no mapping needed.
+               Video tiers: selector unchanged (B.1.5).
+
+  A8.3  B.7.1 amended — tier-specific -o templates
+        Was : -o "<downloads>/<user_id>/%(title)s-%(height)sp.%(ext)s"
+               (with %(title).150s per [1.5]-A1.1)
+        Now : tier-specific -o templates built by the wrapper:
+                 video tiers : %(title).150s-%(height)sp.%(ext)s
+                               (unchanged — matches [1.5]-A1.1 and
+                               [0.6]-D.6.5)
+                 audio-only  : %(title).150s-audio.%(ext)s
+                               (audio-only has no height; without a
+                               separate template yt-dlp renders the
+                               missing field as NA → <title>-NAp.mp3 —
+                               ugly and contradicts [0.6]-D.6.5's
+                               <youtube_title>-<vid_quality>.<ext>,
+                               where vid_quality = "audio")
+               The wrapper knows the tier (B.1.5 settled the tier →
+               selector map); passing a tier-specific -o is one
+               branch — no yt-dlp template-language tricks needed.
+
+  A8.4  Downstream — no change required
+        - [1.5]-A1.1 (title slice %(title).150s) — applies to both
+          templates; unchanged
+        - [0.6]-D.6.5 (filename pattern <youtube_title>-<vid_quality>.
+          <ext> + -[n]) — vid_quality = "audio" for audio-only; fits
+          the pattern; unchanged
+        - [1.1]-C.2.1 (9 metadata fields — includes uploader, title,
+          thumbnail_url) — the embedding consumes fields already
+          captured; unchanged
+        - [2.1]-A.1.1 ("no post-processing beyond yt-dlp") — embedding
+          is a yt-dlp post-processor, not wrapper-side; unchanged
+        - [2.1]-C.1.1 (postprocess_failed error_code) — covers
+          embedding failures (yt-dlp exits non-zero); no new error_code
+        - [2.1]-C.3.1 (partial cleanup on failed terminal) — unchanged
+        - [2.4] (ffprobe validation) — unchanged; embedding failure →
+          postprocess_failed → file deleted
+        - [0.2]-E.6.1 (ffmpeg pinned) — no new dependency; mutagen
+          comes transitively with yt-dlp
+        - [0.2]-B.2.1 / [0.2] appendium A2 (--print-json) — unchanged;
+          metadata capture via --print-json ([1.1]-C.1.1) unaffected
+          by --embed-metadata
+
+  A8.5  Constants to be declared (in backend/app/core/constants.py;
+        [0.7])
+        - AUDIO_ONLY_EXTRA_FLAGS = ["--embed-metadata",
+          "--convert-thumbnails", "jpg",
+          "--embed-thumbnail",
+          "--parse-metadata", "uploader:%(artist)s"]
+        - OUTPUT_TEMPLATE_VIDEO = "%(title).150s-%(height)sp.%(ext)s"
+        - OUTPUT_TEMPLATE_AUDIO = "%(title).150s-audio.%(ext)s"
+        (the wrapper selects the template and appends the extra flags
+        per tier; the existing TITLE_MAX_LENGTH = 150 slices are
+        embedded in the templates)
+
+================================================================================
+END APPENDIUM A8
+================================================================================
+
+
 ================================================================================
 END OF designTracker-1.1 WRITEUP
 ================================================================================
