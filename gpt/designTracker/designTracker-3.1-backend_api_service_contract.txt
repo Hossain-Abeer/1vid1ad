@@ -1,0 +1,1226 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.1] BACKEND API & SERVICE CONTRACT
+================================================================================
+File     : designTracker-3.1-backend_api_service_contract.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.1]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The service contract for the 1vid1ad backend — the shape every API endpoint
+  follows (Part A), the complete endpoint inventory at the contract level
+  (Part B), and the HTTP-level concerns that apply to every endpoint
+  (Part C). This is the first subsection of Phase 3 — WebApp Logic.
+
+SCOPE
+  Includes: API paradigm; response envelope; error response shape; HTTP
+  status conventions; pagination; idempotency for POST; API docs exposure;
+  request tracing; the endpoint inventory (submission, list, detail,
+  cancel, SSE confirm, download confirm, auth paths, profile paths,
+  billing paths, account deletion, health/ops, platform listing, ad paths);
+  CORS; security headers; request timeouts; versioning policy on breaking
+  change; deprecation.
+  Explicitly excludes: endpoint behaviour mechanics (owned by [3.3] auth,
+  [3.4] profile, [3.6] queue, [3.7] tier, [3.8] ads, [3.9] billing,
+  [3.10] rate-limit); DB schema ([3.3]/[3.4]); auth mechanism ([3.3]);
+  session mechanism ([3.5]); Stripe integration ([3.9]); ad provider
+  ([3.8]); SSE payload internals ([1.4] settled); download streaming
+  internals ([1.5] settled); frontend consumption ([3.2]); deployment
+  (deployTracker).
+
+QUESTION
+  What contract shape do all endpoints follow; which endpoints exist; and
+  what HTTP-level concerns apply across every endpoint?
+
+SETTLED FORM
+  Part A — REST; hybrid envelope (bare single resources, {items,
+  next_cursor} for lists); error shape {error_code, error_message,
+  …per-code extras}; FastAPI defaults + settled codes (410, 429, 403);
+  cursor-based pagination for job lists; Idempotency-Key header on
+  POST /api/v1/jobs; expose /docs + /redoc + /openapi.json; X-Request-ID
+  header echoed + carried into logs.
+  Part B — POST /api/v1/jobs (201 {job_id, status, event_token?});
+  GET /api/v1/jobs (filters, cursor, {items, next_cursor});
+  GET /api/v1/jobs/{job_id}; POST /api/v1/jobs/{job_id}/cancel;
+  confirm GET /api/v1/jobs/{job_id}/events + /download;
+  POST /api/v1/auth/register|login|logout, GET /api/v1/auth/oauth/
+  {provider} + /callback; GET/PATCH /api/v1/users/me;
+  POST /api/v1/billing/checkout-session + /portal-session + /webhook;
+  DELETE /api/v1/users/me; GET /api/v1/health + /health/ready;
+  GET /api/v1/platforms (optional); no API-level ad endpoint.
+  Part C — CORS via CORS_ORIGINS config; baseline security headers
+  (nosniff, X-Frame-Options DENY, Referrer-Policy no-referrer); per-route
+  timeouts (SSE/download none; regular 30 s); additive-only within v1,
+  breaking → /api/v2/; Deprecation + Sunset headers + OpenAPI
+  deprecated: true.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  Phase 3 is WebApp Logic. [3.1] is the first subsection — the service
+  contract. Everything the earlier phases settled flows through the API:
+  the tier-cap 429 shape ([1.3]-B.4.1), the SSE endpoint ([1.4]-C.1.1),
+  the download endpoint ([1.5]-B.1.1/B.2.1), the 410 after cleanup
+  ([1.5]-B.4.1), the active-jobs list endpoint ([1.4]-D.1.1), the cancel
+  endpoint ([1.4] note), the event_token ([1.4]-C.1.1), the Turnstile
+  gate ([1.1]-B.5.6), the error_message friendly-message naming
+  ([1.1]-D.4.1, [1.4]-A.3.1), the API-level rejections class ([2.1]-
+  C.4 gap note — distinct from job-terminal error_code). Without a
+  settled contract, each of [3.2]–[3.10] would invent its own URL shape,
+  envelope, error body — the frontend bridge ([3.2]) would target a
+  moving surface.
+
+OBJECTIVE TIE
+  [0.1]-A.3.3   core flow — "Submit a URL, choose quality, monitor
+                progress, receive the file" → the endpoint inventory B
+                serves the whole flow
+  [0.1]-C.4.2   email + password + OAuth → B.6 auth paths
+  [0.1]-C.5.1 + [0.1] A1  multi-user + anonymous → auth model per endpoint
+                (session cookie + ownership / event_token)
+  [0.1]-B.3.1   two-tier freemium → B.8 billing paths; tier signal in
+                429 shapes
+  [0.1]-B.5.1   caps 2/5 → [1.3]-B.4.1's 429 shape — API carries it
+  [0.1]-D.2     public portfolio repo → API docs exposed (A.7); REST
+                readability
+  [0.1] A3      aspects — see Aspect note in WHERE
+  [0.6]-D.3.1   URL paths kebab-case
+  [0.6]-D.4.1   /api/v1/ prefix
+  [0.6]-D.5.1   JSON keys snake_case (Python↔TS boundary)
+  [1.1]-B.5.6   Turnstile gate at submission → 403 on fail
+  [1.1]-D.4.1   friendly error_message, raw stderr to log
+  [1.3]-B.4.1   429 tier_cap_reached shape {error_code, limit, active, tier}
+  [1.3]-C.7.1   emitter mapping — FastAPI → queued; worker → running +
+                terminal (API contract echoes)
+  [1.4]-C.1.1   SSE endpoint URL + auth (session cookie / event_token)
+  [1.4]-D.1.1   active-jobs list endpoint
+  [1.4] note    cancel endpoint → [3.x] → this subsection
+  [1.5]-B.1.1/B.2.1  download endpoint URL + auth (reuses event_token)
+  [1.5]-B.4.1   410 Gone after retention cleanup
+  [1.5]-C.4.1   account deletion → B.9 endpoint
+  [1.5]-D.3.5   429 quota_exceeded shape
+  [2.1]-C.4     pre-enqueue rejections (429/401/403/Turnstile) — API-level,
+                no DB job row — distinct from job-terminal error_code
+  [0.7]-C.6     CORS_ORIGINS in .env; OAUTH_REDIRECT_URI shape
+  [0.7]-B.10    systemd EnvironmentFile=; POST /api/v1/billing/webhook
+                signature auth (Stripe)
+
+IF UNDECIDED
+  Every Phase 3 subsection would invent its own URL shape, envelope,
+  error body, status codes — the frontend ([3.2]) would target a moving
+  surface. The frontend bridge types ([0.2]-D.5.1 — snake_case JSON
+  mirrored in TS) have no shape to mirror. Auth paths ([3.3]) would be
+  settled ad-hoc. Billing paths ([3.9]) would differ from the settled
+  Stripe-hosted flow. The 429 shapes ([1.3]-B.4.1, [1.5]-D.3.5) would
+  be re-derived; the 410 after cleanup ([1.5]-B.4.1) would not have a
+  URL contract. CORS would be improvised at Phase 4. Pagination would
+  be decided per endpoint.
+
+FILTERS
+  F1  commercial-ready at foundation — envelope, errors, pagination,
+      versioning stable across phases
+  F2  modularity ([0.1] A3) — API routers in api/, one per domain;
+      contract is the module boundary
+  F3  consistency with [0.6] conventions (kebab URLs; snake_case JSON;
+      /api/v1/ prefix; error_code set)
+  F4  consistency with earlier settled endpoints ([1.4] SSE; [1.5]
+      download; [1.3] 429 shape) — confirm, do not re-decide
+  F5  ecosystem-standard — FastAPI defaults; REST; cursor pagination;
+      Idempotency-Key; RFC 8594 Sunset; OpenAPI
+  F6  local-first — no cloud-required endpoints; docs exposed
+  F7  progressive activation — additive within v1; breaking → v2;
+      deprecation headers; endpoints can land per phase
+  F8  VoiceBuddy comparison — [3.1] is all-NEW; VoiceBuddy [3.1] was
+      different content; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–C): [3.1] is the first Phase 3
+subsection. Every earlier phase settled facts the API contract must
+honour — the URL prefix ([0.6]-D.4.1), kebab-case paths ([0.6]-D.3.1),
+snake_case JSON ([0.6]-D.5.1), error_code set ([1.1]-D.2.1 + A3/A5/A6/
+A7), friendly error_message ([1.1]-D.4.1, [1.4]-A.3.1), 429 tier_cap_
+reached shape ([1.3]-B.4.1), 429 quota_exceeded ([1.5]-D.3.5), 410
+after cleanup ([1.5]-B.4.1), SSE endpoint ([1.4]-C.1.1), download
+endpoint ([1.5]-B.1.1/B.2.1), active-jobs list ([1.4]-D.1.1), cancel
+endpoint ([1.4] note), event_token ([1.4]-C.1.1), Turnstile gate
+([1.1]-B.5.6), API-level vs job-terminal error distinction ([2.1]-C.4
+gap note). VoiceBuddy [3.1] was different content — [3.1] is all-NEW,
+no inheritance; anchors from earlier 1vid1ad subsections. Each part
+below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — CONTRACT FUNDAMENTALS
+--------------------------------------------------------------------------------
+
+1. [3.1]-A.1 — API paradigm
+
+  Teaching: the API style determines URL shape, transport verbs, and how
+  the frontend consumes the contract. FastAPI defaults to REST; the
+  settled /api/v1/ prefix, kebab-case paths, and snake_case JSON ([0.6]-
+  D.3/D.4/D.5) are REST-flavoured. TanStack Query ([0.2]-D.5.1) is
+  REST-native. The question is whether to deviate.
+
+  Options:
+    A.1.1  REST — resource URLs + HTTP verbs; matches /api/v1/,
+           FastAPI default, TanStack Query native, portfolio-readable.
+           Idiomatic for this stack; no extra layer; auto-docs via
+           OpenAPI work out of the box.
+    A.1.2  GraphQL — single endpoint; client-shaped queries; adds
+           schema + resolvers. Adds a schema layer over FastAPI;
+           overkill for a focused downloader API; TanStack Query needs
+           a GraphQL client.
+    A.1.3  RPC — gRPC / JSON-RPC. gRPC: HTTP/2 + protobuf, poor
+           browser story; JSON-RPC less idiomatic; fights the settled
+           URL conventions.
+
+  Recommendation: A.1.1 — fits the decided URL conventions; zero extra
+  layer; FastAPI + TanStack Query are REST-native.
+  SETTLED: A.1.1.
+
+2. [3.1]-A.2 — Response envelope
+
+  Teaching: every response either wraps its payload or delivers it bare.
+  Bare resources read directly from FastAPI; lists need pagination
+  metadata alongside the items. The question is whether to wrap
+  everything for uniformity, unwrap everything for directness, or split
+  the difference.
+
+  Options:
+    A.2.1  Bare resource JSON everywhere — GET /jobs/{id} → 200
+           {id, status, …}. FastAPI default; TanStack Query reads
+           directly; lists carry no paging meta — needs a separate
+           convention.
+    A.2.2  Wrapped {data, meta} everywhere — uniform shape; unwrap step
+           on every read. Uniform but verbose; meta empty on single
+           resources; every client unwraps.
+    A.2.3  Hybrid — bare single resources; {items, next_cursor} for
+           lists. Single resources read directly; lists carry paging
+           meta where it is actually needed.
+
+  Recommendation: A.2.3 — reads directly for the common case; lists get
+  paging meta only where needed.
+  SETTLED: A.2.3.
+
+3. [3.1]-A.3 — Error response shape
+
+  Teaching: every API-level rejection (4xx) must return a structured
+  JSON body. Settled naming: error_message is the friendly string
+  ([1.1]-D.4.1, [1.4]-A.3.1); error_code is the closed-set machine
+  string ([1.1]-D.2.1 + A3/A5/A6/A7); the 429 shape already carries
+  limit, active, tier ([1.3]-B.4.1). The shape must allow per-code
+  extras without changing the envelope. RFC 7807 is the standard
+  alternative; FastAPI's default {detail} is the least structured.
+
+  Options:
+    A.3.1  {error_code, error_message, …per-code extras} — settled
+           naming; per-code extras append (429 carries limit, active,
+           tier per [1.3]-B.4.1; 410 carries file_deleted_at context
+           per [1.5]-B.4.1); custom FastAPI handler. Matches settled
+           naming across writeups; 429 shape already locked; per-code
+           extras allow extension without envelope change; one handler.
+    A.3.2  RFC 7807 Problem Details (type, title, status, detail).
+           Standard; needs dual-mapping against settled error_code set;
+           error_message maps to detail but error_code needs a custom
+           field or extension member.
+    A.3.3  FastAPI default {detail: "…"}. Loses error_code; abuses the
+           detail string; violates the settled error taxonomy.
+
+  Recommendation: A.3.1 — matches the settled error_message / error_code
+  naming; 429's shape is already locked; per-code extras extend without
+  a new envelope.
+  SETTLED: A.3.1.
+
+4. [3.1]-A.4 — HTTP status conventions
+
+  Teaching: some codes are already settled — 410 after cleanup ([1.5]-
+  B.4.1), 429 at cap/quota/rate ([1.3]-B.4.1, [1.5]-D.3.5), 403
+  Turnstile fail ([1.1]-B.5.6). Others need confirmation: 201 for
+  created jobs, 422 for validation (FastAPI default), 401 vs 403 for
+  auth. The question is whether to follow FastAPI defaults or override.
+
+  Options:
+    A.4.1  FastAPI defaults + settled codes — 200, 201 (job created),
+           204 (no body), 400 (bad request), 401 (unauthenticated),
+           403 (Turnstile/auth), 404 (not found), 409 (conflict), 410
+           (post-cleanup — settled), 422 (validation — FastAPI default),
+           429 (cap/quota/rate — settled), 5xx. No fighting the
+           framework; 410 + 429 already align; 422 is FastAPI's Pydantic
+           validation default; no custom handlers.
+    A.4.2  Override 422 → 400 — more conventional for some APIs. Fights
+           FastAPI (would need a custom exception handler); breaks
+           Pydantic validation auto-docs; small win.
+
+  Recommendation: A.4.1 — no fighting the framework; 410 + 429 already
+  align; 422 is the natural FastAPI default.
+  SETTLED: A.4.1.
+
+5. [3.1]-A.5 — Pagination
+
+  Teaching: GET /api/v1/jobs returns a user's jobs list. At self-
+  consumption scale a user has few jobs; at commercial scale a user
+  could have hundreds. TanStack Query ([0.2]-D.5.1) supports both cursor
+  and offset; the question is which fits the job list's access pattern
+  — concurrent inserts (new jobs added at the top of the list) favour
+  cursors.
+
+  Options:
+    A.5.1  Cursor-based (?cursor=<opaque>&limit=N → {items, next_cursor}).
+           Stable under concurrent inserts (a new job does not shift an
+           ongoing page); TanStack infinite-query friendly; natural
+           cursor = created_at or id.
+    A.5.2  Offset-based (?offset=&limit=). Simple to construct; shifts
+           under concurrent inserts (page 2 may show an item already
+           seen) — acceptable for small fixed collections.
+    A.5.3  Page-based (?page=&size=). Same shifting issue as offset;
+           least preferred.
+
+  Recommendation: A.5.1 for job lists; A.5.2 acceptable for small fixed
+  collections (e.g. platform list if exposed).
+  SETTLED: A.5.1.
+
+6. [3.1]-A.6 — Idempotency for POST
+
+  Teaching: POST /api/v1/jobs triggers a download — a duplicate
+  submission (network retry, double-click) would create two jobs and
+  burn two tier slots. The atomic tier-cap INCR ([1.3]-B.3.1) prevents
+  over-accept, but does not prevent duplicates. An Idempotency-Key
+  header lets the client retry safely. The same pattern will be needed
+  for billing ([3.9]).
+
+  Options:
+    A.6.1  Idempotency-Key header on POST /api/v1/jobs — client-supplied
+           UUID; server caches the response for a short window (e.g.
+           10 min); a retry with the same key returns the cached
+           job_id. Prevents accidental duplicate jobs on network retry;
+           standard pattern; small handler; same pattern billing will
+           need at [3.9].
+    A.6.2  None — client discipline only. Duplicate jobs on retry; user
+           burns slots on a double-click; no recovery from a dropped
+           response.
+
+  Recommendation: A.6.1 — cheap insurance; the same pattern is needed
+  for billing.
+  SETTLED: A.6.1.
+
+7. [3.1]-A.7 — API docs exposure
+
+  Teaching: FastAPI auto-generates /docs, /redoc, /openapi.json. At
+  self-consumption the API is on the internal network; there is no
+  threat. At commercial, the docs are a portfolio asset and a support-
+  aid. The question is whether to expose or gate them.
+
+  Options:
+    A.7.1  Expose /docs + /redoc + /openapi.json. FastAPI default;
+           local-first → no exposure risk; portfolio value; self-
+           documenting for the engineer.
+    A.7.2  Disable in production. No threat — self-host IS production
+           at self-consumption; loses portfolio value.
+    A.7.3  Gate behind auth. Adds friction; no benefit on a local-first
+           app.
+
+  Recommendation: A.7.1 — local-first, self-documenting, portfolio-
+  visible.
+  SETTLED: A.7.1.
+
+8. [3.1]-A.8 — Request tracing
+
+  Teaching: a job's flow touches FastAPI (submission, SSE, download),
+  the RQ worker (progress, terminal), and yt-dlp (stderr log). Cross-
+  service log correlation needs a shared identifier. The per-service
+  log structure ([0.6]-D.7.2, [1.1]-D.4.1, [1.3]-C.9.1) is already in
+  place — the identifier is the missing piece.
+
+  Options:
+    A.8.1  X-Request-ID header — client-supplied or server-generated;
+           echoed in response; carried into logs. Correlates FastAPI /
+           worker / yt-dlp log lines for one job; standard; ties to
+           [0.6] per-service log discipline.
+    A.8.2  None — correlation by timestamp only. Painful across
+           processes; concurrent jobs are indistinguishable in the logs.
+
+  Recommendation: A.8.1 — cheap; enables cross-service log correlation.
+  SETTLED: A.8.1.
+
+--------------------------------------------------------------------------------
+PART B — ENDPOINT INVENTORY
+--------------------------------------------------------------------------------
+
+9. [3.1]-B.1 — Job submission endpoint
+
+  Teaching: the core flow ([0.1]-A.3.3) starts with a URL submission.
+  [3.1] owns the endpoint path and request/response shape; behaviour
+  (tier cap, Turnstile, playlist expansion, 4K gate) is settled ([1.1]-
+  B.5.6, [1.2]-C.1/C.3, [1.3]-B.4.1, [3.7] details). The shape needs
+  confirming because [1.3]-B.4.1's 429 and [1.4]-C.1.1's event_token
+  are both responses to this endpoint.
+
+  Options:
+    B.1.1  POST /api/v1/jobs — body {url, quality, …optional}; response
+           201 {job_id, status, event_token?} — event_token present
+           only for anonymous; 429 at cap/quota; 403 Turnstile fail;
+           422 validation. Matches /api/v1/ prefix and kebab-case
+           paths; body fields snake_case; response carries event_token
+           for the anonymous SSE/download; 429 shape already settled.
+    B.1.2  POST /api/v1/downloads. Naming mismatch — the resource is a
+           job, not a download.
+    B.1.3  POST /api/v1/videos. Same — the job is the resource, the
+           video is the result.
+
+  Recommendation: B.1.1 — /jobs as the resource; the settled SSE and
+  download endpoints are all /api/v1/jobs/...; consistent.
+  SETTLED: B.1.1.
+
+10. [3.1]-B.2 — Job list endpoint (active + history)
+
+  Teaching: [1.4]-D.1.1 settled GET /api/v1/jobs?status=queued,running
+  for page-reload re-attach. The same endpoint serves job history
+  (completed/failed). Pagination ([3.1]-A.5) applies. Filters needed:
+  by status, by tier (?), by time range (?).
+
+  Options:
+    B.2.1  GET /api/v1/jobs — filters ?status= (comma-separated, e.g.
+           queued,running), ?cursor=&limit=; returns {items,
+           next_cursor}; default sort: created_at desc. One endpoint
+           serves active-jobs list, history, and filters; matches
+           [1.4]-D.1.1; cursor pagination aligns with A.5.1.
+    B.2.2  Separate GET /api/v1/jobs/active + GET /api/v1/jobs/history.
+           Two endpoints; duplicates the filter logic; misses arbitrary
+           status combinations.
+    B.2.3  No filter, separate endpoints per state. Proliferation.
+
+  Recommendation: B.2.1 — one endpoint, filter by status, cursor-
+  paginated.
+  SETTLED: B.2.1.
+
+11. [3.1]-B.3 — Job detail endpoint
+
+  Teaching: the SSE stream carries progress + terminal events live; the
+  DB row is the durable record. A detail endpoint lets a client fetch a
+  job's current state without opening an SSE — useful for polls, non-
+  SSE clients, and history views.
+
+  Options:
+    B.3.1  GET /api/v1/jobs/{job_id} — returns the job row projection
+           (status, error_code, error_message, metadata, timestamps,
+           download_url if completed). Complements SSE; lets the
+           frontend refetch on demand; same auth as SSE (session cookie
+           + ownership / ?token= anonymous).
+    B.3.2  No detail endpoint — clients rely on SSE only. Simpler;
+           SSE-only clients suffer on a dropped connection (reconnect
+           works, but a fast fetch is not possible).
+
+  Recommendation: B.3.1 — cheap; complements SSE; useful for polling,
+  non-SSE clients, history detail.
+  SETTLED: B.3.1.
+
+12. [3.1]-B.4 — Cancel endpoint
+
+  Teaching: [1.4]-A.1.1 settled cancel-while-queued and cancel-while-
+  running as distinct paths — the endpoint removes from Redis queue
+  (queued) or SIGTERMs the subprocess (running). The [1.4] note says
+  the endpoint lands at [3.x]; the path and method need confirming at
+  the contract level.
+
+  Options:
+    B.4.1  POST /api/v1/jobs/{job_id}/cancel — no body; returns 200
+           with the updated job state (or 202 accepted → SSE reflects
+           the cancellation). Matches [1.4] note's mentioned path;
+           verb-style endpoint is standard for non-CRUD actions; auth
+           as per SSE (cookie + ownership / ?token=).
+    B.4.2  DELETE /api/v1/jobs/{job_id}. REST-idiomatic for "cancel a
+           resource"; but a cancelled job still exists in the DB as a
+           terminal record — DELETE implies it vanishes.
+    B.4.3  PATCH /api/v1/jobs/{job_id} with {status: "cancelled"}.
+           Overloaded — PATCH for arbitrary state changes; cancel is
+           the only state change a client can trigger.
+
+  Recommendation: B.4.1 — POST .../cancel; the job stays in the DB as
+  terminal; verb-endpoint matches the non-CRUD action.
+  SETTLED: B.4.1.
+
+13. [3.1]-B.5 — Confirm settled job endpoints (SSE + download)
+
+  Teaching: [1.4]-C.1.1 settled GET /api/v1/jobs/{job_id}/events (SSE;
+  session cookie + ownership / ?token=<event_token>); [1.5]-B.1.1/
+  B.2.1 settled GET /api/v1/jobs/{job_id}/download (StreamingResponse;
+  same auth; 410 Gone after retention cleanup). These are contract-
+  level paths already decided — [3.1] formalises them into the
+  inventory.
+
+  Options:
+    B.5.1  Confirm GET /api/v1/jobs/{job_id}/events + GET /api/v1/jobs/
+           {job_id}/download — as settled. Matches [1.4]-C.1.1 /
+           [1.5]-B.1.1/B.2.1 verbatim; no re-decision.
+    B.5.2  Re-decide the paths at [3.1]. Violates "the settled decision
+           stands" — the paths are anchored and consumed by the SSE
+           contract and the download URL.
+
+  Recommendation: B.5.1 — confirm as settled; no re-decision.
+  SETTLED: B.5.1.
+
+14. [3.1]-B.6 — Auth endpoint paths
+
+  Teaching: [3.3] owns auth mechanics (email + password + OAuth
+  Google/GitHub, [0.1]-C.4.2), session issuance ([0.2]-C.5.1), argon2
+  hashing ([0.2]-C.6.1). [3.1] owns the path shape and the contract-
+  level 401/403 conventions. The paths need settling so [3.2] and the
+  frontend have a stable contract.
+
+  Options:
+    B.6.1  POST /api/v1/auth/register, POST /api/v1/auth/login,
+           POST /api/v1/auth/logout, GET /api/v1/auth/oauth/{provider}
+           (init), GET /api/v1/auth/oauth/{provider}/callback —
+           provider = google | github; [3.3] owns bodies/mechanics.
+           Standard paths; provider param matches [0.1]-C.4.2;
+           callback path matches OAUTH_REDIRECT_URI ([0.7]-C.6 example
+           http://localhost:8001/api/v1/auth/callback — this may need
+           reconciling at [3.3] for the {provider} segment).
+    B.6.2  /api/v1/users/login etc. Mixes auth and user resources;
+           users is the profile resource.
+    B.6.3  /auth/* without /api/v1/. Breaks the prefix convention.
+
+  Recommendation: B.6.1 — standard auth path set; provider-parametrized
+  OAuth paths; the callback path will reconcile with [0.7]'s example at
+  [3.3].
+  SETTLED: B.6.1.
+  NOTE: [0.7]-C.6 shows OAUTH_REDIRECT_URI=http://localhost:8001/api/v1/
+  auth/callback (no {provider} segment); B.6.1 settles the callback path
+  as /api/v1/auth/oauth/{provider}/callback. Reconciliation is deferred
+  to [3.3] (see OPEN ITEMS).
+
+15. [3.1]-B.7 — Profile endpoint paths
+
+  Teaching: [3.4] owns the profile structure (fields, settings,
+  lifecycle). [3.1] owns the path shape and the contract-level resource
+  identity — the current authenticated user is /me.
+
+  Options:
+    B.7.1  GET /api/v1/users/me — read own profile; PATCH /api/v1/
+           users/me — update settings (partial); [3.4] owns the field
+           set; DELETE (or DELETE /api/v1/users/me) for account
+           deletion per B.9. /me is the standard self-resource; the
+           resource is users and /me is a pronoun-alias for the current
+           user; [3.4] owns the details.
+    B.7.2  GET /api/v1/profile. Not resource-oriented; invites
+           proliferation (profile vs settings vs preferences).
+    B.7.3  GET /api/v1/users/{user_id} with ownership check. Explicit
+           but leaks user_id in URLs; /me is simpler and standard.
+
+  Recommendation: B.7.1 — /users/me; [3.4] owns the field set.
+  SETTLED: B.7.1.
+
+16. [3.1]-B.8 — Subscription & billing endpoint paths
+
+  Teaching: [3.9] owns the billing mechanics (Stripe Checkout, Customer
+  Portal, webhooks, entitlements). [3.1] owns the path shape. Stripe's
+  hosted flows reduce the endpoint surface — most of the user-facing
+  flow happens on Stripe's domain.
+
+  Options:
+    B.8.1  POST /api/v1/billing/checkout-session — create Stripe
+           Checkout session, returns {url}; POST /api/v1/billing/
+           portal-session — create Customer Portal session, returns
+           {url}; POST /api/v1/billing/webhook — Stripe webhook
+           receiver (auth: Stripe signature, not session cookie).
+           Minimal endpoint set — the user-facing flow is Stripe-
+           hosted; webhook is the entitlement sync point; matches
+           [3.9] Stripe integration.
+    B.8.2  Custom hosted billing UI. Re-implements Stripe Checkout +
+           Portal; more code; PCI scope.
+    B.8.3  Webhook-only. No user-initiated upgrade path.
+
+  Recommendation: B.8.1 — Stripe-hosted flows; three endpoints; webhook
+  path distinct auth (signature).
+  SETTLED: B.8.1.
+
+17. [3.1]-B.9 — Account deletion endpoint
+
+  Teaching: [1.5]-C.4.1 settled hard delete of user dirs + cascade DB
+  rows. [3.4] owns the profile; [3.5] owns session invalidation. [3.1]
+  owns the path. This is a destructive operation — it needs a
+  confirmation flow.
+
+  Options:
+    B.9.1  DELETE /api/v1/users/me — requires re-auth (recent password
+           confirmation or OAuth re-consent, [3.3]); triggers hard
+           delete ([1.5]-C.4.1) + session invalidation; returns 204.
+           REST-idiomatic; the resource is the user's own profile;
+           re-auth confirmation is standard for destructive actions;
+           matches [1.5]-C.4.1 hard delete.
+    B.9.2  POST /api/v1/users/me/delete. Verb-style; less idiomatic;
+           DELETE is the standard verb for destruction.
+    B.9.3  No dedicated endpoint — fold into PATCH with
+           {deleted: true}. Implies soft delete; contradicts hard
+           delete ([1.5]-C.4.1).
+
+  Recommendation: B.9.1 — DELETE /api/v1/users/me; re-auth; hard delete
+  per [1.5]-C.4.1.
+  SETTLED: B.9.1.
+
+18. [3.1]-B.10 — Health / ops endpoint
+
+  Teaching: the operator needs a cheap liveness check for systemd,
+  reverse proxy health checks (deployTracker), and the snapshot script
+  ([1.3]-D.6.1'). A public health endpoint is standard; a deep health
+  endpoint (DB, Redis) is useful for the snapshot.
+
+  Options:
+    B.10.1 GET /api/v1/health — liveness (200 if the process is up);
+           GET /api/v1/health/ready — readiness (DB + Redis ping);
+           unauthenticated. Cheap; standard; useful for systemd/
+           reverse proxy and for the snapshot script.
+    B.10.2 Single GET /healthz at root. Not under /api/v1/; root path
+           is for static assets/frontend.
+    B.10.3 No health endpoint. systemd can check the process but not
+           the DB/Redis.
+
+  Recommendation: B.10.1 — /api/v1/health + /api/v1/health/ready;
+  unauthenticated; useful for ops.
+  SETTLED: B.10.1.
+
+19. [3.1]-B.11 — Platform listing endpoint (optional)
+
+  Teaching: [1.2]-D.4.1 settled PLATFORMS = {"youtube": YOUTUBE_POLICY}
+  — one platform, YouTube only. A GET /api/v1/platforms would expose
+  the registry to the frontend (e.g. to show available platforms, per-
+  platform quality tiers). At one platform the value is small; at
+  commercial multi-platform it becomes useful.
+
+  Options:
+    B.11.1 GET /api/v1/platforms — returns [{platform_id,
+           available_tiers, supports_playlist, playlist_cap,
+           cookie_required_errors}]; (optional) — can be skipped until
+           a second platform lands. Forward-compatible with the multi-
+           platform objective ([0.1]-B.1.1); the frontend can adapt; at
+           one platform low value.
+    B.11.2 No platform endpoint. Frontend hardcodes YouTube; adding a
+           second platform requires a frontend change.
+    B.11.3 Full policy exposure (error patterns etc.). Leaks server-
+           side policy internals; not useful to the frontend.
+
+  Recommendation: B.11.1 as (optional) — expose the frontend-relevant
+  policy slice; can be skipped now.
+  SETTLED: B.11.1 — tagged (optional).
+
+20. [3.1]-B.12 — Ad endpoint paths (if any)
+
+  Teaching: [0.1]-B.4.1 settled a third-party ad network for the noob
+  tier; [3.8] owns the ad-serving mechanics. Ad networks typically
+  serve via a client-side embed — the backend may not need an ad
+  endpoint at all.
+
+  Options:
+    B.12.1 No ad endpoint at the API level — the ad network's client-
+           side embed is the ad-serving mechanism; [3.8] may add a
+           gating endpoint if needed (e.g. POST /api/v1/jobs/{job_id}/
+           ack-ad to release the job after an ad view). Minimal;
+           standard for ad networks; keeps the API focused; [3.8] owns
+           whether an endpoint is needed at all.
+    B.12.2 GET /api/v1/ads/config — server-configurable ad source.
+           Over-engineering; ad network embed is configured in the
+           frontend.
+
+  Recommendation: B.12.1 — no API-level ad endpoint at [3.1]; [3.8]
+  decides if a gate endpoint is needed.
+  SETTLED: B.12.1.
+
+--------------------------------------------------------------------------------
+PART C — CROSS-CUTTING HTTP
+--------------------------------------------------------------------------------
+
+21. [3.1]-C.1 — CORS
+
+  Teaching: the Vite dev server runs on a different port (http://
+  localhost:5173) from the FastAPI backend (http://localhost:8001) —
+  cross-origin during dev. At self-consumption the frontend is served
+  by FastAPI (same-origin), so CORS is dev-only. [0.7] already lists
+  CORS_ORIGINS in the config inventory.
+
+  Options:
+    C.1.1  CORS via CORS_ORIGINS config (.env); FastAPI CORSMiddleware
+           — allow the configured origins with credentials; dev:
+           http://localhost:5173; self-consumption/deploy: same-origin
+           so CORS irrelevant (empty origins list). Config-driven;
+           matches [0.7]-C.6 shape; no wildcard; credentials allowed
+           only for known origins.
+    C.1.2  allow_origins=["*"]. Cannot combine with allow_credentials=
+           True (browser spec); insecure.
+    C.1.3  No CORS. Dev breaks — Vite on 5173 calling 8001.
+
+  Recommendation: C.1.1 — CORS_ORIGINS config; dev origin in .env;
+  empty at deploy.
+  SETTLED: C.1.1.
+
+22. [3.1]-C.2 — Security headers
+
+  Teaching: the API serves JSON and files; the frontend is served by
+  FastAPI too. Standard HTTP security headers (CSP, HSTS, X-Frame-
+  Options, X-Content-Type-Options, Referrer-Policy) protect against
+  common browser-side risks. At self-consumption over plain HTTP on an
+  internal network, HSTS is moot; CSP matters for the frontend.
+
+  Options:
+    C.2.1  Baseline headers on API responses — X-Content-Type-Options:
+           nosniff, X-Frame-Options: DENY, Referrer-Policy: no-referrer;
+           CSP for the frontend (Phase 4 — [4.x] may refine); HSTS
+           only at deploy/commercial (HTTPS). Cheap; standard; no
+           config; CSP refinement fits Phase 4.
+    C.2.2  Full suite including HSTS now. HSTS over plain HTTP is
+           meaningless; premature.
+    C.2.3  No security headers. Unnecessary risk at commercial scale;
+           misconfigured browser defaults.
+
+  Recommendation: C.2.1 — baseline headers now; CSP refined at Phase 4;
+  HSTS at deploy.
+  SETTLED: C.2.1.
+
+23. [3.1]-C.3 — Request timeouts
+
+  Teaching: FastAPI has no default request timeout. Long-running
+  operations — SSE streams (open until terminal) and file downloads
+  (streaming) — can be long by design. Non-streaming endpoints should
+  have a timeout so a hung handler does not hold a connection. RQ's job
+  timeout ([1.3]-C.4.1) covers the worker side.
+
+  Options:
+    C.3.1  Per-route timeouts — SSE streams: no timeout (they close on
+           terminal per [1.4]); download: no timeout (streaming);
+           regular endpoints: e.g. 30 s server-side timeout. Matches
+           the nature of each endpoint; SSE/download are long by
+           design; regular endpoints cannot hold forever.
+    C.3.2  Global timeout — 30 s on all routes. Breaks SSE + download
+           (they exceed 30 s by design).
+    C.3.3  No timeout. Hung handlers hold connections; risky at
+           commercial scale.
+
+  Recommendation: C.3.1 — SSE/download no timeout; regular endpoints
+  30 s default via a FastAPI middleware or per-route override.
+  SETTLED: C.3.1.
+
+24. [3.1]-C.4 — Versioning policy on breaking change
+
+  Teaching: the /api/v1/ prefix ([0.6]-D.4.1) settled that breaking
+  changes bump to /api/v2/. The policy covers: what counts as breaking;
+  how long v1 remains; how the transition works. At self-consumption
+  there is one client (own frontend) so versioning is cheap; at
+  commercial the frontend and any native client ([5.4] deferred) are
+  separate consumers.
+
+  Options:
+    C.4.1  Additive-only within v1 — new fields are OK; new endpoints
+           are OK; breaking changes (removing/renaming fields, changing
+           status semantics) bump to /api/v2/; v1 stays supported
+           until the only remaining consumers are migrated; no
+           parallel versions at self-consumption. Standard versioning
+           discipline; matches the prefix; no engineering cost at
+           self-consumption; scales to commercial.
+    C.4.2  No versioning discipline — change freely, bump when
+           convenient. Breaks frontend and any native client when the
+           change lands.
+    C.4.3  Strict versioning from day 1 — every non-additive change
+           bumps. Overhead for a solo project.
+
+  Recommendation: C.4.1 — additive within v1; breaking → v2; keep v1
+  until consumers migrate.
+  SETTLED: C.4.1.
+
+25. [3.1]-C.5 — Deprecation
+
+  Teaching: when a field or endpoint is deprecated (slated for removal
+  in a future version), clients need notice before the breaking change
+  lands. The standard mechanisms: a Deprecation header, Sunset header
+  (RFC 8594), a deprecated: true field in OpenAPI.
+
+  Options:
+    C.5.1  Deprecation header on deprecated endpoints + OpenAPI
+           deprecated: true (FastAPI supports); Sunset header with the
+           planned removal date; note in the docs. Standard; cheap;
+           works with FastAPI's OpenAPI; the client sees the deprecation
+           in /docs.
+    C.5.2  No formal deprecation — just remove in the next major
+           version. Users/clients surprised by the break.
+    C.5.3  Custom deprecation notice endpoint. Over-engineering.
+
+  Recommendation: C.5.1 — Deprecation + Sunset headers + OpenAPI
+  deprecated: true.
+  SETTLED: C.5.1.
+
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.1] is ALL-NEW for 1vid1ad — VoiceBuddy's [3.1] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (25 settled decision points):
+  A.1–A.8   contract fundamentals (paradigm; envelope; error shape;
+            status; pagination; idempotency; docs; tracing)
+  B.1–B.12  endpoint inventory (submission; list; detail; cancel; SSE
+            + download confirm; auth; profile; billing; account
+            deletion; health; platforms optional; ads)
+  C.1–C.5   cross-cutting HTTP (CORS; security headers; timeouts;
+            versioning; deprecation)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.1]): /api/v1/ prefix ([0.6]-D.4.1); kebab-case paths
+([0.6]-D.3.1); snake_case JSON ([0.6]-D.5.1); error_code set ([1.1]-
+D.2.1 + A3/A5/A6/A7); friendly error_message ([1.1]-D.4.1, [1.4]-
+A.3.1); 429 tier_cap_reached shape ([1.3]-B.4.1); 429 quota_exceeded
+([1.5]-D.3.5); 410 after cleanup ([1.5]-B.4.1); SSE endpoint ([1.4]-
+C.1.1); download endpoint ([1.5]-B.1.1/B.2.1); active-jobs list
+([1.4]-D.1.1); cancel endpoint ([1.4] note); event_token ([1.4]-
+C.1.1); Turnstile gate ([1.1]-B.5.6); API-level vs job-terminal error
+distinction ([2.1]-C.4 gap note); CORS_ORIGINS ([0.7] inventory);
+systemd EnvironmentFile= ([0.7]-B.10); auth ([0.1]-C.4.2, [0.2]-C.5.1,
+[0.2]-C.6.1); billing ([0.2]-C.9.1); aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.1] is all-NEW.
+  VoiceBuddy [3.1] was different content. 1vid1ad [3.1] is the backend
+  API & service contract. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.1], [0.6], [0.7], [1.1], [1.3], [1.4], [1.5], [2.1]).
+
+Note 2 — Ruleset §11 amendment applied during [3.1] consultation.
+  Strict teaching item shape (Context inline + | Handle | Option |
+  Trade-off | table + Recommendation); per-part DECISION PROMPT
+  placement (immediately after that part's items — not end of turn);
+  part-split preamble mandatory. Tracker-level structural change
+  → CHANGES APPLIED v1.6. Not part of the [3.1] decision set.
+
+Note 3 — Endpoint confirmations vs new settlements.
+  B.5.1 confirms two settled endpoints verbatim (SSE [1.4]-C.1.1;
+  download [1.5]-B.1.1/B.2.1) — no re-decision. B.1, B.2, B.3, B.4
+  settle paths whose behaviour is in earlier phases or open phases
+  (tier cap [1.3], Turnstile [1.1], playlist [1.2]); [3.1] owns the
+  path shape and the request/response contract-level shape only.
+
+Note 4 — 429 shapes.
+  Two 429 shapes exist — tier_cap_reached ([1.3]-B.4.1: {error_code,
+  limit, active, tier}) and quota_exceeded ([1.5]-D.3.5). The [3.1]
+  error envelope (A.3.1) accommodates both: the base {error_code,
+  error_message} plus per-code extras (limit, active, tier for
+  tier_cap_reached; quota context for quota_exceeded).
+
+Note 5 — error_message naming.
+  Settled naming is error_message (not message, not detail). The [3.1]
+  error envelope matches: {error_code, error_message, …per-code extras}.
+  This is a correction of an earlier draft that proposed message; the
+  settled writeups use error_message consistently ([1.1]-D.4.1,
+  [1.4]-A.3.1, [2.1]-C.4).
+
+Note 6 — API-level rejections vs job-terminal errors.
+  [2.1]-C.4's gap note flagged: pre-enqueue rejections (429
+  tier_cap_reached / quota_exceeded / rate_limited; 401/403 auth;
+  Turnstile fail) have no DB job row; they stay in logs/fastapi-
+  YYYYMMDD.log. [3.1]'s error envelope (A.3.1) is the HTTP-level
+  shape for those. The DB-row error_code set ([1.1]-D.2.1 + A3/A5/
+  A6/A7) is the job-terminal taxonomy. Two distinct categories; [3.1]
+  doesn't merge them.
+
+Note 7 — Auth paths & the callback reconciliation.
+  B.6.1 settles /api/v1/auth/oauth/{provider}/callback as the callback
+  path. [0.7]-C.6's example OAUTH_REDIRECT_URI=http://localhost:8001/
+  api/v1/auth/callback has no {provider} segment. Reconciliation is
+  deferred to [3.3] (see OPEN ITEMS) — the mechanics and the exact
+  registered callback URL are [3.3]'s decision; [3.1] settles only
+  the path shape.
+
+Note 8 — Health endpoints unauthenticated.
+  B.10.1 settles both health endpoints unauthenticated — systemd
+  liveness and reverse proxy readiness checks need a cheap
+  unauthenticated endpoint. They expose no data beyond 200/503.
+
+Note 9 — Platform listing optional.
+  B.11.1 is tagged (optional) — the platform policy registry already
+  exists ([1.2]-D.4.1); at one platform (YouTube) the endpoint has low
+  value; at commercial multi-platform it becomes useful. Can be
+  skipped until a second platform lands.
+
+Note 10 — No ad endpoint.
+  B.12.1 — the ad network's client-side embed is the ad-serving
+  mechanism; [3.8] owns whether a gating endpoint (e.g. an ack-ad
+  endpoint) is needed at all.
+
+Note 11 — CORS empty at deploy.
+  C.1.1 — dev origin (Vite 5173) is in .env; at self-consumption/deploy
+  the frontend is served by FastAPI (same-origin), so CORS_ORIGINS is
+  empty (CORS irrelevant). Matches [0.7]-C.6's CORS_ORIGINS shape.
+
+Note 12 — Deprecation is standard, not custom.
+  C.5.1 — Deprecation + Sunset headers (RFC 8594) + OpenAPI deprecated:
+  true — no custom mechanism.
+
+Note 13 — Versioning: additive within v1.
+  C.4.1 — new fields, new endpoints are OK inside v1; removing/renaming
+  fields or changing status semantics bumps to /api/v2/. No parallel
+  versions at self-consumption — one client (own frontend).
+
+Note 14 — Timeout exception for SSE/download.
+  C.3.1 — SSE streams and downloads are long by design; a global 30 s
+  timeout would break them. Per-route: SSE/download none; regular
+  endpoints 30 s.
+
+Note 15 — X-Request-ID carried into logs.
+  A.8.1 ties to [0.6] per-service log discipline ([0.6]-D.7.2 + A1 +
+  A2; [1.1]-D.4.1 + A4; [1.3]-C.9.1) — a job's FastAPI/worker/yt-dlp
+  log lines correlate via the request id.
+
+Note 16 — Idempotency pattern for billing.
+  A.6.1 — the Idempotency-Key pattern on POST /api/v1/jobs is the same
+  pattern billing will need at [3.9] (Stripe operations must not
+  double-charge on retry). The [3.1] decision sets the pattern; [3.9]
+  applies it.
+
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — service contract. First
+  Phase 3 subsection. The contract defines the boundary between the
+  frontend ([3.2] bridge; Phase 4 UI) and the backend (Phases 1–2
+  settled pipeline; [3.3]–[3.10] behaviour mechanics).
+
+POSITION
+  Phase 3, first subsection. Follows Phase 2 complete (2.1 settled;
+  2.2 retired; 2.3 retired; 2.4 settled). Precedes [3.2] (frontend–
+  backend bridge), [3.3] (auth), [3.4] (profile), [3.5] (session &
+  state), [3.6] (queue), [3.7] (tier enforcement), [3.8] (ads), [3.9]
+  (billing), [3.10] (rate limiting).
+
+PREDECESSOR
+  [0.1] objectives (core flow; auth; anonymous; tiers; caps;
+  aspects); [0.6] conventions (URL prefix; kebab paths; snake_case
+  JSON); [0.7] config policy (CORS_ORIGINS; env; 1vid1ad parameter
+  inventory); [1.1] (error_code set; friendly error_message; Turnstile
+  gate); [1.3] (429 tier_cap_reached shape); [1.4] (SSE endpoint;
+  event_token; active-jobs list; cancel note); [1.5] (download
+  endpoint; 410 after cleanup; account deletion; 429 quota_exceeded);
+  [2.1] (API-level vs job-terminal error distinction — gap note).
+
+SUCCESSOR
+  [3.2] frontend–backend bridge (targets the contract); [3.3] auth
+  (owns /auth/* bodies, mechanics; reconciles OAUTH_REDIRECT_URI
+  with [0.7]-C.6); [3.4] profile (owns /users/me fields); [3.5]
+  session & state; [3.6] queue (owns POST /jobs mechanics — enqueue);
+  [3.7] tier enforcement (owns 4K gate + playlist cap at FastAPI
+  pre-enqueue); [3.8] ads (may add a gate endpoint); [3.9] billing
+  (owns /billing/* mechanics — Stripe; the Idempotency-Key pattern);
+  [3.10] rate limiting (owns per-IP + submission rate limits; the 429
+  rate_limited shape); Phase 4 frontend (consumes the contract);
+  devTracker (api/ router modules; error handler; CORS middleware;
+  X-Request-ID middleware; security headers middleware); deployTracker
+  (reverse proxy; HSTS; health checks; HTTP/2 for SSE); dollarTracker
+  (billing gates; tier signal).
+
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.6] conventions; [0.7] config
+                       policy; [1.1] engine interface + error_code set
+                       + Turnstile gate; [1.3] 429 tier_cap_reached
+                       shape + emitter mapping; [1.4] SSE endpoint +
+                       event_token + active-jobs list + cancel note;
+                       [1.5] download endpoint + 410 + account deletion
+                       + quota_exceeded; [2.1] error distinction note;
+                       engineer direction (REST; hybrid envelope;
+                       error_code + error_message; FastAPI defaults;
+                       cursor pagination; Idempotency-Key; docs
+                       exposed; X-Request-ID; endpoint inventory;
+                       CORS via config; baseline security headers;
+                       per-route timeouts; additive versioning;
+                       deprecation headers).
+Processing           : settle the API paradigm, envelope, error shape,
+                       status conventions, pagination, idempotency,
+                       docs exposure, request tracing; name the
+                       endpoint inventory (submission, list, detail,
+                       cancel, SSE + download confirm, auth, profile,
+                       billing, account deletion, health, platforms
+                       optional, ads); settle CORS, security headers,
+                       timeouts, versioning policy, deprecation.
+Output               : the [3.1] spec — the complete service contract
+                       every endpoint follows, the endpoint inventory,
+                       and the HTTP-level concerns.
+Software / libraries : FastAPI (HTTP framework); Pydantic (validation);
+                       CORSMiddleware; OpenAPI; FastAPI exception
+                       handlers (custom error handler); middleware
+                       (security headers; X-Request-ID; timeouts).
+Pipeline position    : pipeline stage 3 — service contract (Phase 3,
+                       first subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  Phase 3 is WebApp Logic. [3.1] is the first subsection — the service
+  contract. Earlier phases settled facts the API must honour: /api/v1/
+  prefix, kebab-case paths, snake_case JSON ([0.6]-D.3/D.4/D.5);
+  error_code set + friendly error_message ([1.1]-D.2.1 + A3/A5/A6/A7;
+  [1.1]-D.4.1); the tier-cap 429 shape ([1.3]-B.4.1); the SSE endpoint
+  ([1.4]-C.1.1); the download endpoint ([1.5]-B.1.1/B.2.1); 410 after
+  cleanup ([1.5]-B.4.1); the active-jobs list endpoint ([1.4]-D.1.1);
+  the cancel endpoint ([1.4] note); the event_token ([1.4]-C.1.1); the
+  Turnstile gate ([1.1]-B.5.6); the API-level vs job-terminal error
+  distinction ([2.1]-C.4 gap note). [3.1] settles the contract shape
+  every endpoint follows, the endpoint inventory, and the cross-cutting
+  HTTP concerns.
+
+Suggestions (if any)
+  Part A — contract fundamentals: REST (A.1.1); hybrid envelope (A.2.3);
+    error shape {error_code, error_message, …per-code extras} (A.3.1);
+    FastAPI defaults + settled codes (A.4.1); cursor pagination (A.5.1);
+    Idempotency-Key header (A.6.1); expose docs (A.7.1); X-Request-ID
+    header (A.8.1).
+  Part B — endpoint inventory: POST /api/v1/jobs (B.1.1); GET
+    /api/v1/jobs with filter (B.2.1); GET /api/v1/jobs/{job_id} (B.3.1);
+    POST /api/v1/jobs/{job_id}/cancel (B.4.1); confirm SSE + download
+    endpoints (B.5.1); auth paths with {provider} (B.6.1); /users/me
+    (B.7.1); billing Stripe-hosted (B.8.1); DELETE /users/me (B.9.1);
+    health endpoints unauthenticated (B.10.1); GET /api/v1/platforms
+    optional (B.11.1); no API-level ad endpoint (B.12.1).
+  Part C — cross-cutting: CORS via CORS_ORIGINS config (C.1.1); baseline
+    security headers (C.2.1); per-route timeouts (C.3.1); additive
+    within v1 (C.4.1); Deprecation + Sunset headers (C.5.1).
+
+Recommendation
+  Adopt the chosen items. REST is the idiomatic choice for FastAPI +
+  TanStack Query and matches the settled URL conventions. The hybrid
+  envelope gives bare single resources (the common case) and
+  {items, next_cursor} for lists. The error envelope {error_code,
+  error_message, …per-code extras} matches the settled naming and
+  accommodates the 429 shapes already locked. FastAPI defaults + the
+  settled codes (410, 429, 403) avoid framework fights. Cursor
+  pagination fits the job list's concurrent-insert pattern.
+  Idempotency-Key protects POST /jobs against retries. Docs exposed
+  (local-first; portfolio value). X-Request-ID enables cross-service
+  log correlation. The endpoint inventory confirms the earlier-settled
+  endpoints and names the new ones with clear path shapes: /jobs as
+  the resource; /users/me for the self-resource; /billing/* for the
+  Stripe-hosted flow; /health + /health/ready for ops; /platforms as
+  optional; no ad endpoint at [3.1]. CORS via config; baseline security
+  headers now, CSP refined at Phase 4; per-route timeouts (no timeout
+  on SSE/download); additive within v1, breaking → v2; Deprecation +
+  Sunset + OpenAPI deprecated: true.
+
+Decision + reason
+  ADOPTED — engineer confirmed all three parts (A, B, C) after
+  partwise consultation.
+  Settled content (cited by handle):
+    [3.1]-A.1  A.1.1  REST
+    [3.1]-A.2  A.2.3  hybrid envelope — bare single resources;
+                        {items, next_cursor} for lists
+    [3.1]-A.3  A.3.1  error shape {error_code, error_message, …
+                        per-code extras}; custom FastAPI handler
+    [3.1]-A.4  A.4.1  FastAPI defaults + settled codes (410, 429, 403)
+    [3.1]-A.5  A.5.1  cursor-based pagination for job lists; A.5.2
+                        acceptable for small fixed collections
+    [3.1]-A.6  A.6.1  Idempotency-Key header on POST /api/v1/jobs;
+                        cached response window ~10 min
+    [3.1]-A.7  A.7.1  expose /docs + /redoc + /openapi.json
+    [3.1]-A.8  A.8.1  X-Request-ID header — echoed; carried into logs
+    [3.1]-B.1  B.1.1  POST /api/v1/jobs → 201 {job_id, status,
+                        event_token?}; 429/403/422
+    [3.1]-B.2  B.2.1  GET /api/v1/jobs — filters ?status=; cursor
+                        pagination; {items, next_cursor}; created_at desc
+    [3.1]-B.3  B.3.1  GET /api/v1/jobs/{job_id} — detail projection
+    [3.1]-B.4  B.4.1  POST /api/v1/jobs/{job_id}/cancel
+    [3.1]-B.5  B.5.1  confirm GET /api/v1/jobs/{job_id}/events +
+                        GET /api/v1/jobs/{job_id}/download
+    [3.1]-B.6  B.6.1  POST /api/v1/auth/register|login|logout;
+                        GET /api/v1/auth/oauth/{provider} + /callback
+    [3.1]-B.7  B.7.1  GET/PATCH /api/v1/users/me
+    [3.1]-B.8  B.8.1  POST /api/v1/billing/checkout-session;
+                        /portal-session; /webhook (Stripe signature auth)
+    [3.1]-B.9  B.9.1  DELETE /api/v1/users/me — re-auth; hard delete
+                        per [1.5]-C.4.1
+    [3.1]-B.10 B.10.1 GET /api/v1/health + /api/v1/health/ready,
+                        unauthenticated
+    [3.1]-B.11 B.11.1 GET /api/v1/platforms (optional)
+    [3.1]-B.12 B.12.1 no API-level ad endpoint; [3.8] may add a gate
+    [3.1]-C.1  C.1.1  CORS via CORS_ORIGINS config; dev origin in .env;
+                        empty at deploy
+    [3.1]-C.2  C.2.1  baseline security headers (nosniff, X-Frame-
+                        Options DENY, Referrer-Policy no-referrer); CSP
+                        at Phase 4; HSTS at deploy
+    [3.1]-C.3  C.3.1  per-route timeouts — SSE/download none; regular
+                        30 s default
+    [3.1]-C.4  C.4.1  additive within v1; breaking → /api/v2/
+    [3.1]-C.5  C.5.1  Deprecation + Sunset headers + OpenAPI
+                        deprecated: true
+  Reason: filters — commercial-ready at foundation; modularity; consistency
+  with [0.6] conventions and earlier settled endpoints; ecosystem-
+  standard; local-first; progressive activation (additive within v1;
+  breaking → v2; deprecation headers; endpoints land per phase).
+
+Contribution to pipeline
+  Pipeline stage 3 — service contract (Phase 3, first subsection).
+  Index: contract fundamentals; endpoint inventory; cross-cutting HTTP.
+
+Expected output
+  The [3.1] spec — REST; hybrid envelope; {error_code, error_message,
+  …per-code extras}; FastAPI defaults + settled codes; cursor
+  pagination; Idempotency-Key; docs exposed; X-Request-ID; the
+  endpoint inventory (submission, list, detail, cancel, SSE + download
+  confirm, auth, profile, billing, account deletion, health, platforms
+  optional, ads — none); CORS via config; baseline security headers;
+  per-route timeouts; additive versioning; deprecation headers. Ties
+  to project goals (stable contract; core flow; tier signal; auth
+  model; local-first; portfolio) and portfolio value (clean REST
+  contract; honest error taxonomy; versioning discipline).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Contract fundamentals
+  A.1.1  REST — resource URLs + HTTP verbs; /api/v1/ prefix; FastAPI
+         default; TanStack Query native
+  A.2.3  hybrid envelope — bare single resources; {items, next_cursor}
+         for lists
+  A.3.1  error envelope {error_code, error_message, …per-code extras};
+         per-code extras append (429 carries limit, active, tier; 410
+         carries file_deleted_at context); custom FastAPI handler
+  A.4.1  FastAPI defaults + settled codes — 200, 201, 204, 400, 401,
+         403, 404, 409, 410, 422, 429, 5xx
+  A.5.1  cursor-based pagination for job lists (?cursor=&limit= →
+         {items, next_cursor}); A.5.2 acceptable for small fixed
+         collections (platforms)
+  A.6.1  Idempotency-Key header on POST /api/v1/jobs; cached response
+         ~10 min; retry with same key returns cached job_id
+  A.7.1  expose /docs + /redoc + /openapi.json
+  A.8.1  X-Request-ID header — client-supplied or server-generated;
+         echoed; carried into logs (FastAPI / worker / yt-dlp)
+
+Part B — Endpoint inventory
+  B.1.1  POST /api/v1/jobs — body {url, quality, …optional};
+         response 201 {job_id, status, event_token?} (event_token only
+         for anonymous); 429 at cap/quota; 403 Turnstile fail; 422
+         validation
+  B.2.1  GET /api/v1/jobs — filters ?status= (comma-separated, e.g.
+         queued,running), ?cursor=&limit=; returns {items, next_cursor};
+         default sort created_at desc
+  B.3.1  GET /api/v1/jobs/{job_id} — job row projection (status,
+         error_code, error_message, metadata, timestamps, download_url
+         if completed); same auth as SSE (session cookie + ownership /
+         ?token= anonymous)
+  B.4.1  POST /api/v1/jobs/{job_id}/cancel — no body; 200 updated
+         state (or 202 → SSE reflects cancellation); auth as per SSE
+  B.5.1  confirm GET /api/v1/jobs/{job_id}/events +
+         GET /api/v1/jobs/{job_id}/download — as settled ([1.4]-C.1.1;
+         [1.5]-B.1.1/B.2.1)
+  B.6.1  POST /api/v1/auth/register, POST /api/v1/auth/login,
+         POST /api/v1/auth/logout, GET /api/v1/auth/oauth/{provider}
+         (init), GET /api/v1/auth/oauth/{provider}/callback —
+         provider = google | github; [3.3] owns bodies/mechanics
+  B.7.1  GET /api/v1/users/me; PATCH /api/v1/users/me; [3.4] owns the
+         field set
+  B.8.1  POST /api/v1/billing/checkout-session (→ {url});
+         POST /api/v1/billing/portal-session (→ {url});
+         POST /api/v1/billing/webhook (Stripe signature auth, not
+         session cookie); [3.9] owns mechanics
+  B.9.1  DELETE /api/v1/users/me — re-auth (recent password
+         confirmation or OAuth re-consent, [3.3]); triggers hard
+         delete ([1.5]-C.4.1) + session invalidation; returns 204
+  B.10.1 GET /api/v1/health — liveness (200 if process up);
+         GET /api/v1/health/ready — readiness (DB + Redis ping);
+         unauthenticated
+  B.11.1 GET /api/v1/platforms — [{platform_id, available_tiers,
+         supports_playlist, playlist_cap, cookie_required_errors}];
+         (optional) — can be skipped until a second platform lands
+  B.12.1 no API-level ad endpoint — ad network client-side embed;
+         [3.8] may add a gate endpoint if needed
+
+Part C — Cross-cutting HTTP
+  C.1.1  CORS via CORS_ORIGINS config (.env); FastAPI CORSMiddleware
+         with credentials; dev: http://localhost:5173; deploy:
+         same-origin (empty origins list)
+  C.2.1  baseline security headers on API responses —
+         X-Content-Type-Options: nosniff; X-Frame-Options: DENY;
+         Referrer-Policy: no-referrer; CSP for the frontend refined at
+         Phase 4; HSTS at deploy/commercial (HTTPS)
+  C.3.1  per-route timeouts — SSE streams no timeout; download no
+         timeout; regular endpoints 30 s server-side default
+  C.4.1  additive-only within v1; breaking changes bump to /api/v2/;
+         v1 supported until only remaining consumers migrated; no
+         parallel versions at self-consumption
+  C.5.1  Deprecation header + Sunset header (RFC 8594) + OpenAPI
+         deprecated: true; note in docs
+
+Constants to be declared (in backend/app/core/constants.py; [0.7])
+  - DEFAULT_REQUEST_TIMEOUT_SECONDS = 30
+  - IDEMPOTENCY_KEY_TTL_SECONDS = 600
+  - DEFAULT_PAGE_LIMIT (cursor pagination default)
+  - MAX_PAGE_LIMIT (cursor pagination max)
+  - CORS_ORIGINS — config (.env) — already in [0.7] inventory
+  - X-REQUEST-ID header name — constant
+
+Cross-references / amendments triggered
+  - None. All earlier-settled decisions are confirmed or referenced as
+    given. [0.7]-C.6's OAUTH_REDIRECT_URI example differs from B.6.1's
+    /api/v1/auth/oauth/{provider}/callback — reconciliation deferred
+    to [3.3] (see OPEN ITEMS).
+  - Ruleset §11 amendment (strict teaching item shape; per-part
+    decision prompt placement; part-split preamble) applied during
+    [3.1] consultation — CHANGES APPLIED v1.6; tracker-level, not a
+    writeup appendium.
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [3.2] frontend–backend bridge: targets the [3.1] contract; typed
+    client per [0.2]-D.5.1 (snake_case mirrored in TS)
+  - [3.3] auth: owns /auth/* bodies and mechanics; reconciles
+    OAUTH_REDIRECT_URI with [0.7]-C.6's example (no {provider} segment
+    in the example vs B.6.1's /api/v1/auth/oauth/{provider}/callback)
+  - [3.3] re-auth requirement for DELETE /users/me (B.9.1) — specific
+    mechanism
+  - [3.4] profile: owns /users/me field set
+  - [3.6] queue: owns POST /jobs enqueue mechanics
+  - [3.7] tier enforcement: 4K gate; playlist cap at FastAPI pre-enqueue
+  - [3.8] ads: decides if a gate endpoint (e.g. /jobs/{job_id}/ack-ad)
+    is needed; B.12.1 currently says no API-level ad endpoint
+  - [3.9] billing: Stripe mechanics; Idempotency-Key pattern (A.6.1)
+    applies here too
+  - [3.10] rate limiting: per-IP + submission rate limits; the 429
+    rate_limited shape
+  - B.11.1 GET /api/v1/platforms — optional; skip until a second
+    platform lands
+  - Phase 4 [4.x] — CSP refinement
+  - deployTracker — HSTS at HTTPS; reverse proxy health checks;
+    HTTP/2 for SSE multiplexing
+  - devTracker — api/ router modules (one per domain); the custom
+    error handler (A.3.1); the CORS middleware (C.1.1); the
+    X-Request-ID middleware (A.8.1); the security headers middleware
+    (C.2.1); the timeout middleware (C.3.1); the Idempotency-Key
+    handler (A.6.1)
+  - [0.2]-E.7.1 / yt-dlp — no change
+  - No new appendiums triggered by [3.1] at the decision level
+  - Ruleset §11 amendment applied (CHANGES APPLIED v1.6)
+
+================================================================================
+END OF designTracker-3.1 WRITEUP
+================================================================================

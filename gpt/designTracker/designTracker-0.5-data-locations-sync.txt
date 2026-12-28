@@ -929,6 +929,38 @@ Ownership / permissions
   - Identity set on both machines, created identically before first USB
     sync (abeer + 1vid1ad + hosted; same UID/GID)
 
+Identity quick-reference (clarification; no decision change)
+  Three identities, three roles:
+    abeer    — login user (human; sudo). OS admin; the dev; owns the
+               repo; writes code daily. Has a home: /home/abeer.
+    1vid1ad  — per-project SERVICE user (system account; no login
+               shell; no sudo; NO home directory). Exists to run this
+               project's systemd unit (User=1vid1ad) and to own this
+               project's data/ + logs/. One per project (voicebuddy is
+               the same shape for that project).
+    hosted   — shared Unix GROUP spanning abeer + all service users.
+               Membership → shared PATH access via group bits. Not an
+               identity, not privilege, not equal rights.
+  Why /home/abeer/DevApps/1vid1ad and not /home/<repo>/:
+    Model 1 (login-user-keyed) was chosen over Model 2 (project-UID-
+    keyed) at [0.5]-A.1.1. Repo owner = whoever writes it daily = abeer
+    → repo sits under the human's home. Data owner = whoever writes it
+    = the 1vid1ad service user → data/ + logs/ are subdirs of the repo
+    tree, owned 1vid1ad:hosted mode 2775 (setgid → files inherit the
+    hosted group). No /home/1vid1ad exists — the service user has no
+    home dir; UID/GID + group membership only.
+  How the service user reaches the repo (group perms; no chown churn):
+    /home/abeer                      abeer:hosted   751   (group traverse)
+    /home/abeer/dev/                 abeer:hosted   g+rX  (reads caches)
+    /home/abeer/DevApps/1vid1ad/     abeer:hosted   755   (umask 022; group reads)
+      ├── backend/ frontend/ docs/ gpt/ src/ deploy/     abeer writes
+      ├── data/                      1vid1ad:hosted 2775  (service writes)
+      ├── logs/                      1vid1ad:hosted 2775  (service writes)
+      └── creds/                     abeer          git-ignored
+    hosted is the glue: the one group every identity belongs to → the
+    group bits give the service read-on-code + write-on-data without
+    chown when either side edits.
+
 Toolchain sublayout (inside /home/abeer/dev/)
   - .cache/uv/      uv wheel cache            (UV_CACHE_DIR)
   - .cache/pnpm/    pnpm store                (PNPM_HOME / store-dir)
