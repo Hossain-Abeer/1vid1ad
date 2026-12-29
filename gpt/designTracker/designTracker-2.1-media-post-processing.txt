@@ -969,5 +969,36 @@ END APPENDIUM A2
 
 
 ================================================================================
+APPENDIUM A3 — amends [2.1]
+================================================================================
+Appended : 2026-12-29
+Amends   : [2.1] — Media post-processing & transcode hook (C.4 ops
+           digest logs)
+Reason   : Originating OrpQ: [1.3]-B-1.1-OrpQ[2] (.1 — daily ops digest
+           demand section). The demand metric ([1.3]-B-1.1-OrpQ[1].2)
+           is logged via the daily ops digest.
+
+CHANGES
+
+  A3.1  C.4 — ops digest gains a demand section
+        Was : the digest covers completed jobs / failed jobs (done-ops /
+               fail-ops files); header totals.
+        Now : + a DEMAND section in done-ops — peak active jobs (max
+               global:active_jobs over the day — derived from the
+               counter or DB) and per-day total (jobs created /
+               completed). The digest script (src/ops-digest.py) reads
+               the counter samples or DB-derived values; the demand
+               metric is for dollarTracker.
+               No new timer — the daily digest already runs.
+
+  A3.2  Constants — no new constants (the demand section reads
+        existing counters/DB rows).
+
+================================================================================
+END APPENDIUM A3
+================================================================================
+
+
+================================================================================
 END OF designTracker-2.1 WRITEUP
 ================================================================================

@@ -1184,9 +1184,6 @@ OPEN ITEMS / CARRIED FORWARD
   - Skip-vs-suffix policy for same-video/quality re-download → Phase 1.5
   - Temp cleanup/TTL + orphan sweeper → Phase 1.5
 
-================================================================================
-END OF designTracker-1.1 WRITEUP
-================================================================================
 
 
 
@@ -1507,11 +1504,82 @@ Question : [1.1]-B.3.5 settled tier-based playlists — noob
            can create N jobs from one request with no bound. Options:
            keep as abuse guard (noob 1 / premium 5) / retire entirely
            / re-define (global N videos per request) / alternative.
-Status   : open
-Decision :
-Produced :
+Status   : settled
+Decision : .5 — emergent — premium playlist allowed; noob manual one at
+           a time (incentive → upgrade). The premium playlist feature
+           is the tier differentiator; the ≤5 count limit's old
+           justification ("= premium parallel cap") is orphaned (cap
+           retired) — follow-up [2] settles a new justification.
+           dollarTracker insight carried: "incentivize users to either
+           upgrade, or use more to produce more ads".
+Produced : follow-up OrpQ [1.1]-B-3.5-OrpQ[2] (Premium playlist count);
+           cascade appendium [1.1] A10 (B.3.5 amended — playlist
+           policy; ≤5 config-tunable abuse guard; noob manual one at
+           a time).
 ================================================================================
 END APPENDIUM OrpQ [1.1]-B-3.5-OrpQ[1]
+================================================================================
+
+
+================================================================================
+APPENDIUM — OrpQ [1.1]-B-3.5-OrpQ[2] — Premium playlist count
+================================================================================
+Appended : 2026-12-29
+Anchored : [1.1] — Download engine core (B.3.5 playlist policy)
+Question : [1.1]-B-3.5-OrpQ[1].5 — premium playlist allowed; noob manual
+           one at a time. The old ≤5 count limit was justified "= the
+           premium parallel cap" — the cap is retired ([0.1]-B-5.1-
+           OrpQ[1].1). The count limit's justification is orphaned.
+           Keep ≤5 for premium as an abuse guard; make it config-tunable;
+           or unlimited?
+Status   : settled
+Decision : .1 — keep ≤5 for premium as a config-tunable abuse guard
+           (constant default 5 + .env override, per the [1.3]-A.2.1
+           pattern); no tier justification needed — the playlist
+           *feature* is the premium incentive; a 10-video playlist
+           truncated to 5 with playlist_truncated warning
+           ([3.7]-C.3.1). Noob playlist URL behaviour unchanged —
+           N=1 first video + playlist_requires_premium warning.
+Produced : cascade appendium [1.1] A10 (B.3.5 amended).
+================================================================================
+END APPENDIUM OrpQ [1.1]-B-3.5-OrpQ[2]
+================================================================================
+
+
+================================================================================
+APPENDIUM A10 — amends [1.1]
+================================================================================
+Appended : 2026-12-29
+Amends   : [1.1] — Download engine core (B.3.5 playlist policy)
+Reason   : Originating OrpQ: [1.1]-B-3.5-OrpQ[1] (.5) + [1.1]-B-3.5-
+           OrpQ[2] (.1 — keep ≤5 as config-tunable abuse guard). The
+           premium playlist is the tier incentive; the ≤5 count is an
+           abuse guard with a new justification (not "= premium parallel
+           cap" — the cap is retired).
+
+CHANGES
+
+  A10.1 B.3.5 — playlist policy amended
+        Was : noob --no-playlist (first/single video); premium playlist
+               ≤5 videos → 5 jobs; >5 truncate with warning; "tier
+               check at FastAPI".
+        Now : premium playlist allowed (the tier incentive); N =
+               min(playlist_count, PLAYLIST_MAX_PREMIUM); PLAYLIST_MAX_
+               PREMIUM default 5 (constant + .env override — the
+               config-tunable abuse guard, per [1.3]-A.2.1 pattern);
+               > PLAYLIST_MAX_PREMIUM → playlist_truncated warning;
+               noob manual one at a time — playlist URL → N=1 first
+               video + playlist_requires_premium warning (unchanged
+               from [3.7]-B.3.1 / C.3.1). Noob may submit individual
+               video URLs to get more (the incentive).
+        The old justification ("≤5 = exactly the premium parallel
+        cap") is retired with the cap ([0.1]-B-5.1-OrpQ[1].1).
+
+  A10.2 Constants — PLAYLIST_MAX_PREMIUM (config; default 5; .env
+        override) replaces the implicit ≤5 rule.
+
+================================================================================
+END APPENDIUM A10
 ================================================================================
 
 

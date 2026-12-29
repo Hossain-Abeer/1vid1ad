@@ -774,8 +774,12 @@ PHASE 0 — REQUIRED COVERAGE (eight subsections, per-project)
                   ([3.8]-D.3.1; R.1); [3.8] settles the mechanism
                   vendor-agnostically; vendor = VITE_AD_NETWORK config
                   value. See [0.1] writeup, appendium A4.
+      Appendium A5: B.5.1 cap values retired — tier-based parallel caps
+                  (2/5) gone; global capacity cap (SERVER_CAPACITY)
+                  replaces. Cascade: [1.3] A1; [3.1] A5; [3.4] A2;
+                  [3.6] A1; [3.7] A1. See [0.1] writeup, appendium A5.
       OrpQ [0.1]-B-5.1-OrpQ[1]: cap retirement — scope confirm. See
-                  [0.1] writeup.
+                  [0.1] writeup. (settled .1)
 
 [x] 0.2  TOOLCHAIN, ENVIRONMENT, LANGUAGE & STACK
     What  : Decide OS/runtimes, programming language(s), ecosystem/stack(s),
@@ -880,8 +884,14 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
                   all-or-nothing rollback; worker checks DB row on
                   pickup and skips failed rows). See [1.1] writeup,
                   appendium A9.
+    Appendium A10: B.3.5 playlist policy amended — premium playlist
+                  allowed (incentive); PLAYLIST_MAX_PREMIUM config
+                  default 5 (abuse guard); noob manual one at a time.
+                  See [1.1] writeup, appendium A10.
     OrpQ [1.1]-B-3.5-OrpQ[1]: playlist policy after cap retirement.
-                  See [1.1] writeup.
+                  See [1.1] writeup. (settled .5)
+    OrpQ [1.1]-B-3.5-OrpQ[2]: premium playlist count. See [1.1]
+                  writeup. (settled .1)
 
 [x] 1.2  PLATFORM ABSTRACTION LAYER
     What  : Decide the adapter interface enabling later platforms beyond
@@ -962,6 +972,9 @@ PHASE 2 — BACKEND: MEDIA PROCESSING PIPELINE  (provisional; amendable)
                   Validation stays 2.4; "[2.3] Output Validation"
                   references read as "[2.4]".  See [2.1] writeup,
                   appendium A2.
+    Appendium A3: C.4 ops digest demand section — peak active jobs /
+                  per-day total ([1.3]-B-1.1-OrpQ[2].1). See [2.1]
+                  writeup, appendium A3.
 
 (RETIRED — 2.2 Dual-capable foundation — all content settled elsewhere:
 [0.1]-C.6.1 (dual-capable from day 1 posture); [0.2]-B.4.1 / B.5.1 (GPU
@@ -1018,6 +1031,9 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
       Appendium A4: A.3.1 API-level set + billing_unavailable (503) +
                   billing_not_configured (400) ([3.9]-A.5.1 / D.3.1).
                   See [3.1] writeup, appendium A4.
+      Appendium A5: A.3.1 API-level set — tier_cap_reached →
+                  capacity_reached (rename; [1.3] A1). See [3.1]
+                  writeup, appendium A5.
 
 [ ] 3.2  FRONTEND–BACKEND BRIDGE
     What  : Decide transport between frontend and backend.
@@ -1041,8 +1057,13 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
                   status; [3.9]-A.1.1); A.3.1 GET /users/me response
                   + subscription_status ([3.9]-D.4.1). See [3.4]
                   writeup, appendium A1.
+      Appendium A2: B.1.1 parallel_downloads re-scoped — effective =
+                  min(pref, SERVER_CAPACITY); no tier cap; NULL →
+                  SERVER_CAPACITY. See [3.4] writeup, appendium A2.
       OrpQ [3.4]-B-1.1-OrpQ[1]: parallel_downloads preference after cap
-                  retirement. See [3.4] writeup.
+                  retirement. See [3.4] writeup. (settled .4)
+      OrpQ [3.4]-B-1.1-OrpQ[2]: parallel_downloads meaning after
+                  repurpose. See [3.4] writeup. (settled .1)
 
 [ ] 3.5  SESSION & STATE MANAGEMENT
     What  : Decide application state handling (auth session, active jobs,
@@ -1056,6 +1077,10 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
     Why   : Downloads are slow; UI must stay responsive.
     How   : TBD — settled at 3.6.
     Where : pipeline stage 3 — async execution.
+    Appendium A1: B.3.1 INCRBY against global:active_jobs; per-user
+                  preference check alongside; 429 capacity_reached.
+                  Cascade: [1.3] A1; [3.7] A1. See [3.6] writeup,
+                  appendium A1.
 
 [ ] 3.7  FREEMIUM TIER ENFORCEMENT
     What  : Decide how noob (ad-gated, 2 parallel) vs premium ($5/mo,
@@ -1064,6 +1089,11 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
             parallel limits per tier.
     How   : TBD — settled at 3.7.
     Where : pipeline stage 3 — tier gate.
+    Appendium A1: TIER_CAPS retired; effective_capacity(pref) =
+                  SERVER_CAPACITY if NULL else min(pref,
+                  SERVER_CAPACITY); 429 capacity_reached; playlist_n
+                  uses PLAYLIST_MAX_PREMIUM. Cascade: [1.3] A1; [3.1]
+                  A5; [3.6] A1. See [3.7] writeup, appendium A1.
 
 [ ] 3.8  AD SERVING INTEGRATION (noob tier)
     What  : Decide ad source and how 1-video-per-ad gating is delivered

@@ -1383,5 +1383,67 @@ OPEN ITEMS / CARRIED FORWARD
   - The pending appendium [3.1]-A2 (see Cross-references)
 
 ================================================================================
+APPENDIUM A1 — amends [3.7]
+================================================================================
+Appended : 2026-12-29
+Amends   : [3.7] — Tier enforcement (A.2.1 TIER_CAPS; B.5.1 effective
+           cap; C.4.1 429; D.1.1 module functions)
+Reason   : Originating OrpQs: [0.1]-B-5.1-OrpQ[1] (.1 — cap retired);
+           [1.3]-B-4.1-OrpQ[2] (capacity cap; capacity_reached);
+           [1.1]-B-3.5-OrpQ[2] (.1 — PLAYLIST_MAX_PREMIUM).
+
+CHANGES
+
+  A1.1  A.2.1 — TIER_CAPS retired
+        Was : TIER_CAPS = {"noob": TIER_CAP_NOOB, "premium":
+               TIER_CAP_PREMIUM} in constants.py; lookup by tier.
+        Now : RETIRED (per [0.1]-B-5.1-OrpQ[1].1). SERVER_CAPACITY
+               (config; default 100) replaces the tier cap as the
+               concurrency bound. TIER_NOOB / TIER_PREMIUM strings
+               stay (for the other gates — 4K; playlist; ad).
+
+  A1.2  B.5.1 — effective cap confirm — formula changes
+        Was : effective_cap(tier, pref) = TIER_CAPS[tier] if pref NULL
+               else min(pref, TIER_CAPS[tier]); the INCRBY result ≤
+               effective_cap → proceed.
+        Now : effective_cap is no longer tier-based — the global
+               capacity check is INCRBY global:active_jobs N ≤
+               SERVER_CAPACITY ([3.6] A1); the per-user preference
+               check is the user's active jobs ≤ min(pref,
+               SERVER_CAPACITY) ([3.4] A2). The effective_cap function
+               becomes effective_capacity(pref) = SERVER_CAPACITY if
+               pref NULL else min(pref, SERVER_CAPACITY) — the per-user
+               bound.
+
+  A1.3  B.6.1 — check order unchanged (the effective cap slot exists;
+        its computation changes per A1.2).
+
+  A1.4  C.4.1 — 429 code rename
+        Was : 429 {error_code: "tier_cap_reached", limit:
+               effective_cap, active, tier}.
+        Now : 429 {error_code: "capacity_reached", limit:
+               SERVER_CAPACITY, active, tier} — at the global capacity
+               cap; the per-user preference exceeded → same code
+               capacity_reached; extras {limit: min(pref,
+               SERVER_CAPACITY) or SERVER_CAPACITY as applicable}.
+               Source: [3.1] A5; [1.3] A1.
+
+  A1.5  A.5.1 — no count quota (unchanged; still confirmed).
+
+  A1.6  D.1.1 — module functions updated
+        effective_cap(tier, pref) → effective_capacity(pref); the 4K
+        gate, check_availability, playlist_n unchanged; playlist_n uses
+        PLAYLIST_MAX_PREMIUM (config; default 5) per [1.1] A10.
+
+  A1.7  B.3.1 — playlist N now uses PLAYLIST_MAX_PREMIUM (not literal
+        5); premium N = min(playlist_count, PLAYLIST_MAX_PREMIUM);
+        noob → N=1 unchanged.
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
 END OF designTracker-3.7 WRITEUP
 ================================================================================

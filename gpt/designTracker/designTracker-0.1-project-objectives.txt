@@ -670,6 +670,34 @@ OPEN ITEMS CARRIED FROM [0.1]
   - Premium extra perks (B.6.2/B.6.3/B.6.4) — deferred if adopted.
 
 ================================================================================
+APPENDIUM A5 — amends [0.1]
+================================================================================
+Appended : 2026-12-29
+Amends   : [0.1] — Project objectives (B.5.1 cap values)
+Reason   : Originating OrpQ: [0.1]-B-5.1-OrpQ[1] (.1 — confirm scope).
+           The tier-based parallel caps are retired; the concurrency
+           bound becomes a global capacity cap (cascade below).
+
+CHANGES
+
+  A5.1  B.5.1 — cap values retired
+        Was : "hard caps: noob max 2, premium max 5; user chooses
+               within cap"
+        Now : RETIRED. The per-tier parallel caps (2/5) no longer
+               exist. The global capacity cap (SERVER_CAPACITY) is the
+               concurrency bound; the per-user parallel_downloads
+               preference bounds the user's own concurrency within
+               the server capacity ([3.4]-B.1.1 re-scoped, cascade).
+               The tier distinction remains for the other gates (4K
+               premium-only; playlist; ad gate).
+               Cascade: [1.3] A1; [3.1] A5; [3.4] A2; [3.6] A1; [3.7] A1.
+
+================================================================================
+END APPENDIUM A5
+================================================================================
+
+
+================================================================================
 END OF designTracker-0.1 WRITEUP
 ================================================================================
 
@@ -858,9 +886,16 @@ Question : Engineer direction — retire the per-tier parallel-download
            (concurrency-cap rows). Confirm: rate limits ([3.10]) stay
            — the sole arrival bound; worker count (10) stays — the
            sole parallel bound.
-Status   : open
-Decision :
-Produced :
+Status   : settled
+Decision : .1 — confirm scope — tier-based parallel caps (2 noob / 5
+           premium) retired; the per-tier ceiling is gone. Repurposed as
+           a global capacity cap (SERVER_CAPACITY; global:active_jobs
+           counter) — cascades below.
+Produced : cascade appendiums — [0.1] A5 (B.5.1 retire); [1.3] A1
+           (cap repurpose); [3.1] A5 (tier_cap_reached →
+           capacity_reached); [3.4] A2 (parallel_downloads re-scope);
+           [3.6] A1 (INCRBY global:active_jobs); [3.7] A1 (TIER_CAPS
+           cascade). Originating OrpQ cited in each.
 ================================================================================
 END APPENDIUM OrpQ [0.1]-B-5.1-OrpQ[1]
 ================================================================================

@@ -996,9 +996,10 @@ Question : Engineer wording — "clicks button to 'send' one request/
            request". Confirm [3.8]-A.2.1 unchanged — or re-decision
            (ad at submit)? The revenue logic (more concurrent jobs →
            more ad-views per unit time) holds either way.
-Status   : open
-Decision :
-Produced :
+Status   : settled
+Decision : .1 — confirm unchanged — [3.8]-A.2.1 stays (ad at the download
+           request); no re-decision.
+Produced : nothing (confirm unchanged).
 ================================================================================
 END APPENDIUM OrpQ [3.8]-A-2.1-OrpQ[1]
 ================================================================================

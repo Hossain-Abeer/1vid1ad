@@ -1,0 +1,121 @@
+## Ack — the 6 answers
+
+| OrpQ | Answer | Status |
+|---|---|---|
+| `[0.1]-B-5.1-OrpQ[1]` | .1 — confirm scope | settled |
+| `[1.1]-B-3.5-OrpQ[1]` | **.5** — premium playlist allowed; noob manual one at a time (incentive → upgrade) | settled + 1 follow-up |
+| `[1.3]-B-1.1-OrpQ[1]` | .2 — keep counter; must be logged somewhere (demand metric → dollar) | settled + 1 follow-up |
+| `[1.3]-B-4.1-OrpQ[1]` | .2 — stays; repurposed as capacity cap (server hardware / network max) | settled + follow-up |
+| `[3.4]-B-1.1-OrpQ[1]` | .4 — stays; repurposed as above | settled + follow-up |
+| `[3.8]-A-2.1-OrpQ[1]` | .1 — confirm unchanged | settled |
+
+- `.5` on `[1.1]-B-3.5-OrpQ[1]` is an **emergent option** (not pre-taught) — fresh handle per §11 emergent-options rule.
+- **dollarTracker insight carried** — "incentivize users to either upgrade, or use more to produce more ads" — to transfer at dollarTracker generation (recorded in the OrpQ Decision text on settle).
+
+**Follow-up OrpQs** — the settled directions have un-clarified details; per §13 each gets a fresh per-anchor handle (`[2]` at the same anchor).
+
+---
+
+## Follow-up 1 — `[1.1]-B-3.5-OrpQ[2]` — Premium playlist count
+
+Context (inline): `[1.1]-B-3.5-OrpQ[1].5` — premium playlist allowed; noob manual one at a time. The old ≤5 count limit was justified "= exactly the premium parallel cap" — the parallel cap is retired (`[0.1]-B-5.1-OrpQ[1].1`). The count limit's justification is orphaned. Rate limits ([3.10]) bound requests, not jobs-created — one premium playlist request can create N jobs.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| [1.1]-B-3.5-OrpQ[2].1 | Keep ≤5 for premium — abuse guard; config-tunable (constant default 5 + .env override, per the [1.3]-A.2.1 pattern); no tier justification needed — the playlist *feature* is the incentive | Bounded; small playlists; a 10-video playlist truncated to 5 with `playlist_truncated` warning ([3.7]-C.3.1) — **RECOMMENDED** |
+| .2 | Config N only — no default (e.g. `PLAYLIST_MAX_PREMIUM` required in .env) | Config must be present; fail-fast |
+| .3 | Unlimited for premium | No truncation; a 5000-video playlist = 5000 jobs from one request — flood risk |
+| .4 | Alternative | |
+
+**Recommendation: .1** — keep ≤5 as a config-tunable abuse guard; the playlist feature is the premium incentive; the flood risk stays bounded.
+
+**DECISION PROMPT**
+- [1.1]-B-3.5-OrpQ[2]: [1.1]-B-3.5-OrpQ[2].1 — confirm / reject / alternative
+
+*(Noob playlist URL behaviour — already settled: [3.7]-B.3.1 noob → N=1 first video + [3.7]-C.3.1 warning `playlist_requires_premium` — stays; consistent with "manual one at a time".)*
+
+---
+
+## Follow-up 2 — `[1.3]-B-1.1-OrpQ[2]` — Where the demand metric is logged
+
+Context (inline): `[1.3]-B-1.1-OrpQ[1].2` — the `active_jobs` counter stays; "must log it somewhere, if not already decided to be logged somewhere"; a demand metric for dollarTracker. Existing logging surfaces: the daily ops digest ([2.1]-C.4 — `src/ops-digest.py` — done-ops / fail-ops); the snapshot script ([1.3]-D.6.1' — `src/rq-snapshot.sh` — rq info; rq stats; DB rows; logs); the per-service logs; the DB job rows.
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| [1.3]-B-1.1-OrpQ[2].1 | Daily ops digest ([2.1]-C.4) — add a demand section — peak active jobs / per-day total; the digest already runs daily (timer); reads the counters or DB-derived | Daily grain; derived; no new machinery; operator-facing — dollarTracker reads it — **RECOMMENDED** |
+| .2 | Extend the snapshot script ([1.3]-D.6.1') — read the per-user counters + include in the snapshot bundle | On-demand grain; manual; per-user detail |
+| .3 | Both — digest daily + snapshot on-demand | More coverage; more work |
+| .4 | A dedicated metrics endpoint (e.g. `GET /api/v1/health/metrics`) | Real-time; needs auth/exposure decision; new endpoint |
+| .5 | Alternative | |
+
+**Recommendation: .1** — daily ops digest demand section; the digest is already daily, derived, and the operator's glance.
+
+**DECISION PROMPT**
+- [1.3]-B-1.1-OrpQ[2]: [1.3]-B-1.1-OrpQ[2].1 — confirm / reject / alternative
+
+---
+
+## Follow-up 3 — `[1.3]-B-4.1-OrpQ[2]` — Capacity cap — definition
+
+Context (inline): `[1.3]-B-4.1-OrpQ[1].2` — `tier_cap_reached` stays but repurposed as a computing cap based on server hardware or network max load. Three details — the number's source; what it counts; the code name.
+
+### Part A — three decision points
+
+**A.1 — What defines the capacity number**
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| [1.3]-B-4.1-OrpQ[2]-A.1.1 | Config constant `SERVER_CAPACITY` in `.env` (operator sets; e.g. default 100) | Operator sets per host; matches the config-class pattern — **RECOMMENDED** |
+| A.1.2 | Derived from `WORKER_COUNT` (e.g. capacity = `WORKER_COUNT × K`) | No separate knob; capacity moves with the pool |
+| A.1.3 | Hardware-derived (CPU/RAM detection at startup) | Automatic; less predictable; hidden |
+| A.1.4 | Alternative | |
+
+**Recommendation: A.1.1** — config constant in `.env`; operator sets per host; default 100; matches the [1.3]-A.2.1 pattern.
+
+**A.2 — What the capacity counts**
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| [1.3]-B-4.1-OrpQ[2]-A.2.1 | Global active jobs (queued + running; all users) — new `global:active_jobs` counter — INCRBY N at enqueue; DECR at completion | Mirrors the per-user counter pattern; the 429 fires when the total exceeds capacity — **RECOMMENDED** |
+| A.2.2 | Queue depth (queued only) | Backlog bound; doesn't bound running |
+| A.2.3 | Running jobs only (workers busy) | — |
+| A.2.4 | Alternative | |
+
+**Recommendation: A.2.1** — global active jobs counter; the capacity caps the total in-flight.
+
+**A.3 — Code name**
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| [1.3]-B-4.1-OrpQ[2]-A.3.1 | Rename to `capacity_reached` — the old `tier_cap_reached` is misleading | Honest name; appendium to [3.1]-A.3.1 — **RECOMMENDED** |
+| A.3.2 | Keep `tier_cap_reached` — repurposed semantics | No rename; misleading code |
+| A.3.3 | Alternative | |
+
+**Recommendation: A.3.1** — rename to `capacity_reached`.
+
+**DECISION PROMPT (A)**
+- [1.3]-B-4.1-OrpQ[2]-A.1: A.1.1 — confirm / reject / alternative
+- [1.3]-B-4.1-OrpQ[2]-A.2: A.2.1 — confirm / reject / alternative
+- [1.3]-B-4.1-OrpQ[2]-A.3: A.3.1 — confirm / reject / alternative
+
+---
+
+## Follow-up 4 — `[3.4]-B-1.1-OrpQ[2]` — `parallel_downloads` meaning after repurpose
+
+Context (inline): `[3.4]-B-1.1-OrpQ[1].4` — the preference stays; repurposed like the capacity cap. Previously: `effective_cap = tier_cap if NULL else min(pref, tier_cap)`. With the tier cap retired and a global capacity cap in place — what does the per-user preference bound now?
+
+| Handle | Option | Trade-off |
+|---|---|---|
+| [3.4]-B-1.1-OrpQ[2].1 | User's own parallel preference — effective = `min(pref, SERVER_CAPACITY)` at enqueue; the user self-limits their concurrency within the server capacity | The pref keeps a meaningful role; no tier cap; bounded by the global capacity — **RECOMMENDED** |
+| .2 | User preference is purely advisory (no enforcement) | No bound; the pref is informational |
+| .3 | Retire the pref (column dropped) — contradicts .4 ("stays") | — |
+| .4 | Alternative | |
+
+**Recommendation: .1** — user preference; effective = `min(pref, SERVER_CAPACITY)`; no tier cap.
+
+**DECISION PROMPT**
+- [3.4]-B-1.1-OrpQ[2]: [3.4]-B-1.1-OrpQ[2].1 — confirm / reject / alternative
+
+---
+
+**Awaiting confirm / reject / alternative per follow-up OrpQ.** On all follow-ups settled → full DECISIONS SUMMARY (6 OrpQs + 4 follow-ups) → validate → settle (fill Status/Decision/Produced in the OrpQ-appendiums; new OrpQ-appendiums `[2]` per anchor; cascade appendiums for the retirements).

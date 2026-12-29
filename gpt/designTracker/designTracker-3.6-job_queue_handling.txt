@@ -1335,5 +1335,49 @@ OPEN ITEMS / CARRIED FORWARD
   - The pending appendiums from [3.6] (five — see Cross-references)
 
 ================================================================================
+APPENDIUM A1 — amends [3.6]
+================================================================================
+Appended : 2026-12-29
+Amends   : [3.6] — Job queue handling (A.1.1 sequence; B.3.1 INCRBY;
+           D.1.1 Redis-down)
+Reason   : Originating OrpQs: [1.3]-B-4.1-OrpQ[2] (A.2 — global:active_
+           jobs counter; A.3 — capacity_reached); [0.1]-B-5.1-OrpQ[1]
+           (.1 — cap retired).
+
+CHANGES
+
+  A1.1  B.3.1 — atomic INCRBY against global:active_jobs
+        Was : atomic INCRBY user:{user_id}:active_jobs N; result ≤
+               effective_cap → proceed; else DECRBY N → 429
+               tier_cap_reached.
+        Now : atomic INCRBY global:active_jobs N; result ≤
+               SERVER_CAPACITY → proceed; else DECRBY N → 429
+               capacity_reached. The per-user counter
+               user:{user_id}:active_jobs is still INCR'd (demand
+               metric, [1.3] A1) — but not the gate. The per-user
+               preference (parallel_downloads) check runs alongside:
+               the user's own active jobs ≤ min(pref, SERVER_CAPACITY)
+               ([3.4] A2) — a per-user 429 (same capacity_reached
+               code) if exceeded.
+
+  A1.2  A.1.1 — the sequence slot changes
+        The "Atomic INCRBY N" slot in the sequence is now against
+        global:active_jobs (capacity) + the per-user preference check.
+        The slots before (policy → quality → availability → 4K →
+        playlist) unchanged. No new slot — the INCRBY slot's target
+        changes.
+
+  A1.3  D.1.1 — Redis-down 503 unchanged; the counter key changes
+        (global:active_jobs). Same 503 service_unavailable.
+
+  A1.4  Constants — global:active_jobs counter key added;
+        SERVER_CAPACITY used (from [1.3] A1).
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
 END OF designTracker-3.6 WRITEUP
 ================================================================================

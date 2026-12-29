@@ -94,7 +94,7 @@ so let's do the AI-ruleset first. then we proceed with generating the 1vid1ad-gp
 
 ok I will upload all previous writeups. then after, you re-issue the next in line if needed after the updated data. 
 for each upload, express your understand in very short & prompt for the next sequentially. 
- truncated can't be excused. in case of truncation, prompt so with the filename and i'll split it into parts and re-upload. 
+truncated can't be excused. in case of truncation, prompt so with the filename and i'll split it into parts and re-upload. 
 ready?
 
 

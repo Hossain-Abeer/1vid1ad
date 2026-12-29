@@ -887,6 +887,67 @@ OPEN ITEMS / CARRIED FORWARD
     github_id non-null
 
 ================================================================================
+APPENDIUM — OrpQ [3.4]-B-1.1-OrpQ[2] — parallel_downloads meaning after
+repurpose
+================================================================================
+Appended : 2026-12-29
+Anchored : [3.4] — User profile management (B.1.1 parallel_downloads)
+Question : [3.4]-B-1.1-OrpQ[1].4 — the preference stays; repurposed like
+           the capacity cap. Previously effective_cap = tier_cap if
+           NULL else min(pref, tier_cap). With the tier cap retired and
+           a global capacity cap in place — what does the per-user
+           preference bound now?
+Status   : settled
+Decision : .1 — user's own parallel preference — effective = min(pref,
+           SERVER_CAPACITY) at enqueue; the user self-limits their
+           concurrency within the server capacity; no tier cap.
+Produced : cascade appendium [3.4] A2 (B.1.1 re-scoped).
+================================================================================
+END APPENDIUM OrpQ [3.4]-B-1.1-OrpQ[2]
+================================================================================
+
+
+================================================================================
+APPENDIUM A2 — amends [3.4]
+================================================================================
+Appended : 2026-12-29
+Amends   : [3.4] — User profile management (B.1.1 parallel_downloads;
+           B.3.1 tier-change behaviour)
+Reason   : Originating OrpQs: [3.4]-B-1.1-OrpQ[1] (.4 — preference
+           stays, repurposed) + [3.4]-B-1.1-OrpQ[2] (.1 — effective =
+           min(pref, SERVER_CAPACITY)); [0.1]-B-5.1-OrpQ[1] (.1 — cap
+           retired).
+
+CHANGES
+
+  A2.1  B.1.1 — parallel_downloads re-scoped
+        Was : parallel_downloads nullable int; NULL → tier_cap; PATCH
+               validates value ≤ tier_cap; enqueue effective_cap =
+               tier_cap if NULL else min(pref, tier_cap).
+        Now : parallel_downloads nullable int; NULL → SERVER_CAPACITY
+               (the user has no self-limit — bounded only by the global
+               capacity cap); PATCH validates value ≤ SERVER_CAPACITY
+               (422 if above); enqueue effective = SERVER_CAPACITY if
+               NULL else min(pref, SERVER_CAPACITY) — the user's own
+               concurrency bound within the server capacity.
+               The tier no longer sets a cap (retired [0.1] A5).
+
+  A2.2  B.3.1 — tier-change behaviour still computed at use
+        The preference's effective value is recomputed at enqueue
+        (min(pref, SERVER_CAPACITY)) — no tier-change hook; the stored
+        value is untouched; upgrade/downgrade no longer affect the cap
+        (the cap is tier-independent now).
+
+  A2.3  Constants — SERVER_CAPACITY (config; default 100) is the
+        replacement upper bound; TIER_CAP_NOOB / TIER_CAP_PREMIUM
+        retired ([1.3] A1).
+
+================================================================================
+END APPENDIUM A2
+================================================================================
+
+
+================================================================================
 END OF designTracker-3.4 WRITEUP
 ================================================================================
 

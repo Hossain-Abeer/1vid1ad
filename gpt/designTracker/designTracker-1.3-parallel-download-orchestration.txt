@@ -1318,6 +1318,113 @@ OPEN ITEMS / CARRIED FORWARD
   - Tier lookup mechanics (DB) → [3.4]/[3.7]
 
 ================================================================================
+APPENDIUM — OrpQ [1.3]-B-1.1-OrpQ[2] — Demand metric logging
+================================================================================
+Appended : 2026-12-29
+Anchored : [1.3] — Parallel download orchestration (B.1.1 active_jobs
+           counter)
+Question : [1.3]-B-1.1-OrpQ[1].2 — the active_jobs counter stays;
+           "must log it somewhere" — a demand metric for dollarTracker.
+           Where is the demand metric logged?
+Status   : settled
+Decision : .1 — daily ops digest ([2.1]-C.4) demand section — peak
+           active jobs / per-day total; the digest already runs daily
+           (timer); reads the counters or DB-derived.
+Produced : cascade appendium [2.1] A3 (ops digest demand section).
+================================================================================
+END APPENDIUM OrpQ [1.3]-B-1.1-OrpQ[2]
+================================================================================
+
+
+================================================================================
+APPENDIUM — OrpQ [1.3]-B-4.1-OrpQ[2] — Capacity cap — definition
+================================================================================
+Appended : 2026-12-29
+Anchored : [1.3] — Parallel download orchestration (B.4.1 429 shape)
+Question : [1.3]-B-4.1-OrpQ[1].2 — tier_cap_reached stays, repurposed as
+           a capacity cap based on server hardware or network max load.
+           Three details: the number's source; what it counts; the code
+           name.
+Status   : settled
+Decision : A.1 — A.1.1 — SERVER_CAPACITY config constant in .env
+           (operator sets per host; default 100; matches [1.3]-A.2.1
+           pattern).
+           A.2 — A.2.1 — global active jobs (queued + running; all
+           users) — new global:active_jobs counter — INCRBY N at
+           enqueue; DECR at completion.
+           A.3 — A.3.1 — rename to capacity_reached — the old
+           tier_cap_reached name is misleading; appendium to [3.1]-
+           A.3.1.
+Produced : cascade appendiums [1.3] A1; [3.1] A5; [3.6] A1; [3.7] A1.
+================================================================================
+END APPENDIUM OrpQ [1.3]-B-4.1-OrpQ[2]
+================================================================================
+
+
+================================================================================
+APPENDIUM A1 — amends [1.3]
+================================================================================
+Appended : 2026-12-29
+Amends   : [1.3] — Parallel download orchestration (B.1.1 counter;
+           B.3.1 INCRBY; B.4.1 429; B.7.1 cap constants)
+Reason   : Originating OrpQs: [1.3]-B-1.1-OrpQ[1] (.2 — counter stays;
+           demand metric); [1.3]-B-4.1-OrpQ[1] (.2 — 429 repurposed) +
+           [1.3]-B-4.1-OrpQ[2] (A.1 — SERVER_CAPACITY; A.2 — global
+           counter; A.3 — capacity_reached rename); [0.1]-B-5.1-
+           OrpQ[1] (.1 — cap values retired).
+
+CHANGES
+
+  A1.1  B.7.1 — TIER_CAP_NOOB / TIER_CAP_PREMIUM retired
+        Was : TIER_CAP_NOOB = 2, TIER_CAP_PREMIUM = 5 constants; tier
+               from DB; cap = lookup by tier.
+        Now : RETIRED (per [0.1]-B-5.1-OrpQ[1].1). The per-tier cap
+               constants are removed from constants.py. The tier field
+               on the user row stays (for the other gates — 4K;
+               playlist; ad).
+
+  A1.2  B.1.1 — active_jobs counter stays as the demand metric; new
+        global:active_jobs counter
+        Was : Redis counter user:{user_id}:active_jobs as the cap
+               check's source of truth.
+        Now : user:{user_id}:active_jobs stays — as the demand-metric
+               counter (peak/total logged via the daily ops digest,
+               [2.1] A3). A new global:active_jobs counter is the
+               capacity check's source of truth (A.2.1). INCRBY both at
+               enqueue; DECR both at completion.
+
+  A1.3  B.3.1 — INCRBY is against global:active_jobs (capacity check)
+        Was : atomic INCRBY user:{user_id}:active_jobs N; if result ≤
+               effective_cap → proceed; else DECRBY N → 429.
+        Now : atomic INCRBY global:active_jobs N; if result ≤
+               SERVER_CAPACITY → proceed; else DECRBY N → 429
+               capacity_reached (renamed; A.3.1). The per-user counter
+               is still INCR'd (demand metric) — but is NOT the gate.
+               Per-user preference (parallel_downloads) — the user's
+               own concurrency bound — enforced via min(pref,
+               SERVER_CAPACITY) ([3.4]-B.1.1 re-scoped, [3.4] A2).
+               The capacity_reached 429 extras: {limit: SERVER_CAPACITY,
+               active: current global counter after rollback}.
+
+  A1.4  B.4.1 — 429 tier_cap_reached → capacity_reached
+        Was : 429 {error_code: "tier_cap_reached", limit: effective_cap,
+               active, tier}.
+        Now : 429 {error_code: "capacity_reached", limit:
+               SERVER_CAPACITY, active, tier}. The tier field stays in
+               the extras (the UI still shows it); the limit is the
+               global capacity, not the tier cap. Code rename via
+               [3.1] A5.
+
+  A1.5  Constants — TIER_CAP_NOOB / TIER_CAP_PREMIUM removed;
+        SERVER_CAPACITY added (config; default 100; .env override);
+        global:active_jobs counter key added.
+
+================================================================================
+END APPENDIUM A1
+================================================================================
+
+
+================================================================================
 END OF designTracker-1.3 WRITEUP
 ================================================================================
 
@@ -1332,9 +1439,13 @@ Question : The Redis counter user:{user_id}:active_jobs ([1.3]-B.1.1)
            counter + its completion-hook decrement + the INCRBY step /
            keep for observability (the snapshot script doesn't
            currently read it) / alternative.
-Status   : open
-Decision :
-Produced :
+Status   : settled
+Decision : .2 — keep counter; must be logged somewhere (demand metric
+           → dollarTracker). The active_jobs counter stays; a demand
+           metric (peak active jobs / per-day total) is logged —
+           follow-up [2] settles the surface.
+Produced : follow-up OrpQ [1.3]-B-1.1-OrpQ[2] (demand metric logging);
+           cascade appendium [2.1] A3 (ops digest demand section).
 ================================================================================
 END APPENDIUM OrpQ [1.3]-B-1.1-OrpQ[1]
 ================================================================================
@@ -1349,9 +1460,14 @@ Question : The 429 tier_cap_reached code + shape ({error_code, limit,
            check. Dead without the cap ([0.1]-B-5.1-OrpQ[1]). Options:
            retire the code + shape from ERROR_USER_MESSAGES / leave as
            dead / alternative.
-Status   : open
-Decision :
-Produced :
+Status   : settled
+Decision : .2 — 429 tier_cap_reached stays; repurposed as a capacity cap
+           (server hardware / network max load). The 429 fires when a
+           global counter exceeds the capacity — follow-up [2] settles
+           the number's source, what it counts, and the code name.
+Produced : follow-up OrpQ [1.3]-B-4.1-OrpQ[2] (capacity cap — parts
+           A.1/A.2/A.3); cascade appendiums [1.3] A1; [3.1] A5; [3.6]
+           A1; [3.7] A1.
 ================================================================================
 END APPENDIUM OrpQ [1.3]-B-4.1-OrpQ[1]
 ================================================================================

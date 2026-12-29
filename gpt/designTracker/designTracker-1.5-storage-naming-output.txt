@@ -485,3 +485,22 @@ END APPENDIUM A2
 ================================================================================
 END OF designTracker-1.5 WRITEUP
 ================================================================================
+
+
+
+
+
+
+
+
+
+Status   : settled
+Decision : .4 — parallel_downloads preference stays; repurposed like the
+           capacity cap — it now bounds the user's own concurrency
+           within the server capacity — follow-up [2] settles the
+           formula.
+Produced : follow-up OrpQ [3.4]-B-1.1-OrpQ[2] (parallel_downloads
+           meaning); cascade appendium [3.4] A2 (B.1.1 re-scoped).
+================================================================================
+END APPENDIUM OrpQ [3.4]-B-1.1-OrpQ[1]
+================================================================================
