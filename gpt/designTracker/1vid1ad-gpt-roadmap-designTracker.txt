@@ -923,6 +923,10 @@ PHASE 1 — BACKEND: DOWNLOAD ENGINE & PLATFORM LAYER  (provisional; amendable)
     retired; global capacity cap (global:active_jobs ≤ SERVER_CAPACITY);
     429 capacity_reached; per-user counter repurposed as demand metric;
     TIER_CAP_* retired. See [1.3] writeup, appendium A1.
+    Appendium A2: D.1.2 bounded-queue deferral RETIRED — rate limits
+    bound arrival ([3.10]-B.5.1); no global queue cap; D.1.1 accept-
+    and-queue stands; D.8.1 boundary note updated. See [1.3] writeup,
+    appendium A2.
 
 [x] 1.4  DOWNLOAD STATE & PROGRESS REPORTING
     What  : Decide how download status, progress, and completion are tracked
@@ -1038,6 +1042,10 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
       Appendium A5: A.3.1 API-level set — tier_cap_reached →
                   capacity_reached (rename; [1.3] A1). See [3.1]
                   writeup, appendium A5.
+      Appendium A6: A.3.1 API-level set + rate_limited (429) + extras
+                  (retry_after_seconds, scope, limit) ([3.10]-C.1.1);
+                  Retry-After header + body extra ([3.10]-C.2.1). See
+                  [3.1] writeup, appendium A6.
 
 [ ] 3.2  FRONTEND–BACKEND BRIDGE
     What  : Decide transport between frontend and backend.

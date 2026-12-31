@@ -1423,6 +1423,44 @@ CHANGES
 END APPENDIUM A1
 ================================================================================
 
+================================================================================
+APPENDIUM A2 — amends [1.3]
+================================================================================
+Appended : 2026-12-31
+Amends   : [1.3] — Parallel download orchestration (D.1.2 bounded-queue
+           deferral)
+Reason   : [3.10]-B.5.1 — the bounded-queue deferral ([1.3]-D.1.2) is
+           retired. Rate limits (per-IP anonymous + per-user submission)
+           bound arrival; queue depth is bounded by arrival × time-to-
+           drain. A global queue cap is redundant; if capacity-503 is
+           ever needed at commercial scale, that is a dollar-side
+           tuning.
+
+CHANGES
+
+  A2.1  D.1.2 — RETIRED (bounded-queue policy)
+        Was : D.1.2 — global queue cap (reject enqueue when queue depth
+              > MAX_QUEUE_DEPTH → 503) — deferred.
+        Now : RETIRED. Rate limits bound arrival ([3.10]-B.1.1/B.2.1);
+              queue depth bounded; no global queue cap. The D.1.1
+              accept-and-queue behaviour stands (no rejection at full
+              capacity). D.1.1's reference "unless a bounded-queue
+              policy exists ([3.10])" reads as "rate limits ([3.10])
+              bound arrival".
+
+  A2.2  D.8.1 — boundary note updated
+        Was : "[3.10] owns rate limiting + any bounded-queue policy"
+        Now : "[3.10] owns rate limiting (per-IP anonymous + per-user
+              submission); the bounded-queue policy retired ([3.10]-
+              B.5.1)".
+
+  A2.3  OPEN ITEMS — "Bounded-queue policy (D.1.2) → (deferred)" —
+        retired; remove.
+
+================================================================================
+END APPENDIUM A2
+================================================================================
+
 
 ================================================================================
 END OF designTracker-1.3 WRITEUP

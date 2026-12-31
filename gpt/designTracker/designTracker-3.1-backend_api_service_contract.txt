@@ -1251,6 +1251,45 @@ CHANGES
 END APPENDIUM A5
 ================================================================================
 
+================================================================================
+APPENDIUM A6 — amends [3.1]
+================================================================================
+Appended : 2026-12-31
+Amends   : [3.1] — Backend API & service contract (A.3.1 error envelope)
+Reason   : [3.10] settled the rate-limiter — the 429 rate_limited code
+           + extras from [3.10]-C.1.1.
+
+CHANGES
+
+  A6.1  A.3.1 — API-level error_code set extended
+        Was : the API-level set included capacity_reached (429);
+              quota_exceeded; rate_limited (implied — [1.3]-B.8.1's
+              anonymous per-IP → [3.10]); service_unavailable;
+              quality_requires_premium; quality_unavailable;
+              ad_required; job_not_completed; billing_unavailable;
+              billing_not_configured; not_found; auth errors;
+              Turnstile errors; validation_error (normalised 422).
+        Now : rate_limited settled — 429; from [3.10]-C.1.1; body
+              {error_code: "rate_limited", error_message: "too many
+              requests — try again shortly", retry_after_seconds: N,
+              scope: "anonymous" | "submission" | "login", limit: N};
+              the rate-limit middleware's rejection. Retry-After
+              header (seconds) + the body extra both sent ([3.10]-
+              C.2.1). Envelope shape unchanged: {error_code,
+              error_message, …per-code extras}.
+
+  A6.2  Constants — ERROR_USER_MESSAGES + rate_limited entry ("too
+        many requests — try again shortly") ([3.10]-C.3.1; in
+        constants.py per [0.7]).
+
+  A6.3  Boundary note — the API-level error_code set and the job-
+        terminal error_code set remain distinct categories. No
+        merging.
+
+================================================================================
+END APPENDIUM A6
+================================================================================
+
 
 ================================================================================
 END OF designTracker-3.1 WRITEUP
