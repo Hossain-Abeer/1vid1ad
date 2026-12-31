@@ -1019,6 +1019,44 @@ CHANGES
 END APPENDIUM A1
 ================================================================================
 
+================================================================================
+APPENDIUM A2 — amends [1.4]
+================================================================================
+Appended : 2026-12-31
+Amends   : [1.4] — State & progress reporting (D.6.1 per-job stream — cap
+           mentions)
+Reason   : Cap retirement cascade ([0.1]-B-5.1-OrpQ[1].1; [1.3] A1).
+           D.6.1 justified the per-job stream bound by the premium cap
+           ("≤5 active jobs at premium cap; ≤5 active streams at premium
+           cap"). The tier caps are retired; the bound is now
+           effective_capacity = SERVER_CAPACITY if parallel_downloads
+           NULL else min(pref, SERVER_CAPACITY) ([3.4] A2).
+
+CHANGES
+
+  A2.1  D.6.1 — the "≤5 active" justification updated
+        Was : "typical user has ≤5 active jobs (premium cap); browser's
+              ~6 SSE-per-domain limit at HTTP/1.1 could be tight at 5
+              active + normal requests"
+        Now : "typical user has SERVER_CAPACITY active jobs max (100
+              default; or the user's own parallel_downloads pref — min
+              (pref, SERVER_CAPACITY) per [3.4] A2) — the per-user
+              bound is no longer a small tier cap; the browser's
+              ~6 SSE-per-domain limit at HTTP/1.1 could be tight; HTTP/2
+              multiplexes better (deployTracker)."
+
+  A2.2  D.6.1 settled line — "≤5 active streams at premium cap" → "the
+        user's active jobs bounded by effective_capacity (SERVER_CAPACITY
+        or min(pref, SERVER_CAPACITY))"
+
+  A2.3  Other [1.4] content unchanged — the D.6.1 per-job stream design,
+        HTTP/2 note, pub/sub fan-out, reconnect, terminal close — all
+        stand.
+
+================================================================================
+END APPENDIUM A2
+================================================================================
+
 
 ================================================================================
 END OF designTracker-1.4 WRITEUP

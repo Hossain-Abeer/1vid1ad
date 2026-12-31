@@ -1004,9 +1004,13 @@ Question : parallel_downloads (nullable int on the user row; effective
            PATCH field set ([3.4]-D.1.1); the GET /users/me response
            ([3.4]-A.3.1). Options: retire the preference + column via
            migration / leave harmless dead / alternative.
-Status   : open
-Decision :
-Produced :
+Status   : settled
+Decision : .4 — parallel_downloads preference stays; repurposed like the
+           capacity cap — it now bounds the user's own concurrency
+           within the server capacity — follow-up [2] settles the
+           formula.
+Produced : follow-up OrpQ [3.4]-B-1.1-OrpQ[2] (parallel_downloads
+           meaning); cascade appendium [3.4] A2 (B.1.1 re-scoped).
 ================================================================================
 END APPENDIUM OrpQ [3.4]-B-1.1-OrpQ[1]
 ================================================================================

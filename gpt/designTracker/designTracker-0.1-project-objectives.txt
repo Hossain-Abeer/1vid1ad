@@ -692,6 +692,34 @@ CHANGES
                premium-only; playlist; ad gate).
                Cascade: [1.3] A1; [3.1] A5; [3.4] A2; [3.6] A1; [3.7] A1.
 
+  A5.2  B.3.1 amended — premium value simplified
+        Was : Noob (ad-supported, 1 ad / 1 video, 2 parallel) + Premium
+              ($5/mo, unlimited, no ads, 5 parallel).
+        Now : Noob (ad-supported, 1 ad / 1 video — no parallel cap) +
+              Premium ($5/mo, ad-free, 4K download, premium playlists).
+              The $5/mo price is dollar's (amendable).
+
+  A5.3  B.6.1 amended — lean premium value confirmed
+        Was : lean premium value v1: ad-free + 5 parallel + "unlimited"
+              messaging; no extra perks.
+        Now : lean premium value: ad-free + 4K download + premium
+              playlists; no parallel perk (no cap exists); no other
+              extra perks. (4K was settled at [1.1]-B.1.5.)
+
+  A5.4  Engineer-dollar insight (to transfer to dollarTracker)
+        "Incentivize users to either upgrade, or use more to produce
+        more ads." — the playlist tier-differentiation (noob manual;
+        premium playlist — [1.1]-B-3.5-OrpQ[1] .5) is the incentive;
+        the ad gate ([3.8]) is the more-use revenue. Recorded for
+        dollarTracker generation.
+
+  A5.5  Consequences
+        - [1.3] tier-cap mechanics repurposed to the global capacity
+          cap — [1.3] appendium A1.
+        - [3.6] INCRBY steps — [3.6] appendium A1.
+        - [3.7] gates — [3.7] appendium A1.
+        - [3.4] parallel_downloads — [3.4] appendium A2.
+
 ================================================================================
 END APPENDIUM A5
 ================================================================================
@@ -866,6 +894,33 @@ CHANGES
 END APPENDIUM A3
 ================================================================================
 
+
+================================================================================
+APPENDIUM A4 — amends [0.1]
+================================================================================
+Appended : 2026-12-28
+Amends   : [0.1] — Project objectives (B.4 ad source)
+Reason   : [3.7] discussion (confirmed boundary) — the ad network is
+           dollarTracker's; the vendor pick is a commercial decision.
+           [3.8] settles the ad-gate mechanism vendor-agnostically.
+           [0.1]-B.4.1 had scheduled "concrete vendor selection
+           DEFERRED to [3.8] (Phase 3)" — a commercial decision inside
+           a design subsection. R.1 — reconcile: vendor → dollarTracker.
+
+CHANGES
+
+  A4.1  B.4.1 — vendor selection moved to dollarTracker
+        Was : B.4.1 — AdSense or equivalent; concrete vendor
+              selection DEFERRED to [3.8] (Phase 3).
+        Now : B.4.1 — the ad network (AdSense or equivalent) is a
+              commercial choice — vendor selection belongs to
+              dollarTracker; [3.8] settles the ad-gate mechanism
+              vendor-agnostically (config parameter VITE_AD_NETWORK +
+              VITE_AD_SLOT_ID per [3.8]-D.1.1); the vendor is a config
+              value set by dollar.
+
+  A4.2  [3.8] scope — the ad-gate mechanism (settled at [3.8]); the
+        vendor (dollarTracker); boundary consistent with [3.7]-D.3.1.
 
 ================================================================================
 END APPENDIUM A4
