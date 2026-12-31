@@ -1014,7 +1014,7 @@ subsection keeps its number — numbers are not abolished or reused.)
 PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
 ================================================================================
 
-[ ] 3.1  BACKEND API & SERVICE CONTRACT
+[x] 3.1  BACKEND API & SERVICE CONTRACT
     What  : Decide the HTTP/service API endpoints exposed.
     Why   : Frontend needs a stable service contract.
     How   : TBD — settled at 3.1.
@@ -1047,7 +1047,7 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
                   Retry-After header + body extra ([3.10]-C.2.1). See
                   [3.1] writeup, appendium A6.
 
-[ ] 3.2  FRONTEND–BACKEND BRIDGE
+[x] 3.2  FRONTEND–BACKEND BRIDGE
     What  : Decide transport between frontend and backend.
     Why   : WebApp logic needs reliable bidirectional transport.
     How   : TBD — settled at 3.2.
@@ -1057,13 +1057,13 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
     the generic extras mechanism unchanged ([1.3] A1; [3.1] A5). See
     [3.2] writeup, appendium A1.
 
-[ ] 3.3  AUTHENTICATION & ACCOUNT SYSTEM
+[x] 3.3  AUTHENTICATION & ACCOUNT SYSTEM
     What  : Decide email & password auth, credential storage, session issue.
     Why   : Objective 2 — user profile, authentication via email & password.
     How   : TBD — settled at 3.3.
     Where : pipeline stage 3 — auth.
 
-[ ] 3.4  USER PROFILE MANAGEMENT
+[x] 3.4  USER PROFILE MANAGEMENT
     What  : Decide profile structure, per-user settings, lifecycle.
     Why   : Objective 2 — user profile.
     How   : TBD — settled at 3.4.
@@ -1081,14 +1081,14 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
       OrpQ [3.4]-B-1.1-OrpQ[2]: parallel_downloads meaning after
                   repurpose. See [3.4] writeup. (settled .1)
 
-[ ] 3.5  SESSION & STATE MANAGEMENT
+[x] 3.5  SESSION & STATE MANAGEMENT
     What  : Decide application state handling (auth session, active jobs,
             download queue).
     Why   : Multi-step flows — submit URL → download → deliver.
     How   : TBD — settled at 3.5.
     Where : pipeline stage 3 — state.
 
-[ ] 3.6  JOB QUEUE HANDLING
+[x] 3.6  JOB QUEUE HANDLING
     What  : Decide async execution for long-running download jobs.
     Why   : Downloads are slow; UI must stay responsive.
     How   : TBD — settled at 3.6.
@@ -1098,7 +1098,7 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
                   Cascade: [1.3] A1; [3.7] A1. See [3.6] writeup,
                   appendium A1.
 
-[ ] 3.7  FREEMIUM TIER ENFORCEMENT
+[x] 3.7  FREEMIUM TIER ENFORCEMENT
     What  : Decide how noob (ad-gated, 2 parallel) vs premium ($5/mo,
             no ads, 5 parallel) tiers are gated and enforced.
     Why   : Objective 3 — two commercialization models; objective 5 —
@@ -1111,7 +1111,7 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
                   uses PLAYLIST_MAX_PREMIUM. Cascade: [1.3] A1; [3.1]
                   A5; [3.6] A1. See [3.7] writeup, appendium A1.
 
-[ ] 3.8  AD SERVING INTEGRATION (noob tier)
+[x] 3.8  AD SERVING INTEGRATION (noob tier)
     What  : Decide ad source and how 1-video-per-ad gating is delivered
             to the noob tier.
     Why   : Objective 3 — noob monetization model.
@@ -1120,13 +1120,13 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
     OrpQ [3.8]-A-2.1-OrpQ[1]: ad position after cap retirement —
     SETTLED .1 (confirm unchanged). See [3.8] writeup.
 
-[ ] 3.9  SUBSCRIPTION & BILLING (premium tier)
+[x] 3.9  SUBSCRIPTION & BILLING (premium tier)
     What  : Decide subscription mechanics, payment flow, entitlement.
     Why   : Objective 3 — premium $5/monthly model.
     How   : TBD — settled at 3.9.
     Where : pipeline stage 3 — subscription system.
 
-[ ] 3.10  RATE LIMITING & QUOTAS
+[x] 3.10  RATE LIMITING & QUOTAS
     What  : Decide request rate limits and per-user quota guardrails.
     Why   : Protect the service; enforce tier limits beyond parallelism.
     How   : TBD — settled at 3.10.

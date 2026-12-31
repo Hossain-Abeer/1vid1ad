@@ -9,7 +9,7 @@ next
 
 
 
-[1.1]-C
+[1.1]
 confirm all your recommendations. 
 next 
 
