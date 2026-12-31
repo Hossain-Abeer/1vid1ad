@@ -134,7 +134,7 @@ devTracker always starts with its "Section 0" as the environment setup & validat
 
 also gpt-nature_aspects.txt is an integral, foundational aspect of our project.
 
-express, wait for validation. if valid, expect uploads of those roadmaps as examples
+express, wait for validation. if valid, expect more of uploads.
 
 
 
