@@ -1,0 +1,1159 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[4.2] AESTHETIC SYSTEM
+================================================================================
+File     : designTracker-4.2-aesthetic_system.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [4.2]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The visual language of the app — the design tokens (color, typography,
+  spacing, radius, elevation), the iconography, and the shadcn/ui theming
+  that carries them into components. The frame's look, not its structure
+  ([4.1] settled) and not its motion ([4.3]). Second Phase 4 subsection.
+
+SCOPE
+  Includes: the token layer — primitive + semantic palette structure, the
+  HSL-triplet CSS-variable contract, the dark-only default + reserved
+  light-mode shape, the accent policy, the four-status color set, the
+  WCAG AA contrast floor; typography — the font family, the Tailwind
+  default type scale, the default spacing scale, the shadcn `--radius`
+  policy, the elevation policy, the icon library; the shadcn/ui theming
+  model; the base component vocabulary; the state visual conventions
+  (hover/active/disabled/error/focus); the focus ring policy; the per-
+  route skeleton visual; the error-boundary fallback visual; the toast
+  visual; the tier badge visual; the light-mode toggle reserved shape.
+  Explicitly excludes: page structure, routes, nav items, guards, layout
+  chrome ([4.1] settled); motion rules — durations, easing, transitions
+  ([4.3]); specific form/progress/download-button UI composition ([4.4]);
+  login/register/profile screens ([4.5]); billing screens ([4.6]);
+  benchmark tab ([4.7] deferred); the shadcn CLI setup mechanics
+  (devTracker); Tailwind config file contents beyond the token mapping
+  (devTracker); light-mode toggle implementation ([0.1]-C.2.2 deferred —
+  only the reserved shape); brand logo/SVG ([4.1]-B.3.1 settled text
+  brand); iconographic asset creation (icons are a library — B settles
+  which).
+
+QUESTION
+  What is the token layer (palette structure; CSS-variable contract;
+  dark-only default; accent; status hues; contrast floor); what are the
+  typography + sizing systems (family; type scale; spacing; radius;
+  elevation; icons); and how do the tokens land on the shadcn/ui
+  component library and the specific visual states the design decisions
+  demand (state visuals; focus ring; skeleton; error-boundary fallback;
+  toast; tier badge; light-mode reserved shape)?
+
+SETTLED FORM
+  Part A — primitive + semantic palette layers (components read semantic
+  tokens only); shadcn HSL-triplet CSS variables (`--background: 240 10%
+  3.9%` etc.; referenced as `hsl(var(--x))`; opacity modifiers work);
+  dark-only default — `.dark` block populated, `:root` reserved for later
+  light values, `<html class="dark">`; single restrained accent hue
+  (primary, links, focus ring, active states, premium badge); four
+  semantic statuses (success/warning/info/danger); WCAG AA contrast
+  floor.
+  Part B — system font stack (zero network; local-first); Tailwind
+  default type scale (text-xs through text-3xl); Tailwind default 4px
+  spacing base; shadcn `--radius` variable (default 0.5rem; single
+  knob); subtle elevation — borders + `shadow-sm` + `shadow-md` for
+  modals; `lucide-react` icon library (shadcn default).
+  Part C — shadcn default theming (tailwind config maps `hsl(var(--…))`
+  to color utilities; components read them); minimal component set
+  growing per need — Button, Input, Label, Textarea, Select, Card,
+  Dialog, Toast, Badge, DropdownMenu, Skeleton, Alert; shadcn default
+  state visuals; shadcn default focus ring (2px `ring-ring` + offset);
+  shadcn Skeleton (pulse) for per-route loading; minimal centered-card
+  error-boundary fallback (same for app + per-route); shadcn Toast
+  bottom-right auto-dismiss with status hue + retry-after countdown for
+  429; tier badge — noob outline, premium accent fill; light-mode
+  reservation = token block only (toggle UI + mechanism deferred with
+  [0.1]-C.2.2).
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.1]-C.2.1 settled dark-tone/muted minimalist; the light-mode toggle
+  ([0.1]-C.2.2) deferred. [0.2]-D.3.1 settled Tailwind CSS + CSS
+  variables (design tokens); [0.2]-D.4.1 settled shadcn/ui (Radix +
+  Tailwind, copy-in). [0.4]-C.3.1 settled `web/styles/` (Tailwind base +
+  CSS-variable tokens) + `web/components/ui/` (shadcn copy-in home).
+  [4.1] settled the structure — the shell, top nav, text brand, auth-
+  aware nav, per-route skeletons, error boundaries, the route table, the
+  tier badge in the nav/menu. [0.1]-C.3.1 settled subtle motion ([4.3]
+  details). [0.1]-C.1.1 minimum-surface — the visual system supports,
+  doesn't decorate. [4.2] settles the visual language the structure
+  frames — tokens, type, shadcn theming, and the specific state visuals
+  the settled design decisions demand.
+
+OBJECTIVE TIE
+  [0.1]-C.2.1   dark-tone/muted minimalist → A.1.1–A.6.1 (palette;
+                accent; contrast); B.1.1 (system font)
+  [0.1]-C.1.1   minimum-surface → B.2.1/B.3.1 (default scales);
+                C.2.1 (minimal component set); C.3.1 (shadcn default
+                states); C.6.1 (minimal error card)
+  [0.1]-C.3.1   subtle motion → C.5.1 (skeleton pulse — the only
+                animation in the visual layer; rest is [4.3])
+  [0.1]-C.9.1   benchmark tab deferred → [4.7]
+  [0.1] A1      anonymous public access → C.8.1 (tier badge — noob
+                outline visible for anonymous? anonymous sees Login +
+                Register per [4.1]-B.4.1; the badge is for registered
+                only)
+  [0.1] A3      aspects — see WHERE (aspect note)
+  [0.2]-D.3.1   Tailwind + CSS variables → A.2.1 (HSL-triplet
+                contract); C.1.1 (shadcn theming)
+  [0.2]-D.4.1   shadcn/ui → C.1.1 (theming); C.2.1 (component set);
+                C.3.1 (default states)
+  [0.4]-C.3.1   web/styles/ + web/components/ui/ → A.2.1 (variables
+                in web/styles/); C.2.1 (shadcn components in
+                web/components/ui/)
+  [4.1]-B.1.1   app shell → C.6.1 (error fallback within the shell)
+  [4.1]-B.3.1   text brand → B.1.1 (font family; the brand uses the
+                same type system)
+  [4.1]-B.4.1   auth-aware nav → C.8.1 (tier badge accent)
+  [4.1]-B.5.1   user menu → C.8.1 (tier badge)
+  [4.1]-C.9.1   NotFound page → C.6.1 (fallback visual — similar
+                minimal card; NotFound is a route-level page)
+  [4.1]-D.2.1   per-route skeleton → C.5.1 (shadcn Skeleton)
+  [4.1]-D.6.1   error boundaries → C.6.1 (minimal centered card
+                fallback)
+  [3.10]-C.1.1  rate_limited 429 → C.7.1 (toast with retry-after
+                countdown)
+  [4.1]-C.8.1   Stripe return toast → C.7.1 (toast; success/cancel)
+
+IF UNDECIDED
+  Every component would pick its own colors — an inconsistent palette;
+  light-mode would be a structural rewrite; shadcn copy-ins would fail
+  to read the tokens; the tier badge, the error states, the toasts
+  would each get ad-hoc hues; accessibility (contrast, focus visibility)
+  would be an afterthought; the type scale would fragment across
+  components; the spacing scale would drift; the icon library would be
+  a mix of lucide + heroicons + inline SVGs; the radius would be a per-
+  component decision.
+
+FILTERS
+  F1  commercial-ready at foundation — token layer stable; shadcn
+      theming standard; light-mode reserved
+  F2  modularity ([0.1] A3) — tokens in web/styles/ as CSS variables;
+      the theme is a module; components read tokens; changing a token
+      changes the whole app
+  F3  consistency with [0.2]-D.3.1/D.4.1 (Tailwind + variables;
+      shadcn/ui); [0.4]-C.3.1 (web/styles/, web/components/ui/);
+      [0.1]-C.2.1 (dark minimalist); [0.1]-C.3.1 (subtle motion);
+      [4.1] (structure)
+  F4  local-first — no external font/CDN required; system font stack;
+      lucide-react is bundled
+  F5  accessibility — WCAG AA contrast; visible focus ring
+  F6  reproducibility — the token set is committed; deterministic
+  F7  progressive activation — the light-mode toggle is a reserved
+      shape ([0.1]-C.2.2); a new component reads existing tokens; a
+      new theme = a token override; minimal component set grows per
+      need
+  F8  VoiceBuddy comparison — [4.2] is all-NEW; VoiceBuddy [4.2] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–C): [4.2] is the second Phase 4
+subsection — the aesthetic system. It sits above the settled structure
+([4.1]) and the settled shadcn/Tailwind stack ([0.2]-D.3.1/D.4.1);
+below the details subsections ([4.3] motion; [4.4]–[4.6] UI specifics;
+[4.7] deferred). Anchors: [0.1]-C.2.1/C.2.2/C.1.1/A1/A3; [0.2]-D.3.1/
+D.4.1; [0.4]-C.3.1; [4.1]-B.1.1/B.3.1/B.4.1/B.5.1/C.9.1/D.2.1/D.6.1;
+[3.10]-C.1.1. VoiceBuddy [4.2] was different content — [4.2] is
+all-NEW; no inheritance. Each part below is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — COLOR & THEME TOKENS
+--------------------------------------------------------------------------------
+
+1. [4.2]-A.1 — Palette structure
+
+  Teaching: [0.1]-C.2.1 settled dark-tone/muted minimalist with a
+  restrained accent. [0.2]-D.3.1 settled Tailwind + CSS variables.
+  [0.2]-D.4.1 settled shadcn/ui. The token layer is the single source
+  every color in the app reads from — its structure determines whether
+  light-mode, themes, and per-component variants are feasible later.
+
+  Options:
+    A.1.1  Primitive + semantic layers — primitives (gray scale, accent
+           scale, status hues) + semantic tokens (--background,
+           --foreground, --primary, --muted, --border, --destructive
+           …) that map to primitives. Components read semantic tokens
+           only. Two-layer separation; semantic swap = theme change;
+           components theme-agnostic.
+    A.1.2  Semantic-only — no primitive layer; every token a raw value.
+           Simpler; theme swap requires editing every token.
+    A.1.3  Primitive-only — components reference raw scales (e.g.
+           gray-800). Simple; components couple to specific hues;
+           theming rework.
+
+  Recommendation: A.1.1 — primitives + semantic; components read
+  semantic; theme = a semantic-layer swap.
+  SETTLED: A.1.1.
+
+2. [4.2]-A.2 — CSS-variable contract
+
+  Teaching: [0.2]-D.3.1 settled "Tailwind + CSS variables (design
+  tokens)". The question is WHICH variable convention — shadcn's
+  convention is space-separated HSL triplets (--background: 0 0% 3.9%;)
+  referenced via hsl(var(--background)); that's what the copy-in
+  components expect.
+
+  Options:
+    A.2.1  shadcn convention — HSL triplet CSS variables —
+           --background: 240 10% 3.9%; etc.; referenced as
+           hsl(var(--background)) in Tailwind config; components read
+           them. Ecosystem-native; shadcn copy-in works unchanged;
+           opacity modifiers work (bg-background/80).
+    A.2.2  Plain hex CSS variables (--background: #0a0a0a;). Works;
+           opacity modifiers require extra wiring; shadcn components
+           expect hsl(var(--x)).
+    A.2.3  No CSS vars — Tailwind theme.extend.colors with raw hex. No
+           runtime theme swap; light-mode later = duplicate config.
+
+  Recommendation: A.2.1 — shadcn's HSL-triplet variables; the copy-in
+  library reads them unchanged; opacity modifiers work.
+  SETTLED: A.2.1.
+
+3. [4.2]-A.3 — Dark-only default; light-mode reserved shape
+
+  Teaching: [0.1]-C.2.1 settled dark-tone default; the light-mode
+  toggle ([0.1]-C.2.2) is deferred. The variable blocks can be shaped
+  so the toggle later is additive. shadcn's model: :root { … } (light)
+  + .dark { … } (dark). Dark is active via <html class="dark">.
+
+  Options:
+    A.3.1  :root block reserved (empty or dark values), .dark block
+           populated; <html class="dark"> — only dark values now; when
+           the toggle activates, light values land in :root. Zero-
+           rework when toggle activates; matches shadcn; reserved
+           shape honored.
+    A.3.2  Values directly in :root (no .dark class); no <html
+           class="dark">. Simpler now; light toggle later = structural
+           change.
+    A.3.3  Hard-code dark hex inline in components. Simplest; theming
+           impossible; shadcn components fail.
+
+  Recommendation: A.3.1 — .dark block populated; :root reserved;
+  <html class="dark">; the toggle later just adds :root values and
+  flips the class.
+  SETTLED: A.3.1.
+
+4. [4.2]-A.4 — Accent color policy
+
+  Teaching: [0.1]-C.2.1 settled "restrained accent color". [4.1]-B.4.1/
+  B.5.1 — the tier badge, upgrade path, primary CTAs need an accent.
+  [4.2]-A.5 will settle the status hues (separate).
+
+  Options:
+    A.4.1  Single restrained accent hue — one accent scale (e.g. a
+           muted blue/cyan/teal) for primary affordances: primary
+           buttons, links, focus ring, active states, tier-premium
+           badge. Restrained; matches [0.1]-C.2.1; a single accent is
+           the modernist default.
+    A.4.2  Two accents (e.g. blue + purple). More expressive; less
+           restrained; visual noise.
+    A.4.3  No accent — pure monochrome. Fully muted; primary CTAs fail
+           to stand out; focus ring hard to see.
+
+  Recommendation: A.4.1 — single accent hue; primary, links, focus ring,
+  active states, premium badge. The exact hue is a tone-detail; the
+  policy is the decision.
+  SETTLED: A.4.1.
+
+5. [4.2]-A.5 — Status color set
+
+  Teaching: the settled error codes (rate_limited, ad_required,
+  quality_requires_premium, quality_unavailable, quota_exceeded,
+  capacity_reached, playlist_truncated, playlist_requires_premium,
+  billing_unavailable …) all render as UI states. Success/warning/info/
+  danger — semantic status hues. Some flows (toast on Stripe return:
+  success/cancel) need positive/negative.
+
+  Options:
+    A.5.1  Four semantic statuses — success, warning, info, danger —
+           each with a hue; mapped to the error codes (danger =
+           quota_exceeded, capacity_reached, rate_limited; warning =
+           playlist_truncated, quality_requires_premium; info = neutral
+           hints). Covers every settled error class; standard four-
+           status vocabulary.
+    A.5.2  Two statuses — success + danger only. Simpler; warning-
+           class errors (e.g. playlist_requires_premium) forced into
+           danger or info.
+    A.5.3  Danger-only — the app is mostly positive. Minimal; toasts
+           and warnings lose their distinction.
+
+  Recommendation: A.5.1 — four statuses; the error taxonomy maps
+  cleanly; toasts + inline errors use the right hue.
+  SETTLED: A.5.1.
+
+6. [4.2]-A.6 — Contrast floor
+
+  Teaching: accessibility floor — text on surfaces, focus rings,
+  disabled states. WCAG AA is the standard for a modern webapp; the
+  contrast ratio is the constraint the palette must satisfy.
+
+  Options:
+    A.6.1  WCAG AA — 4.5:1 body text / 3:1 large text + UI components
+           (focus rings, borders, buttons). Standard; matches the
+           ecosystem; achievable without redesign.
+    A.6.2  WCAG AAA — 7:1 body / 4.5:1 large. Stricter; dark-palette
+           friction; very muted tones fail.
+    A.6.3  No floor — pick by eye. Risky; the dark palette often fails
+           on the low-contrast end.
+
+  Recommendation: A.6.1 — WCAG AA; enforced at design time; the palette
+  can be tuned without a full redesign.
+  SETTLED: A.6.1.
+
+--------------------------------------------------------------------------------
+PART B — TYPOGRAPHY & SIZING
+--------------------------------------------------------------------------------
+
+7. [4.2]-B.1 — Type family
+
+  Teaching: [0.1]-C.2.1 "modern typography"; [0.1] A3 local-first — no
+  external dependency required. The stack is the font-family
+  declaration in the token layer.
+
+  Options:
+    B.1.1  System font stack — ui-sans-serif, system-ui, -apple-system,
+           'Segoe UI', Roboto, … (Tailwind default). Zero network;
+           local-first; native feel; no loading; broadly modern.
+    B.1.2  Self-hosted web font (Inter, Geist). Distinctive; one more
+           asset to serve/host; loading cost; committed font files.
+    B.1.3  Google Fonts CDN. Easy; external dependency; violates
+           local-first ([0.1] A3); privacy note.
+
+  Recommendation: B.1.1 — system stack; local-first; fast; Tailwind
+  default.
+  SETTLED: B.1.1.
+
+8. [4.2]-B.2 — Type scale
+
+  Teaching: sizes across headings, body, small, code. Tailwind's default
+  scale (text-xs, text-sm, text-base, text-lg, text-xl …) is the settled
+  ecosystem default; a custom scale adds configuration without benefit
+  at v1.
+
+  Options:
+    B.2.1  Tailwind default type scale — text-xs 12px / text-sm 14px /
+           text-base 16px / text-lg 18px / text-xl 20px / text-2xl
+           24px / text-3xl 30px. Ecosystem standard; no config; every
+           shadcn component reads it.
+    B.2.2  Custom scale (e.g. 5 sizes: 14/16/20/28/40). Simpler scale;
+           shadcn components diverge; migration friction.
+    B.2.3  Fluid scale (container-query-based). Responsive-by-
+           construction; overkill for the minimum-surface app.
+
+  Recommendation: B.2.1 — Tailwind default; matches shadcn; every
+  component works unchanged.
+  SETTLED: B.2.1.
+
+9. [4.2]-B.3 — Spacing scale
+
+  Teaching: spacing across padding, margin, gap. Tailwind default = 4px
+  base (p-1 = 4px, p-4 = 16px …). A custom base would fight the
+  ecosystem.
+
+  Options:
+    B.3.1  Tailwind default 4px base (p-1 = 4px … p-16 = 64px).
+           Ecosystem; every shadcn component uses it.
+    B.3.2  Custom base (8px). Simpler math; components need re-tuning;
+           shadcn assumes 4px.
+    B.3.3  Fluid / clamp()-based. Responsive-by-construction; over-
+           engineered at v1.
+
+  Recommendation: B.3.1 — Tailwind default 4px; no friction with
+  shadcn.
+  SETTLED: B.3.1.
+
+10. [4.2]-B.4 — Radius policy
+
+  Teaching: corner rounding across buttons, inputs, cards, dialogs.
+  shadcn uses a single --radius CSS variable that every component
+  derives from (rounded-md = calc(var(--radius) - 2px), etc.). A policy
+  + a value are needed.
+
+  Options:
+    B.4.1  shadcn --radius variable (default 0.5rem = 8px) — every
+           component derives from it; one knob changes all radii.
+           Matches shadcn; single knob; "modern minimalist".
+    B.4.2  Sharp corners — --radius: 0. Modernist; slightly harsh;
+           matches some dark UIs.
+    B.4.3  Fully rounded (pill buttons, rounded-full). Distinctive; a
+           different aesthetic identity.
+    B.4.4  Per-component radii (no single var). Flexible; inconsistent;
+           friction with shadcn.
+
+  Recommendation: B.4.1 — shadcn --radius = 0.5rem; single source;
+  components align.
+  SETTLED: B.4.1.
+
+11. [4.2]-B.5 — Elevation / shadow policy
+
+  Teaching: cards, modals, dropdowns, toasts need visual lift. Options
+  range from fully flat (no shadows, borders only) to Material shadows.
+  Dark minimalist favors subtle.
+
+  Options:
+    B.5.1  Subtle elevation — border + shadow-sm (Tailwind default
+           small shadow); modals and popovers use shadow-md; no glowy
+           drop-shadows. Dark-muted; subtle; shadcn's default approach.
+    B.5.2  Fully flat — borders only, no shadows. Pure modernist; loses
+           modals' visual lift; toasts harder to distinguish.
+    B.5.3  Material elevation (multi-level shadows). More structure;
+           heavier; conflicts with "minimalist".
+
+  Recommendation: B.5.1 — borders + subtle shadows; shadcn default;
+  matches dark minimal.
+  SETTLED: B.5.1.
+
+12. [4.2]-B.6 — Iconography
+
+  Teaching: icons across nav, buttons, toasts, states. Library choice
+  determines the visual coherence and the bundle. shadcn/ui pairs with
+  lucide-react by default.
+
+  Options:
+    B.6.1  lucide-react — shadcn default; tree-shakable; single library.
+           Coherent; standard; works out-of-the-box with shadcn
+           components.
+    B.6.2  Heroicons. Also good; separate from shadcn default — one more
+           dep + style mismatch.
+    B.6.3  Tabler Icons. Larger set; separate; another dep.
+    B.6.4  No icon library — unicode / SVG-inline. Smallest; no visual
+           coherence; per-icon authoring.
+
+  Recommendation: B.6.1 — lucide-react; shadcn default; coherent;
+  tree-shakable.
+  SETTLED: B.6.1.
+
+--------------------------------------------------------------------------------
+PART C — COMPONENT SYSTEM & SHADCN THEMING
+--------------------------------------------------------------------------------
+
+13. [4.2]-C.1 — shadcn/ui theming model
+
+  Teaching: [0.2]-D.4.1 settled shadcn/ui (copy-in components). The
+  components read the CSS variables ([4.2]-A.2); Tailwind config maps
+  semantic tokens to Tailwind color utilities (bg-background,
+  text-foreground, border-border). The theming model = the standard
+  shadcn wiring.
+
+  Options:
+    C.1.1  shadcn default theming — tailwind.config extends colors from
+           hsl(var(--…)); components read those utilities; no custom
+           layer. Matches shadcn copy-in; no friction; the token-to-
+           utility mapping is the settled standard.
+    C.1.2  Custom component styling layer (styled-components / emotion /
+           SASS modules). Flexible; abandons shadcn; new dependency;
+           theme rewiring.
+    C.1.3  Raw Tailwind utilities everywhere — no semantic tokens.
+           Direct; theme swap impossible; components don't read tokens.
+
+  Recommendation: C.1.1 — shadcn default; the semantic tokens flow
+  through Tailwind utilities into the copy-in components unchanged.
+  SETTLED: C.1.1.
+
+14. [4.2]-C.2 — Base component vocabulary
+
+  Teaching: shadcn provides ~40 copy-in primitives; not all needed. The
+  inventory of what lands for the settled flows ([4.1] routes, the
+  download form, the auth flows, the profile, the billing) vs a wider
+  set upfront.
+
+  Options:
+    C.2.1  Minimal set, grows per need — Button, Input, Label,
+           Textarea, Select (quality), Card, Dialog (confirms), Toast,
+           Badge (tier), DropdownMenu (user menu), Skeleton, Alert
+           (errors). Cover the settled surfaces; every new component
+           lands when its flow does; no unused bloat.
+    C.2.2  Broad set upfront (~20+ components). Ready; unused; more
+           files.
+    C.2.3  Bare minimum — Button + Input + Card only. Minimal; every
+           flow re-implements.
+
+  Recommendation: C.2.1 — minimal set, grow per need; every added
+  component serves a settled flow.
+  SETTLED: C.2.1.
+
+15. [4.2]-C.3 — State visual conventions
+
+  Teaching: buttons, inputs, dropdown items — hover, active, disabled,
+  error, focus. shadcn provides default states; the question is whether
+  to keep them or deviate.
+
+  Options:
+    C.3.1  shadcn default states — hover (bg-primary/90 etc.), active,
+           disabled (opacity-50 pointer-events-none), aria-invalid
+           (danger border + ring), focus ring. Provided by the copy-in;
+           read tokens; consistent.
+    C.3.2  Custom state styling per component. Flexible; consistency
+           risk.
+    C.3.3  Minimal — no hover/active styling. Bare; poor affordance.
+
+  Recommendation: C.3.1 — shadcn defaults; the copy-in already carries
+  the states; read tokens.
+  SETTLED: C.3.1.
+
+16. [4.2]-C.4 — Focus ring policy
+
+  Teaching: accessibility — focus must be visible for keyboard
+  navigation. shadcn's default focus ring = ring-2 ring-ring
+  ring-offset-2 ring-offset-background. The accent hue ([4.2]-A.4.1)
+  fills --ring.
+
+  Options:
+    C.4.1  shadcn default focus ring — ring-2 ring-ring ring-offset-2;
+           --ring = accent hue. Accessibility standard; visible;
+           consistent.
+    C.4.2  Subtle ring (1px). Slightly quieter; may fail WCAG AA focus
+           visibility.
+    C.4.3  No focus ring. Fails accessibility; keyboard users can't see
+           focus.
+
+  Recommendation: C.4.1 — shadcn default focus ring; the accent fills
+  --ring; keyboard-visible.
+  SETTLED: C.4.1.
+
+17. [4.2]-C.5 — Per-route skeleton visual ([4.1]-D.2.1)
+
+  Teaching: [4.1]-D.2.1 settled per-route content-shaped skeleton;
+  [4.1]-B.7.1 settled no global bar. The visual: shadcn Skeleton
+  component (pulse animation via animate-pulse) vs static gray blocks
+  vs a spinner.
+
+  Options:
+    C.5.1  shadcn Skeleton component — pulse animation; content-shaped
+           blocks. Standard; tokens; matches shadcn; readable loading
+           state.
+    C.5.2  Static gray blocks — no pulse. Simpler; looks like broken
+           content.
+    C.5.3  Spinner overlay. Not content-shaped; breaks "per-route
+           skeleton".
+
+  Recommendation: C.5.1 — shadcn Skeleton; pulse; content-shaped.
+  SETTLED: C.5.1.
+
+18. [4.2]-C.6 — Error-boundary fallback visual ([4.1]-D.6.1)
+
+  Teaching: [4.1]-D.6.1 settled app + per-route error boundaries; the
+  fallback is a visual. Minimal centered card vs full-page vs inline.
+  The per-route fallback renders in place of the page content — the
+  nav stays; the app-level fallback takes over the whole viewport.
+
+  Options:
+    C.6.1  Minimal centered card — heading "Something went wrong" +
+           short message + link home; Card + Button; same for app-level
+           (full-viewport centered) and per-route (in the outlet area).
+           Consistent; minimal; matches dark minimal.
+    C.6.2  Full-page error layout. Stronger visual; over-invested for a
+           rare case.
+    C.6.3  Inline text (no card). Bare; less "this is an error"
+           affordance.
+
+  Recommendation: C.6.1 — minimal centered card; the same component
+  works app-level and per-route.
+  SETTLED: C.6.1.
+
+19. [4.2]-C.7 — Toast visual
+
+  Teaching: the settled toasts — Stripe return (success/cancel per
+  [4.1]-C.8.1); rate_limited per [3.10]-C.1.1 (with
+  retry_after_seconds); other 4xx errors from the bridge ([3.2]-B.2.1).
+  shadcn Toast — standard; four statuses ([4.2]-A.5.1); position
+  bottom-right; auto-dismiss.
+
+  Options:
+    C.7.1  shadcn Toast — bottom-right; auto-dismiss (~5s); status hue
+           per toast type; retry-after countdown for 429. Standard;
+           matches shadcn; the [3.10] retry_after_seconds fits.
+    C.7.2  Top-center banner. More prominent; takes viewport space; not
+           the shadcn default.
+    C.7.3  Inline banner per page. Per-page; not global; loses cross-
+           page feedback.
+
+  Recommendation: C.7.1 — shadcn Toast; bottom-right; auto-dismiss;
+  status hue; retry-after countdown for 429.
+  SETTLED: C.7.1.
+
+20. [4.2]-C.8 — Tier badge visual ([4.1]-B.4.1/B.5.1)
+
+  Teaching: the tier badge appears in the nav (or user menu). Options:
+  neutral outline for both, or monochrome noob / accent-filled premium
+  (the accent marks the paid tier — consistent with [4.2]-A.4.1
+  accent-as-affordance policy).
+
+  Options:
+    C.8.1  shadcn Badge — noob = outline (muted); premium = accent fill
+           (bg-primary text-primary-foreground). Accent marks the paid
+           tier; upgrade affordance; consistent with A.4.1.
+    C.8.2  Both variants outline. Understated; premium looks the same
+           as noob; no affordance signal.
+    C.8.3  Color per tier (e.g. blue for premium, gray for noob).
+           Similar; introduces a hue beyond the accent.
+
+  Recommendation: C.8.1 — shadcn Badge; noob = outline, premium = accent
+  fill; matches accent-as-affordance.
+  SETTLED: C.8.1.
+
+21. [4.2]-C.9 — Light-mode toggle — reserved shape
+
+  Teaching: [0.1]-C.2.2 deferred the toggle. [4.2]-A.3.1 settled the
+  .dark block + reserved :root. What ELSE is reserved now vs deferred
+  with the toggle?
+
+  Options:
+    C.9.1  Token-block reservation only (per [4.2]-A.3.1) — light
+           values to :root later; the toggle control's UI location +
+           the toggle's mechanism is deferred with the toggle. Zero
+           reservation beyond tokens; the toggle is a clean additive
+           feature.
+    C.9.2  Also reserve a toggle stub in the user menu (hidden button).
+           Zero-rework when toggle activates; hidden UI; slightly
+           premature.
+    C.9.3  No reservation beyond the A.3.1 shape. Same as C.9.1 in
+           effect.
+
+  Recommendation: C.9.1 — token-block reservation only; the toggle UI +
+  mechanism deferred with the toggle ([0.1]-C.2.2).
+  SETTLED: C.9.1.
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    The token-to-component flow — how a CSS variable becomes a rendered
+    color:
+
+    1. The token (web/styles/globals.css — the CSS-variable block):
+       .dark {
+         --background: 240 10% 3.9%;       /* the triplet — HSL */
+         --foreground: 0 0% 98%;
+         --primary: 210 100% 50%;           /* the accent hue */
+         --primary-foreground: 0 0% 98%;
+         --muted: 240 3.7% 15.9%;
+         --muted-foreground: 240 5% 64.9%;
+         --destructive: 0 84.2% 60.2%;
+         --border: 240 3.7% 15.9%;
+         --ring: 210 100% 50%;              /* = accent for focus ring */
+         --radius: 0.5rem;
+         …
+       }
+
+    2. The Tailwind config (tailwind.config.ts — the mapping):
+       theme: {
+         extend: {
+           colors: {
+             background: "hsl(var(--background))",
+             foreground: "hsl(var(--foreground))",
+             primary: { DEFAULT: "hsl(var(--primary))",
+                        foreground: "hsl(var(--primary-foreground))" },
+             muted:    { DEFAULT: "hsl(var(--muted))",
+                        foreground: "hsl(var(--muted-foreground))" },
+             destructive: "hsl(var(--destructive))",
+             border: "hsl(var(--border))",
+             ring: "hsl(var(--ring))",
+             …
+           },
+           borderRadius: {
+             lg: "var(--radius)",
+             md: "calc(var(--radius) - 2px)",
+             sm: "calc(var(--radius) - 4px)",
+           },
+         }
+       }
+
+    3. The component (shadcn Button — web/components/ui/button.tsx):
+       <button className="bg-primary text-primary-foreground
+                          hover:bg-primary/90
+                          focus-visible:outline-none focus-visible:ring-2
+                          focus-visible:ring-ring focus-visible:ring-
+                          offset-2 ring-offset-background">
+         {children}
+       </button>
+
+    The chain: CSS variable → Tailwind utility (bg-primary) → component
+    className → rendered color. One token change → every component
+    updates.
+
+    Why the HSL triplet (not hex):
+      Tailwind's utility opacity modifiers — bg-primary/90,
+      bg-muted/50 — require the color be decomposable. hsl(var(--x))
+      is; hex is not (unless wrapped). Opacity modifiers are used on
+      every hover/disabled state in shadcn components.
+
+    Why .dark class (not @media (prefers-color-scheme: dark)):
+      The dark default is the app's identity ([0.1]-C.2.1) — not a
+      system preference. When the light-mode toggle ([0.1]-C.2.2)
+      activates later, the user explicitly picks — :root (light) +
+      .dark class flip. prefers-color-scheme would fight that; the
+      class strategy is the shadcn default.
+
+    Why the accent fills --ring (focus ring):
+      [4.2]-A.4.1 — the accent is for "primary affordances: primary
+      buttons, links, focus ring, active states, tier-premium badge".
+      The focus ring being the accent is consistent — the focused
+      element shows the same hue as the primary CTA.
+
+    Why the four-status set ([4.2]-A.5.1) + the error-code taxonomy:
+      - danger = quota_exceeded, capacity_reached, rate_limited,
+        quality_requires_premium? NO — quality_requires_premium is a
+        permission fact — hmm, per [3.7]-C.1.1's 403 status —
+        arguably a "warning" not "danger"; the mapping is a [4.4]/
+        [4.5] UI detail, not [4.2]. The [4.2] decision is the
+        existence of the four hues; the exact per-code mapping is
+        deferred to the UI subsection that renders the code.
+      - The toast ([4.2]-C.7.1) reads the same four statuses.
+
+    Light-mode toggle — the additive path ([0.1]-C.2.2 deferred):
+      - [4.2]-A.3.1 populated .dark; :root is reserved.
+      - When the toggle activates:
+        1. Populate :root with light values.
+        2. Add the toggle UI (location TBD — probably the user menu
+           or the header).
+        3. Toggle mechanism: flip <html class="dark"> on/off; persist
+           the preference (localStorage — the persistence decision is
+           with the toggle).
+      - No component change; no token rename; no config change; only
+        :root values + the toggle UI + the flip.
+    --------------------------------------------------------------------------
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[4.2] is ALL-NEW for 1vid1ad — VoiceBuddy [4.2] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (21 settled decision points):
+  A.1–A.6   color & theme tokens (palette structure; CSS-variable
+            contract; dark-only default; accent policy; status set;
+            contrast floor)
+  B.1–B.6   typography & sizing (type family; type scale; spacing;
+            radius; elevation; icons)
+  C.1–C.9   component system & shadcn theming (theming model; base
+            vocabulary; state visuals; focus ring; skeleton; error
+            fallback; toast; tier badge; light-mode reserved shape)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [4.2]): [0.1]-C.2.1/C.2.2/C.1.1 (dark minimalist; light-
+mode deferred; minimum-surface); [0.1] A1 (anonymous public access);
+[0.1] A3 (aspects); [0.2]-D.3.1 (Tailwind + CSS variables); [0.2]-
+D.4.1 (shadcn/ui); [0.4]-C.3.1 (web/styles/ + web/components/ui/);
+[4.1]-B.1.1/B.3.1/B.4.1/B.5.1/C.9.1/D.2.1/D.6.1 (shell; brand; auth-
+aware nav; user menu; 404; skeleton; error boundaries); [3.10]-C.1.1
+(rate_limited 429); [4.1]-C.8.1 (Stripe return toast).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [4.2] is all-NEW.
+  VoiceBuddy [4.2] was different content. 1vid1ad [4.2] is the
+  aesthetic system. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.1], [0.2], [0.4], [4.1]).
+
+Note 2 — The two-layer token structure (A.1.1).
+  Primitives (gray scale, accent scale, status hues) + semantic tokens
+  (--background, --foreground, --primary, --muted, --border,
+  --destructive …). Components read semantic only. Theme change = a
+  semantic-layer swap.
+
+Note 3 — shadcn HSL-triplet convention (A.2.1).
+  --background: 240 10% 3.9%; etc.; referenced as hsl(var(--x)) in the
+  Tailwind config; opacity modifiers work (bg-background/80). The
+  copy-in components expect this convention — no custom wiring.
+
+Note 4 — Dark-only default, light reserved (A.3.1).
+  `.dark` block populated; `:root` reserved for later light values;
+  <html class="dark">. The light-mode toggle ([0.1]-C.2.2) is deferred
+  — when it activates, `:root` gets light values and the toggle flips
+  the class. No structural change.
+
+Note 5 — Single accent (A.4.1).
+  One restrained accent hue — primary buttons, links, focus ring,
+  active states, tier-premium badge. The exact hue is a tone-detail;
+  the policy is the decision. Consistent with [0.1]-C.2.1's "restrained
+  accent color".
+
+Note 6 — Four semantic statuses (A.5.1).
+  success / warning / info / danger. Maps cleanly to the settled error
+  taxonomy — danger = quota_exceeded, capacity_reached, rate_limited;
+  warning = playlist_truncated, playlist_requires_premium; info =
+  neutral hints. The exact per-code mapping is a UI detail (the [4.4]/
+  [4.5] subsection that renders the code); [4.2] decides the four hues
+  exist.
+
+Note 7 — WCAG AA contrast floor (A.6.1).
+  4.5:1 body text / 3:1 large text + UI components (focus rings,
+  borders, buttons). Enforced at design time.
+
+Note 8 — Typography — Tailwind default scales (B.1.1/B.2.1/B.3.1).
+  System font stack (zero network; local-first); Tailwind default type
+  scale (text-xs through text-3xl); Tailwind default 4px spacing base.
+  No custom scale — every shadcn component reads them unchanged.
+
+Note 9 — Radius (B.4.1) + elevation (B.5.1).
+  shadcn --radius = 0.5rem (single knob); borders + shadow-sm +
+  shadow-md for modals. Dark minimal.
+
+Note 10 — Icon library (B.6.1).
+  lucide-react — shadcn default; tree-shakable; coherent.
+
+Note 11 — shadcn theming (C.1.1) + component set (C.2.1).
+  shadcn default theming — tailwind.config maps hsl(var(--…)); the
+  copy-in components read them. Minimal component set growing per need
+  — Button, Input, Label, Textarea, Select, Card, Dialog, Toast,
+  Badge, DropdownMenu, Skeleton, Alert.
+
+Note 12 — State visuals (C.3.1) + focus ring (C.4.1).
+  shadcn default states — hover (bg-primary/90), active, disabled
+  (opacity-50 pointer-events-none), aria-invalid, focus ring.
+  Focus ring: ring-2 ring-ring ring-offset-2; --ring = accent hue.
+
+Note 13 — Visuals for settled states (C.5.1/C.6.1/C.7.1/C.8.1).
+  C.5.1 — per-route skeleton = shadcn Skeleton (pulse).
+  C.6.1 — error-boundary fallback = minimal centered card (Card +
+  Button) — same component for app + per-route.
+  C.7.1 — toast = shadcn Toast (bottom-right; auto-dismiss ~5s; status
+  hue; retry-after countdown for 429).
+  C.8.1 — tier badge = shadcn Badge (noob = outline; premium = accent
+  fill).
+
+Note 14 — Light-mode reservation (C.9.1).
+  Token-block reservation only (A.3.1's .dark + reserved :root). The
+  toggle UI + mechanism are deferred with the toggle ([0.1]-C.2.2).
+
+Note 15 — No new appendiums triggered by [4.2] at the decision level.
+  [4.2] consumes earlier settled items; no earlier decision changes; no
+  appendium triggered.
+
+Note 16 — Aspects honoured.
+  Modularity — tokens live in web/styles/ as CSS variables; the theme
+  is a module; components read tokens; changing a token changes the
+  whole app.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — the tier badge, the upgrade path, ad-gate
+  visuals must be themeable; the accent marks the premium/upgrade
+  affordance.
+  Portability — no absolute paths; tokens are CSS, not images.
+  Local-first — no external font/CDN required; the type stack is
+  system; lucide-react is bundled.
+  Reproducibility — the token set is committed; deterministic.
+  Progressive activation — the light-mode toggle is a reserved shape
+  ([0.1]-C.2.2); a new component reads existing tokens; a new theme =
+  a token override; minimal component set grows per need.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 4 — Frontend. Pipeline stage 4 — presentation. Second Phase 4
+  subsection. Sits above the settled structure ([4.1]) and the settled
+  Tailwind/shadcn stack ([0.2]-D.3.1/D.4.1); below the details
+  subsections ([4.3] motion; [4.4]–[4.6] UI specifics; [4.7]
+  deferred).
+
+POSITION
+  Phase 4, second subsection. Follows [4.1] (layout & navigation).
+  Precedes [4.3] (animation & transitions), [4.4] (download flow UI),
+  [4.5] (account/profile/auth UI), [4.6] (subscription & billing UI),
+  [4.7] (benchmark tab — deferred).
+
+PREDECESSOR
+  [0.1] (dark minimalist; light-mode deferred; minimum-surface;
+  anonymous public access; aspects); [0.2]-D.3.1 (Tailwind + CSS
+  variables); [0.2]-D.4.1 (shadcn/ui); [0.4]-C.3.1 (web/styles/ +
+  web/components/ui/); [4.1] (shell; brand; auth-aware nav; user
+  menu; 404; skeleton; error boundaries; Stripe return toast);
+  [3.10]-C.1.1 (rate_limited 429).
+
+SUCCESSOR
+  [4.3] animation & transitions (motion rules — the token layer
+  carries the timing constants; the skeleton pulse is the only
+  animation settled in [4.2]; the rest is [4.3]); [4.4] download flow
+  UI (uses the Button, Input, Select, Alert, Toast, Skeleton visuals
+  settled here); [4.5] account/profile/auth UI (uses Button, Input,
+  Label, Dialog, Toast, Alert); [4.6] billing UI (Button, Card,
+  Badge, Toast); [4.7] benchmark tab (deferred); devTracker (the CSS
+  variables file; the Tailwind config; the shadcn copy-in components;
+  the token set committed; the component vocabulary installed);
+  deployTracker (asset bundling; no external font); dollarTracker
+  (the tier badge accent; the upgrade path visual).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives (dark minimalist; light-mode
+                       deferred; minimum-surface); [0.2]-D.3.1/D.4.1
+                       (Tailwind + variables; shadcn/ui); [0.4]-C.3.1
+                       (web/styles/ + web/components/ui/); [4.1]
+                       structure (shell; nav; brand; badge; 404;
+                       skeleton; error boundaries; toast triggers);
+                       [3.10]-C.1.1 (rate_limited 429); engineer
+                       direction (confirm all recommendations).
+Processing           : settle the token layer — palette structure;
+                       CSS-variable contract; dark-only default +
+                       reserved light shape; accent policy; status
+                       set; contrast floor; typography — family;
+                       type scale; spacing; radius; elevation; icons;
+                       shadcn theming; base component vocabulary;
+                       state visual conventions; focus ring; per-
+                       route skeleton visual; error-boundary fallback
+                       visual; toast visual; tier badge visual; light-
+                       mode toggle reserved shape.
+Output               : the [4.2] spec — the visual language: tokens,
+                       typography, sizing, shadcn theming, component
+                       vocabulary, and the specific state visuals.
+Software / libraries : Tailwind CSS; CSS variables (HSL-triplet
+                       convention; shadcn); shadcn/ui copy-in
+                       components; lucide-react; the system font
+                       stack.
+Pipeline position    : pipeline stage 4 — presentation (Phase 4,
+                       second subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [4.2] is the second Phase 4 subsection — the aesthetic system.
+  [0.1]-C.2.1 settled dark minimalist; [0.1]-C.2.2 deferred the light-
+  mode toggle; [0.1]-C.1.1 minimum-surface. [0.2]-D.3.1 settled Tailwind
+  + CSS variables; [0.2]-D.4.1 settled shadcn/ui. [0.4]-C.3.1 settled
+  web/styles/ + web/components/ui/. [4.1] settled the structure — the
+  shell, top nav, text brand, auth-aware nav, user menu, per-route
+  skeletons, error boundaries, the route table, the tier badge.
+  [0.1]-C.3.1 subtle motion ([4.3] details). [4.2] settles the visual
+  language the structure frames — tokens, typography, shadcn theming,
+  and the specific state visuals the settled design decisions demand.
+
+Suggestions (if any)
+  Part A — tokens: primitive + semantic layers (A.1.1); HSL-triplet
+    CSS variables (A.2.1); .dark block + reserved :root (A.3.1);
+    single restrained accent (A.4.1); four semantic statuses (A.5.1);
+    WCAG AA contrast (A.6.1).
+  Part B — typography & sizing: system font stack (B.1.1); Tailwind
+    default type scale (B.2.1); Tailwind default 4px spacing (B.3.1);
+    shadcn --radius 0.5rem (B.4.1); subtle elevation (B.5.1);
+    lucide-react (B.6.1).
+  Part C — component system: shadcn default theming (C.1.1); minimal
+    component set growing per need (C.2.1); shadcn default state
+    visuals (C.3.1); shadcn default focus ring (C.4.1); shadcn
+    Skeleton (C.5.1); minimal centered-card error fallback (C.6.1);
+    shadcn Toast with retry-after countdown (C.7.1); tier badge —
+    noob outline, premium accent fill (C.8.1); light-mode
+    reservation = token block only (C.9.1).
+
+Recommendation
+  Adopt the chosen items. Primitive + semantic palette; shadcn HSL-
+  triplet CSS variables; dark-only default — .dark populated, :root
+  reserved, <html class="dark">; single restrained accent hue;
+  four semantic statuses (success/warning/info/danger); WCAG AA
+  contrast. System font stack; Tailwind default type + spacing
+  scales; shadcn --radius 0.5rem; subtle elevation (borders +
+  shadow-sm; shadow-md for modals); lucide-react. shadcn default
+  theming (tailwind.config maps hsl(var(--…))); minimal component set
+  growing per need — Button, Input, Label, Textarea, Select, Card,
+  Dialog, Toast, Badge, DropdownMenu, Skeleton, Alert; shadcn default
+  state visuals; shadcn default focus ring; shadcn Skeleton (pulse)
+  for per-route loading; minimal centered-card error fallback (same
+  component app + per-route); shadcn Toast bottom-right auto-dismiss
+  with status hue + retry-after countdown for 429; tier badge — noob
+  outline, premium accent fill; light-mode reservation = token block
+  only (toggle UI + mechanism deferred with [0.1]-C.2.2).
+
+Decision + reason
+  ADOPTED — engineer confirmed all three parts (A, B, C) after
+  consultation.
+  Settled content (cited by handle):
+    [4.2]-A.1  A.1.1  primitive + semantic palette layers; components
+                        read semantic tokens only
+    [4.2]-A.2  A.2.1  shadcn HSL-triplet CSS variables; hsl(var(--x))
+                        in Tailwind config; opacity modifiers work
+    [4.2]-A.3  A.3.1  .dark block populated; :root reserved; <html
+                        class="dark">; light-mode toggle later flips
+                        the class
+    [4.2]-A.4  A.4.1  single restrained accent hue — primary buttons,
+                        links, focus ring, active states, tier-premium
+                        badge
+    [4.2]-A.5  A.5.1  four semantic statuses — success, warning, info,
+                        danger
+    [4.2]-A.6  A.6.1  WCAG AA contrast floor — 4.5:1 body / 3:1 large
+                        + UI components
+    [4.2]-B.1  B.1.1  system font stack (zero network; local-first)
+    [4.2]-B.2  B.2.1  Tailwind default type scale (text-xs through
+                        text-3xl)
+    [4.2]-B.3  B.3.1  Tailwind default 4px spacing base
+    [4.2]-B.4  B.4.1  shadcn --radius variable (default 0.5rem =
+                        8px); single knob
+    [4.2]-B.5  B.5.1  subtle elevation — border + shadow-sm;
+                        shadow-md for modals/popovers
+    [4.2]-B.6  B.6.1  lucide-react icon library (shadcn default)
+    [4.2]-C.1  C.1.1  shadcn default theming — tailwind.config maps
+                        hsl(var(--…)) to color utilities; components
+                        read them
+    [4.2]-C.2  C.2.1  minimal component set, grows per need — Button,
+                        Input, Label, Textarea, Select, Card, Dialog,
+                        Toast, Badge, DropdownMenu, Skeleton, Alert
+    [4.2]-C.3  C.3.1  shadcn default state visuals — hover, active,
+                        disabled, aria-invalid, focus ring
+    [4.2]-C.4  C.4.1  shadcn default focus ring — ring-2 ring-ring
+                        ring-offset-2; --ring = accent hue
+    [4.2]-C.5  C.5.1  shadcn Skeleton (pulse) for per-route loading
+    [4.2]-C.6  C.6.1  minimal centered-card error-boundary fallback —
+                        same component for app + per-route
+    [4.2]-C.7  C.7.1  shadcn Toast — bottom-right; auto-dismiss ~5s;
+                        status hue; retry-after countdown for 429
+    [4.2]-C.8  C.8.1  shadcn Badge — noob = outline; premium = accent
+                        fill
+    [4.2]-C.9  C.9.1  light-mode reservation = token block only;
+                        toggle UI + mechanism deferred with [0.1]-C.2.2
+  Reason: filters — commercial-ready at foundation; modularity;
+  consistency with [0.2]-D.3.1/D.4.1, [0.4]-C.3.1, [0.1]-C.2.1, [4.1];
+  local-first (system font); accessibility (WCAG AA); reproducibility;
+  progressive activation (light-mode reserved; component set grows).
+
+Contribution to pipeline
+  Pipeline stage 4 — presentation (Phase 4, second subsection). Index:
+  color & theme tokens; typography & sizing; component system & shadcn
+  theming.
+
+Expected output
+  The [4.2] spec — the visual language: tokens (primitive + semantic;
+  HSL-triplet variables; .dark populated; accent; four statuses;
+  WCAG AA); typography (system font; Tailwind default scales; shadcn
+  --radius; subtle elevation; lucide-react); shadcn theming; minimal
+  component set; state visuals; focus ring; skeleton; error fallback;
+  toast; tier badge; light-mode reserved shape. Ties to project goals
+  (dark minimalist; local-first typography; shadcn coherence;
+  accessibility) and portfolio value (clean token layer; consistent
+  visual language).
+
+================================================================================
+SETTLED CONTENT
+================================================================================
+
+Part A — Color & theme tokens
+  A.1.1  primitive + semantic palette layers — primitives (gray scale;
+         accent scale; status hues) + semantic tokens (--background,
+         --foreground, --primary, --muted, --border, --destructive
+         …); components read semantic tokens only
+  A.2.1  shadcn HSL-triplet CSS variables — --background: 240 10%
+         3.9% etc.; referenced as hsl(var(--x)) in Tailwind config;
+         opacity modifiers work (bg-background/80)
+  A.3.1  dark-only default — .dark block populated; :root reserved
+         (light values later); <html class="dark">
+  A.4.1  single restrained accent hue — primary buttons, links, focus
+         ring, active states, tier-premium badge
+  A.5.1  four semantic statuses — success, warning, info, danger
+  A.6.1  WCAG AA contrast floor — 4.5:1 body text / 3:1 large text +
+         UI components (focus rings, borders, buttons)
+
+Part B — Typography & sizing
+  B.1.1  system font stack — ui-sans-serif, system-ui, -apple-system,
+         'Segoe UI', Roboto, … (Tailwind default); zero network;
+         local-first
+  B.2.1  Tailwind default type scale — text-xs 12px / text-sm 14px /
+         text-base 16px / text-lg 18px / text-xl 20px / text-2xl 24px
+         / text-3xl 30px
+  B.3.1  Tailwind default 4px spacing base (p-1 = 4px … p-16 = 64px)
+  B.4.1  shadcn --radius variable (default 0.5rem = 8px); every
+         component derives from it
+  B.5.1  subtle elevation — border + shadow-sm; modals/popovers
+         shadow-md; no glowy drop-shadows
+  B.6.1  lucide-react icon library (shadcn default; tree-shakable;
+         coherent)
+
+Part C — Component system & shadcn theming
+  C.1.1  shadcn default theming — tailwind.config extends colors from
+         hsl(var(--…)); components read those utilities; no custom
+         layer
+  C.2.1  minimal component set, grows per need — Button, Input,
+         Label, Textarea, Select (quality), Card, Dialog (confirms),
+         Toast, Badge (tier), DropdownMenu (user menu), Skeleton,
+         Alert (errors)
+  C.3.1  shadcn default state visuals — hover (bg-primary/90 etc.),
+         active, disabled (opacity-50 pointer-events-none),
+         aria-invalid (danger border + ring), focus ring
+  C.4.1  shadcn default focus ring — ring-2 ring-ring ring-offset-2
+         ring-offset-background; --ring = accent hue
+  C.5.1  per-route skeleton — shadcn Skeleton component (animate-
+         pulse); content-shaped
+  C.6.1  error-boundary fallback — minimal centered card (Card +
+         Button; heading "Something went wrong" + short message +
+         link home); same component for app-level + per-route
+  C.7.1  toast — shadcn Toast; bottom-right; auto-dismiss ~5s; status
+         hue per toast type; retry-after countdown for 429
+  C.8.1  tier badge — shadcn Badge; noob = outline (muted); premium =
+         accent fill (bg-primary text-primary-foreground)
+  C.9.1  light-mode toggle reserved shape = token-block reservation
+         only (per A.3.1); the toggle UI + mechanism deferred with
+         the toggle ([0.1]-C.2.2)
+
+Constants to be declared (in frontend/core/constants.ts; [0.7])
+  - ACCENT_HUE — the single accent hue (HSL triplet; committed in
+    the CSS-variable block; the constant documents it)
+  - STATUS_SUCCESS / STATUS_WARNING / STATUS_INFO / STATUS_DANGER —
+    the four status hue triplets (committed in the CSS-variable
+    block)
+  - RADIUS_BASE = "0.5rem" (matches the shadcn --radius variable)
+  - BRAND_NAME = "1vid1ad" ([4.1] settled)
+  - (No other constants at [4.2] — the tokens live in the CSS-
+    variable block; the component states are shadcn defaults)
+
+Config / secrets (inventory per [0.7])
+  - No new config or secret parameters at [4.2].
+  - The CSS-variable block lives in web/styles/globals.css (per
+    [0.4]-C.3.1); the Tailwind config in frontend/tailwind.config.ts
+    (maps hsl(var(--…)) to color utilities).
+
+Cross-references / amendments triggered
+  - None. All decisions consume earlier settled items. No earlier
+    decision changes; no appendium triggered.
+
+================================================================================
+OPEN ITEMS / CARRIED FORWARD
+================================================================================
+  - [4.3] animation & transitions — motion rules; durations; easing;
+    the route-transition fade details ([4.1]-D.1.1); the skeleton
+    pulse timing (already animate-pulse via Tailwind default; motion
+    coordination via [4.3])
+  - [4.4] download flow UI — the submit form; the progress display;
+    the download button; warnings rendering; rate_limited 429
+    rendering (toast per [4.2]-C.7.1); ad gate visuals
+  - [4.5] account/profile/auth UI — login/register forms; OAuth
+    buttons; profile screen; preference forms; account deletion
+    confirm (Dialog per [4.2]-C.2.1); 429 rate_limited on login
+  - [4.6] billing UI — upgrade button; portal link; past_due prompt;
+    invalidate on return
+  - [4.7] benchmark tab (deferred)
+  - devTracker — the web/styles/globals.css CSS-variable block; the
+    Tailwind config (token mapping); the shadcn copy-in components;
+    the constants entries (accent hue; status hues; radius;
+    BRAND_NAME)
+  - deployTracker — asset bundling; no external font; the CSS bundle
+  - dollarTracker — the tier badge accent; the upgrade path visual
+
+================================================================================
+END OF designTracker-4.2 WRITEUP
+================================================================================

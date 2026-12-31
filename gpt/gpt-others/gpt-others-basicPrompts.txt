@@ -8,6 +8,12 @@ agreed on others.
 next
 
 
+[0.5] 
+propose part split
+
+[0.8]
+print all split parts
+
 
 [1.1]
 confirm all your recommendations. 
@@ -19,7 +25,8 @@ confirm all your recommendations. if nothing needed to alter/adapt from other, n
 
 [0.5]
 valid. 
-now proceed to do its .txt writeup, make sure to include everything we've discussed and everything you taught me. be thorough
+now proceed to do its .txt writeup, make sure to include everything 
+we've discussed and everything you taught me. be thorough
 
 
 [0.5]
@@ -43,11 +50,7 @@ list out, with reasons, the ones that you can already deem as consistent/same wi
 
 
 
-[0.5] 
-propose part split
 
-[0.8]
-print all split parts
 
 
 
