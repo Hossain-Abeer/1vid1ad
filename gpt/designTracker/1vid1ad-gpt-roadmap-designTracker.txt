@@ -1137,13 +1137,13 @@ PHASE 3 — WEBAPP LOGIC  (provisional; amendable)
 PHASE 4 — FRONTEND  (provisional; amendable)
 ================================================================================
 
-[ ] 4.1  LAYOUT & NAVIGATION
+[x] 4.1  LAYOUT & NAVIGATION
     What  : Decide page structure and navigation flow.
     Why   : Objective 6 — simple, user-friendly GUI.
     How   : TBD — settled at 4.1.
     Where : pipeline stage 4 — presentation.
 
-[ ] 4.2  AESTHETIC SYSTEM
+[x] 4.2  AESTHETIC SYSTEM
     What  : Decide colors, typography, spacing, iconography.
     Why   : Objective 7 — minimalistic, modern, dark-tone/muted colors.
     How   : TBD — settled at 4.2.
