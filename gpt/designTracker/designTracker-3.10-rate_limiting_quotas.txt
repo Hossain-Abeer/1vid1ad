@@ -1,0 +1,919 @@
+================================================================================
+1vid1ad — designTracker — COMPANION WRITEUP
+[3.10] RATE LIMITING & QUOTAS
+================================================================================
+File     : designTracker-3.10-rate_limiting_quotas.txt
+Tracker  : 1vid1ad-gpt-roadmap-designTracker.txt
+Subsec   : [3.10]
+Version  : v1.0
+Status   : writeup produced; pending engineer acceptance (tick follows acceptance)
+================================================================================
+
+
+================================================================================
+WHAT (expanded)
+================================================================================
+
+IDENTITY
+  The abuse guard — the Redis-backed rate limiter and the request-rate
+  limits that protect the service. Last Phase 3 subsection.
+
+SCOPE
+  Includes: the three rate-limit categories (anonymous per-IP submission;
+  per-user submission; login attempts); one FastAPI middleware with
+  path-based category dispatch; the Redis key structure
+  rate_limit:{scope}:{identifier}; the sliding window log algorithm; the
+  specific limits (20/min anon IP; 30/min user; 10/min login IP); the
+  tier-independence of the limits; the bounded-queue deferral retirement
+  ([1.3]-D.1.2); the 429 rate_limited shape with extras; Retry-After
+  header; the config keys (constant default + .env override); the exempt
+  endpoints (health; webhook; authenticated GETs; SSE; download); the
+  client behaviour confirmation (no auto-retry on 4xx); the module home
+  (services/rate_limit/ + core/middleware/); the pure-function interface
+  (check_rate_limit); the boundaries with [3.7], [3.8], [3.9], and
+  dollar.
+  Explicitly excludes: the per-user capacity cap ([1.3]-B.3.1 + [3.6]-
+  B.3.1 + [3.7]-B.5.1) — a different bound; the ad gate ([3.8]); the
+  billing mechanics ([3.9]); the tier-check logic ([3.7]); the client
+  retry policy ([3.2]-B.3.1 — 4xx never auto-retried); the API-level
+  error envelope shape ([3.1]-A.3.1 — [3.10] adds a code); the Redis
+  backend ([0.2]-C.7.1); the rate-limiting libraries (devTracker);
+  reverse-proxy-level rate limiting (deployTracker); the frontend UI for
+  rate-limit messages (Phase 4).
+
+QUESTION
+  What rate-limit categories exist; how does the limiter work (mechanism;
+  storage; window); what are the specific limits and their tier
+  differentiation; what does the 429 look like; which endpoints are
+  exempt; and where does the code live — with what boundary to the
+  neighbouring Phase 3 mechanisms?
+
+SETTLED FORM
+  Part A — three categories (anonymous per-IP submission; per-user
+  submission; login attempts per-IP); one FastAPI middleware with
+  path-based category dispatch (unmatched paths pass through);
+  rate_limit:{scope}:{identifier} keys; sliding window log algorithm
+  (ZADD + ZREMRANGEBYSCORE + ZCOUNT + EXPIRE).
+  Part B — 20/min per IP (anonymous); 30/min per user (submission);
+  10/min per IP on auth paths; same limits for both tiers (abuse
+  protection, not a perk); bounded-queue deferral ([1.3]-D.1.2) retired
+  — rate limits bound arrival; no global queue cap.
+  Part C — 429 rate_limited {error_code, error_message,
+  retry_after_seconds, scope, limit} — new API-level code (appendium to
+  [3.1]-A.3.1); Retry-After header + body extra; config keys
+  RATE_LIMIT_{ANON,USER,LOGIN}_PER_MIN — constant default + .env
+  override; exempts — health + webhook; authenticated GETs pass through;
+  SSE + download pass through; 429 is 4xx → no auto-retry per [3.2]-
+  B.3.1.
+  Part D — services/rate_limit/ (limiter.py — window ops; category
+  rules) + core/middleware/rate_limit.py; pure function
+  check_rate_limit(redis, scope, identifier, limit, window_seconds) ->
+  RateLimitResult; boundary — capacity cap ≠ rate limit ≠ ad gate ≠
+  billing; dollar = numbers amendable via .env + premium higher limits
+  deferred.
+
+
+================================================================================
+WHY (expanded)
+================================================================================
+
+DEMAND
+  [0.2]-C.10.1 settled "Redis-backed rate limiter + DB tier lookup".
+  [0.4]-E.3.1 mapped 3.10 → services/rate_limit/ + core/. [1.3]-B.8.1
+  settled anonymous per-IP → [3.10]; [1.3]-D.8.1 settled the boundary —
+  [3.10] owns rate limiting + any bounded-queue policy; [1.3]-D.1.2
+  deferred the bounded-queue policy. [3.3]-A.5.1 settled "no account
+  lockout; rate limit at [3.10]". [3.6]-B.6.2 + [3.7]-D.5.1 deferred
+  the submission rate limit to [3.10]. [3.1]-A.3.1 + appendiums A1–A5
+  settled the API-level error envelope + set; [3.1]-A.4.1 FastAPI
+  defaults include 429; [3.1]-A.8.1 X-Request-ID; [3.1]-B.10.1 health
+  endpoints unauthenticated — the exempt candidates; [3.2]-B.3.1 the
+  client smart retry (4xx never auto-retried); [3.7]-B.7.1 anonymous =
+  noob-equivalent (the rate limit is what bounds anonymous); [0.1]-
+  C.5.1 + A1 multi-user + anonymous. [3.10] is the last Phase 3
+  subsection — settles the abuse guard.
+
+OBJECTIVE TIE
+  [0.1]-A.3.3   core flow — the rate limit bounds the submit step;
+                protects the service; the user-facing flow
+  [0.1]-C.5.1 + A1  multi-user + anonymous → A.1.1 (anon per-IP
+                category; login category); [3.7]-B.7.1 (anonymous =
+                noob-equivalent — rate limit is what bounds anonymous)
+  [0.1]-B.3.1   two-tier freemium → B.4.1 (same limits both tiers —
+                not a perk; premium higher limits deferred)
+  [0.1]-D.2     public portfolio repo → 429 shape stable; the limiter
+                is a module
+  [0.1] A3      aspects — see WHERE
+  [0.2]-C.10.1  Redis-backed rate limiter → A.3.1 (Redis keys);
+                A.4.1 (sliding window)
+  [0.4]-E.3.1   3.10 → services/rate_limit/ + core/ → D.1.1
+  [1.3]-B.8.1   anonymous per-IP → A.1.1 (anon category); B.1.1 (the
+                limit)
+  [1.3]-D.1.2   bounded-queue deferral → B.5.1 (retired)
+  [1.3]-D.8.1   boundary → D.3.1
+  [3.1]-A.3.1   error envelope → C.1.1 (rate_limited)
+  [3.1]-A.4.1   429 in FastAPI defaults → C.1.1
+  [3.1]-A.8.1   X-Request-ID → not touched at [3.10]
+  [3.1]-B.10.1  health endpoints → C.4.1 (exempt)
+  [3.2]-B.3.1   client retry — 4xx never → C.5.1 (confirm)
+  [3.3]-A.5.1   no account lockout; rate limit → B.3.1 (login limit)
+  [3.6]-B.6.2   submission rate limit → B.2.1 (the limit)
+  [3.7]-B.7.1   anonymous = noob-equivalent → A.1.1 (anon category);
+                B.1.1 (the limit)
+  [3.7]-D.5.1   boundary → D.3.1
+
+IF UNDECIDED
+  The abuse guard would be improvised — no limit categories; no
+  middleware; no Redis keys; no window algorithm; the specific limits
+  would be picked ad-hoc; the login lockout question would remain
+  unresolved; the bounded-queue policy would stay in limbo; the 429
+  shape would be ad-hoc; the exempts would be incomplete (health
+  checks could break; the webhook retries could be blocked); the
+  config-driven limits would not exist; the boundary with the
+  capacity cap / ad gate / billing would be unpoliced.
+
+FILTERS
+  F1  commercial-ready at foundation — the abuse guard is the
+      precondition for commercial scale; limits config-driven
+  F2  modularity ([0.1] A3) — services/rate_limit/ + core/middleware/;
+      the limiter is a module; the middleware is a module
+  F3  consistency with [0.2]-C.10.1 (Redis-backed); [0.4]-E.3.1
+      (services/rate_limit/ + core/); [1.3]-B.8.1 (anonymous per-IP);
+      [1.3]-D.8.1 (boundary); [1.3]-D.1.2 (bounded-queue deferral);
+      [3.1]-A.3.1 (envelope); [3.1]-A.4.1 (429); [3.1]-B.10.1 (health
+      exempt); [3.2]-B.3.1 (client retry); [3.3]-A.5.1 (login rate
+      limit); [3.6]-B.6.2 (submission rate limit); [3.7]-B.7.1
+      (anonymous = noob-equivalent)
+  F4  modularity — the limiter a pure function over inputs; testable
+  F5  local-first — Redis is local; no cloud
+  F6  reproducibility — the limiter is deterministic; config knobs
+      recorded
+  F7  progressive activation — numbers as config (dollar may amend);
+      premium-differentiated limits (dollar); the bounded-queue
+      retired
+  F8  VoiceBuddy comparison — [3.10] is all-NEW; VoiceBuddy [3.10] was
+      a different subsection; no inheritance
+
+
+================================================================================
+HOW (expanded teaching content)
+================================================================================
+
+Context (inline, applies to Parts A–D): [3.10] is the last Phase 3
+subsection — the abuse guard. It sits above [3.7] (tier enforcement),
+[3.8] (ad gate), and [3.9] (billing); it is the rate-limit layer that
+bounds arrival across the API. Anchors: [0.2]-C.10.1; [0.4]-E.3.1;
+[1.3]-B.8.1/D.1.2/D.8.1; [3.1]-A.3.1/A.4.1/A.8.1/B.10.1; [3.2]-B.3.1;
+[3.3]-A.5.1; [3.6]-B.6.2; [3.7]-B.7.1/D.5.1. VoiceBuddy [3.10] was
+different content — [3.10] is all-NEW; no inheritance. Each part below
+is settled with a handle.
+
+--------------------------------------------------------------------------------
+PART A — RATE-LIMIT MODEL & MECHANICS
+--------------------------------------------------------------------------------
+
+1. [3.10]-A.1 — Categories of limits
+
+  Teaching: three rate-limit deferrals point at [3.10] — [1.3]-B.8.1
+  (anonymous per-IP); [3.3]-A.5.1 (login — "no account lockout; rate
+  limit at [3.10]"); [3.6]-B.6.2 + [3.7]-D.5.1 (submission rate limit).
+  Three categories named by the deferrals; the question is whether they
+  stand as three, collapse to two, or expand.
+
+  Options:
+    A.1.1  Three categories — anonymous per-IP submission; per-user
+           submission; login attempts (per-IP on /auth/login +
+           /auth/register + /auth/reset-request). Matches the three
+           deferrals; each category a distinct threat; per-category
+           config.
+    A.1.2  Two categories — per-IP (anonymous + login merged) + per-
+           user submission. Simpler; a lower login threshold would
+           also throttle anonymous submissions (different threat
+           levels).
+    A.1.3  Broad — every endpoint rate limited. Over-engineered;
+           authenticated GETs (list/detail) have no abuse vector
+           settled.
+
+  Recommendation: A.1.1 — three categories; matches the deferrals; per-
+  category config.
+  SETTLED: A.1.1.
+
+2. [3.10]-A.2 — Middleware vs per-route
+
+  Teaching: the limiter must fire on the specific routes per category,
+  not blanket — authenticated GETs (list/detail) have no rate limit
+  settled. FastAPI middleware is global; path-based category dispatch
+  inside it is possible. Per-route dependency puts the limiter on named
+  routes. Reverse-proxy limiting ([0.2]-E.2.1) is nginx-level — too
+  coarse for per-user.
+
+  Options:
+    A.2.1  One FastAPI middleware with path-based category dispatch —
+           the middleware inspects request.url.path + the auth state →
+           picks the category (anon / user / login) → applies the
+           limit; unmatched paths pass through. One place; path-matched
+           categories; unmatched (GETs, SSE, download, health, webhook)
+           pass through.
+    A.2.2  Per-route dependency — each route has its own limiter.
+           Explicit; per-route config; more boilerplate.
+    A.2.3  Reverse-proxy only. Coarse — no per-user/per-email; cannot
+           distinguish categories; not [0.2]-C.10.1's "Redis-backed".
+
+  Recommendation: A.2.1 — middleware + path-based category dispatch;
+  unmatched paths pass through.
+  SETTLED: A.2.1.
+
+3. [3.10]-A.3 — Redis storage + key structure
+
+  Teaching: [0.2]-C.10.1 settled "Redis-backed"; [0.6] settled snake_
+  case-ish naming — Redis keys aren't "DB" but a consistent prefix
+  pattern is standard. The identifier for anonymous is the client IP; for
+  a user, the user_id; for login, the IP. The key structure names the
+  category + the identifier.
+
+  Options:
+    A.3.1  rate_limit:{scope}:{identifier} — scope ∈ anon | user |
+           login; identifier = client IP (anon, login) or user_id
+           (user); e.g. rate_limit:anon:192.168.1.5;
+           rate_limit:user:42; rate_limit:login:192.168.1.5. Explicit;
+           matches [0.6] style; per-category key naming; readable in
+           redis-cli.
+    A.3.2  rl:{scope}:{identifier} — shorter prefix. Compact; less
+           readable.
+    A.3.3  Hash-based — one hash rate_limit with fields anon:1.2.3.4,
+           user:42. One key; field-based access; harder to expire per-
+           identifier (TTL is per-key, not per-field).
+
+  Recommendation: A.3.1 — rate_limit:{scope}:{identifier}; per-identifier
+  TTL is natural.
+  SETTLED: A.3.1.
+
+4. [3.10]-A.4 — Window model
+
+  Teaching: three classic models — fixed window (INCR + EXPIRE; a burst
+  at the window boundary doubles the effective rate), sliding window log
+  (ZADD per request; ZCOUNT over the trailing window; no boundary
+  burst), token bucket (burst-tolerant; refills continuously). At
+  1vid1ad self-consumption scale, any works; at commercial, the boundary
+  burst matters.
+
+  Options:
+    A.4.1  Sliding window log — ZADD rate_limit:{scope}:{identifier}
+           {now} {uuid}; ZREMRANGEBYSCORE ... 0 (now-window); ZCOUNT
+           ...; reject if ≥ limit; EXPIRE on the key. Accurate; no
+           boundary burst; standard Redis pattern; 3–4 ops per request;
+           one entry per request (memory ∝ traffic).
+    A.4.2  Fixed window — INCR rate_limit:{scope}:{identifier}:{bucket};
+           EXPIRE on first increment; reject if > limit. Simplest; 2
+           ops; burst at boundary doubles the rate — an edge case at
+           commercial.
+    A.4.3  Token bucket — a bucket per identifier; refills at rate;
+           each request consumes a token. Burst-tolerant; slightly more
+           complex (two values per key: tokens + last refill time).
+
+  Recommendation: A.4.1 — sliding window log; accurate; standard; no
+  boundary burst; Redis-friendly.
+  SETTLED: A.4.1.
+
+--------------------------------------------------------------------------------
+PART B — THE SPECIFIC LIMITS
+--------------------------------------------------------------------------------
+
+5. [3.10]-B.1 — Per-IP anonymous limit
+
+  Teaching: [3.7]-B.7.1 settled anonymous = noob-equivalent gates; no
+  per-user counter (no user_id); Turnstile is the anonymous gate
+  ([3.3]-E.3.1) — but Turnstile token is single-use per submission, so
+  a bot that solves Turnstile could still submit many jobs. The per-IP
+  rate limit is what bounds anonymous abuse. Value + window — a config
+  knob.
+
+  Options:
+    B.1.1  20 submissions/min per IP. Conservative; allows interactive
+           use + playlist retries; blocks scripted abuse.
+    B.1.2  30/min per IP. More generous; more buffer for bursts.
+    B.1.3  60/min per IP. Very generous; abuse risk.
+
+  Recommendation: B.1.1 — 20/min per IP; config-tunable; blocks scripted
+  abuse.
+  SETTLED: B.1.1.
+
+6. [3.10]-B.2 — Per-user submission rate limit
+
+  Teaching: the capacity cap ([1.3]-B.3.1 — global:active_jobs ≤
+  SERVER_CAPACITY) bounds in-flight jobs. It does not bound arrival rate
+  — a user could submit 100 sequential jobs in a minute; the capacity
+  cap admits only SERVER_CAPACITY in-flight, the rest queue. The
+  per-user rate limit bounds arrival; the capacity cap bounds in-flight.
+  Two different bounds ([1.3]-D.8.1's boundary).
+
+  Options:
+    B.2.1  30 submissions/min per user. Generous for interactive use;
+           bounds queue growth; the capacity cap + 24 h retention bound
+           the backlog.
+    B.2.2  10/min per user. Tighter; may frustrate power users.
+    B.2.3  60/min per user. Very generous; larger backlog risk.
+
+  Recommendation: B.2.1 — 30/min per user; config-tunable; bounds
+  arrival; the capacity cap bounds in-flight.
+  SETTLED: B.2.1.
+
+7. [3.10]-B.3 — Login rate limit
+
+  Teaching: [3.3]-A.5.1 settled "no account lockout; rate limit at
+  [3.10]". The lockout was rejected as a DoS vector — a per-email
+  lockout would let a distributed attacker lock a user out. The rate
+  limit replaces it. Per-IP is the standard defense; per-email (high
+  threshold) is optional — risk of "soft lockout" if set too tight. The
+  category covers /auth/login, /auth/register, /auth/reset-request — all
+  auth attempts.
+
+  Options:
+    B.3.1  10 attempts/min per IP on /auth/login + /auth/register +
+           /auth/reset-request. Standard; blocks brute-force from a
+           single host; no per-email (no soft-lockout).
+    B.3.2  5/min per IP. Tighter; a user mistyping password 3× might
+           hit it.
+    B.3.3  Per-IP + per-email combined (per-email high threshold).
+           Distributed-attack protection; risk of soft-lockout; more
+           machinery.
+
+  Recommendation: B.3.1 — 10/min per IP on the auth paths; no per-email
+  (avoids lockout — [3.3]-A.5.1); config-tunable.
+  SETTLED: B.3.1.
+
+8. [3.10]-B.4 — Premium differentiation
+
+  Teaching: [0.1]-B.6.1 settled lean premium v1 — ad-free + 4K +
+  premium playlists; no extra perks. Rate limits are abuse protection,
+  not perks. Premium has 4K + premium playlists already; the rate limit
+  is a separate axis. Could premium get higher limits — a dollar
+  candidate?
+
+  Options:
+    B.4.1  Same limits for both tiers — rate limits are abuse
+           protection, not perks; [0.1]-B.6.1's lean premium. Simple;
+           consistent with lean premium; the tier differentiation is
+           4K + premium playlists.
+    B.4.2  Premium higher limits (2× noob). A small extra perk; a
+           dollar axis; contradicts "lean premium v1".
+    B.4.3  Premium unlimited. Opens abuse vector.
+
+  Recommendation: B.4.1 — same limits for both tiers; premium higher-
+  limits deferred to dollar if ever needed.
+  SETTLED: B.4.1.
+
+9. [3.10]-B.5 — Bounded-queue policy (the [1.3]-D.1.2 deferral)
+
+  Teaching: [1.3]-D.1.1 settled accept + queue at full capacity (no
+  503); [1.3]-D.1.2 deferred a global bounded-queue policy to "if real
+  queue-growth pressure is ever observed". With the rate limits now
+  settled (per-IP + per-user), the arrival rate is bounded — queue
+  depth is bounded by arrival × time-to-drain. A global queue cap would
+  be redundant for normal use; only abuse scenarios matter — and abuse
+  is now handled by rate limits.
+
+  Options:
+    B.5.1  Retire the [1.3]-D.1.2 deferral — rate limits bound arrival;
+           queue depth is bounded; no global queue cap; if capacity-503
+           is ever needed at commercial scale, that's a dollar-side
+           tuning.
+    B.5.2  Adopt a global queue cap (e.g. 100 queued → 503). Explicit
+           protection; extra config; redundant with rate limits.
+    B.5.3  Defer again. The deferral was predicated on pressure being
+           handled elsewhere — it now is.
+
+  Recommendation: B.5.1 — retire the deferral; rate limits bound
+  arrival; no global cap.
+  SETTLED: B.5.1.
+
+--------------------------------------------------------------------------------
+PART C — RESPONSE, CONFIG & EXEMPTS
+--------------------------------------------------------------------------------
+
+10. [3.10]-C.1 — 429 rate_limited shape
+
+  Teaching: [3.1]-A.4.1 settled 429 in the FastAPI default set;
+  [3.1]-A.3.1's envelope {error_code, error_message, …per-code extras};
+  the 429 shapes so far: capacity_reached (former tier_cap_reached —
+  [3.1] A5; [1.3] A1), quota_exceeded ([1.5]-D.3.5). The rate-limit
+  429 needs its own code + extras — the client should see the retry
+  window.
+
+  Options:
+    C.1.1  429 — {error_code: "rate_limited", error_message: "too many
+           requests — try again shortly", retry_after_seconds: N,
+           scope: "anonymous"|"submission"|"login", limit: N} — new
+           API-level code (appendium to [3.1]-A.3.1). Extras carry the
+           context — the UI can show "try again in N s"; scope names
+           the category; limit is informative.
+    C.1.2  Minimal — {error_code: "rate_limited", error_message: "too
+           many requests"}. Compact; the client has no retry hint.
+    C.1.3  {error_code, error_message, retry_after_seconds} — no
+           scope/limit. Middle ground; loses the category signal.
+
+  Recommendation: C.1.1 — full extras; new code rate_limited; appendium
+  to [3.1]-A.3.1.
+  SETTLED: C.1.1.
+
+11. [3.10]-C.2 — Retry-After header
+
+  Teaching: RFC 7231 defines the Retry-After header (seconds or HTTP-
+  date); the standard way to tell the client when to retry. The body
+  extra (retry_after_seconds) is for clients that read the body; the
+  header is for anything that reads HTTP metadata. Both is standard.
+
+  Options:
+    C.2.1  Retry-After: N header (seconds) + retry_after_seconds in
+           the body extras. Standard header + body extra; clients that
+           read either work.
+    C.2.2  Header only. Client must read headers.
+    C.2.3  Body only. Non-standard; clients that read headers miss it.
+
+  Recommendation: C.2.1 — both; standard + convenient.
+  SETTLED: C.2.1.
+
+12. [3.10]-C.3 — Config keys for the limits
+
+  Teaching: the limit values (B.1–B.3) are tunable knobs. [0.7]-A.1
+  taxonomy — same across machines → constant; may differ → config
+  (.env). At self-consumption the limits are the same; at commercial,
+  dollar may tune. [1.3]-A.2.1's precedent — DEFAULT_WORKER_COUNT
+  constant + WORKER_COUNT in .env.
+
+  Options:
+    C.3.1  Constant default in constants.py + .env override — e.g.
+           RATE_LIMIT_ANON_PER_MIN_DEFAULT = 20 + RATE_LIMIT_ANON_PER_
+           MIN in .env; same for user + login; per [1.3]-A.2.1's
+           pattern. Config class; dollar may amend via .env; the
+           default is a sensible self-consumption value.
+    C.3.2  Constants only — no .env. Simple; dollar change = code
+           change.
+    C.3.3  .env only — no default. Config must be present; fail-fast
+           if missing.
+
+  Recommendation: C.3.1 — constant default + .env override; per
+  [1.3]-A.2.1's pattern.
+  SETTLED: C.3.1.
+
+13. [3.10]-C.4 — Exempt endpoints
+
+  Teaching: the middleware ([3.10]-A.2.1) dispatches by path — three
+  categories fire on specific paths; unmatched paths pass through.
+  Explicit exemptions needed for anything that must never rate-limit —
+  health checks ([3.1]-B.10.1 — systemd, reverse proxy, snapshot script
+  — a 429 would break the check); the webhook ([3.1]-B.8.1 — Stripe
+  retries could be blocked by a low limit, breaking entitlement sync).
+
+  Options:
+    C.4.1  Exempts — /api/v1/health + /api/v1/health/ready;
+           /api/v1/billing/webhook; authenticated GETs (list, detail)
+           not rate-limited; SSE + download not rate-limited (already
+           auth'd; other bounds apply). Health checks safe; webhook
+           retries safe; the abuse surfaces are the three categories.
+    C.4.2  No exempts — all endpoints rate-limited. Health checks
+           could break; webhook retries blocked → entitlement drift.
+    C.4.3  Exempts — health + webhook + SSE + download + auth GETs +
+           auth POSTs. Over-broad — the auth POSTs are the abuse
+           surface.
+
+  Recommendation: C.4.1 — health + webhook exempt; other GETs pass
+  through (unmatched); only the three categories fire.
+  SETTLED: C.4.1.
+
+14. [3.10]-C.5 — Client behaviour (confirm)
+
+  Teaching: [3.2]-B.3.1 settled the smart retry — 4xx never auto-
+  retried; network + 5xx retried 3×. 429 is 4xx → no auto-retry. The
+  client shows the message + retry_after_seconds. The client's 429
+  handling was settled; confirm here.
+
+  Options:
+    C.5.1  Confirm — 429 is 4xx → per [3.2]-B.3.1 no auto-retry; the
+           client shows the message + retry_after_seconds; no special
+           429 handling. Consistent with [3.2]-B.3.1.
+    C.5.2  Add 429 to auto-retry. Contradicts [3.2]-B.3.1; a retry on
+           429 would just hit the limit again.
+    C.5.3  No confirm. —
+
+  Recommendation: C.5.1 — confirm; no auto-retry; the client shows the
+  message + seconds.
+  SETTLED: C.5.1.
+
+--------------------------------------------------------------------------------
+PART D — MODULE HOME & BOUNDARY
+--------------------------------------------------------------------------------
+
+15. [3.10]-D.1 — Module home
+
+  Teaching: [0.4]-E.3.1 settled 3.10 → services/rate_limit/ + core/.
+  The limiter logic (window ops; category rules) is services/rate_limit/;
+  the middleware is cross-cutting — core/ (like core/config.py,
+  core/security).
+
+  Options:
+    D.1.1  services/rate_limit/ — the limiter (limiter.py; the window
+           ops; category rules); core/ — the middleware (middleware/
+           rate_limit.py; cross-cutting); matches [0.4]-E.3.1. Matches
+           the mapping; the limiter module is testable without the
+           middleware; the middleware wires it into FastAPI.
+    D.1.2  All in services/rate_limit/. Ignores the core/ mapping —
+           [0.4]-E.3.1 said + core/.
+    D.1.3  All in core/. The limiter logic is domain behaviour, not
+           core infrastructure.
+
+  Recommendation: D.1.1 — services/rate_limit/ for the limiter; core/
+  for the middleware; per [0.4]-E.3.1.
+  SETTLED: D.1.1.
+
+16. [3.10]-D.2 — Redis key prefix + the limiter's pure-function shape
+
+  Teaching: A.3.1 settled the key naming; the limiter function — pure
+  over inputs — matches [3.7]-D.2.1's pattern (pure functions + one DB-
+  touching). check_rate_limit(redis, scope, identifier, limit,
+  window_seconds) -> (allowed: bool, retry_after_seconds: int) — all
+  inputs passed in; no hidden state.
+
+  Options:
+    D.2.1  Pure function over inputs — check_rate_limit(redis, scope,
+           identifier, limit, window_seconds) -> RateLimitResult
+           (allowed, retry_after_seconds, current_count); keys built
+           inside per A.3.1; the middleware calls it per category.
+           Testable with a fake Redis; no hidden state; matches
+           [3.7]-D.2.1.
+    D.2.2  A RateLimiter class. OOP; state (the Redis client); more
+           ceremony.
+    D.2.3  Limiter embedded in the middleware. Untestable without
+           FastAPI.
+
+  Recommendation: D.2.1 — pure function over inputs; the middleware
+  calls it per category; matches [3.7]-D.2.1's pattern.
+  SETTLED: D.2.1.
+
+17. [3.10]-D.3 — Boundary (confirm)
+
+  Teaching: three boundary checks — [3.7]/[1.3] capacity cap
+  (effective_capacity via atomic INCRBY on global:active_jobs) is an
+  in-flight bound, not a rate limit — a user at capacity has jobs
+  queued; a user below capacity can still be rate-limited if they
+  submit too fast. [3.8] the ad gate is separate. [3.9] billing is
+  separate. Dollar: the numbers + premium higher-limits could be
+  amended later.
+
+  Options:
+    D.3.1  Confirm — [3.7] capacity cap ≠ [3.10] rate limit (capacity
+           cap bounds in-flight; rate limit bounds arrival); [3.8] ad
+           gate separate; [3.9] billing separate; dollar = numbers
+           amendable via .env + premium higher limits deferred. Clear
+           boundary; the two bounds complement each other (arrival +
+           in-flight).
+    D.3.2  Fold the capacity cap into the rate limit. Wrong —
+           different semantics.
+    D.3.3  Different boundary. —
+
+  Recommendation: D.3.1 — confirm; capacity cap ≠ rate limit; [3.8]/
+  [3.9] separate; dollar = numbers.
+  SETTLED: D.3.1.
+
+    --------------------------------------------------------------------------
+    MECHANICAL DEEP-DIVE (on-request depth, preserved here as the record):
+    --------------------------------------------------------------------------
+    The sliding window log algorithm in detail:
+
+    Key: rate_limit:{scope}:{identifier}
+
+    On each request:
+      1. now = time.time()
+      2. window_start = now - window_seconds
+      3. redis.zremrangebyscore(key, 0, window_start) — drop entries
+         outside the window
+      4. redis.zadd(key, {uuid.uuid4().hex: now}) — add this request
+         with a unique member (score = timestamp)
+      5. count = redis.zcount(key, window_start, now) — count in-window
+      6. redis.expire(key, window_seconds) — set TTL so idle keys
+         expire
+      7. if count > limit: reject → return (allowed=False,
+         retry_after_seconds = <time until the oldest in-window entry
+         expires>)
+      8. else: allow → return (allowed=True, retry_after_seconds=0,
+         current_count=count)
+
+    Why the unique member (uuid): a ZSET member must be unique — Redis
+    overwrites by member. If two requests arrive in the same millisecond
+    and the member were the timestamp only, the second would overwrite
+    the first — one request would be lost. The uuid guarantees
+    uniqueness.
+
+    Why ZREMRANGEBYSCORE (not ZREMRANGEBYRANK): score-based remove drops
+    entries outside the time window. Rank-based would remove by position
+    — wrong for a time-window model.
+
+    Cost: ~4 Redis ops per request (zremrangebyscore + zadd + zcount +
+    expire). At 1vid1ad scale (small numbers), negligible.
+
+    Memory: one entry per request per identifier; the TTL keeps the key
+    alive only for the window; entries fall out via ZREMRANGEBYSCORE on
+    the next request. A 20/min limit → at most 20 entries per key.
+
+    The middleware dispatch — how request.url.path picks the category:
+
+      path == "/api/v1/jobs" and POST method and no session cookie
+        → "anon" (per-IP)
+      path == "/api/v1/jobs" and POST method and session cookie
+        → "user" (per-user_id — session lookup to get user_id)
+      path.startswith("/api/v1/auth/login")
+        or path.startswith("/api/v1/auth/register")
+        or path.startswith("/api/v1/auth/reset-request")
+        → "login" (per-IP)
+      else → no limit (unmatched; passes through)
+
+    The path-based dispatch requires the middleware to know the request
+    method too (POST-only for the submission category). The auth state
+    is the session cookie presence — for "user" category, the session
+    is looked up in Redis to get the user_id (the token is a random
+    string — the user_id lives in the session data). One extra Redis
+    GET per authenticated submission.
+
+    Cost breakdown per request on a rate-limited path:
+      - anonymous submission: limiter only (rate_limit:anon:<ip>)
+        — 4 ops
+      - authenticated submission: session GET + limiter
+        (rate_limit:user:<user_id>) — 5 ops
+      - login: limiter only (rate_limit:login:<ip>) — 4 ops
+
+    Why the middleware (not per-route): the middleware pattern puts the
+    limiter in one place — the routes stay clean; the category dispatch
+    is central. Per-route dependencies would scatter the limiter across
+    the route definitions; every new endpoint must remember to add the
+    dependency. The middleware is a cross-cutting concern, and
+    middleware is the natural home.
+
+    Why IP-based for anonymous: no user_id; the client IP is the
+    natural per-client identifier. X-Forwarded-For handling: behind a
+    reverse proxy at deploy, the client IP comes from the proxy's
+    X-Forwarded-For header — the middleware must read it correctly.
+    This is a deployTracker note; at self-consumption (internal network,
+    direct connection) the request.client.host is the IP.
+
+    Exempt endpoints — the middleware's dispatch list must exclude
+    them explicitly. The health endpoints (/api/v1/health, /api/v1/
+    health/ready) are unauthenticated and must always return 200 — a
+    429 would break systemd checks and reverse proxy health checks.
+    The billing webhook (/api/v1/billing/webhook) is Stripe's callback
+    — Stripe retries on non-2xx; a 429 would block retries and drift
+    the entitlement. So the middleware must check the exempt list before
+    applying a category.
+    --------------------------------------------------------------------------
+
+================================================================================
+VOICEBUDDY → 1VID1AD COMPARISON (same vs adapted vs new vs dropped)
+================================================================================
+
+[3.10] is ALL-NEW for 1vid1ad — VoiceBuddy [3.10] was different content;
+no inheritance.
+
+NEW — 1vid1ad-specific (17 settled decision points):
+  A.1–A.4   rate-limit model & mechanics (categories; middleware; keys;
+            window)
+  B.1–B.5   the specific limits (anon IP; user submission; login; tier
+            independence; bounded-queue retire)
+  C.1–C.5   response, config & exempts (429 shape; Retry-After; config
+            keys; exempts; client confirm)
+  D.1–D.3   module home & boundary (services/rate_limit/ + core/; pure
+            function; boundary)
+
+Cross-project constraints inherited from earlier subsections (not
+VoiceBuddy [3.10]): [0.2]-C.10.1 (Redis-backed rate limiter); [0.4]-
+E.3.1 (services/rate_limit/ + core/); [1.3]-B.8.1 (anonymous per-IP);
+[1.3]-D.1.2 (bounded-queue deferral); [1.3]-D.8.1 (boundary); [3.1]-
+A.3.1 (error envelope); [3.1]-A.4.1 (429 in FastAPI defaults); [3.1]-
+A.8.1 (X-Request-ID); [3.1]-B.10.1 (health endpoints unauthenticated);
+[3.2]-B.3.1 (client retry — 4xx never); [3.3]-A.5.1 (no account
+lockout; rate limit); [3.6]-B.6.2 (submission rate limit deferred);
+[3.7]-B.7.1 (anonymous = noob-equivalent); [3.7]-D.5.1 (boundary);
+aspects ([0.1] A3).
+
+NOTHING CONTRADICTS.
+
+================================================================================
+ENGINEER NOTES (preserved)
+================================================================================
+
+Note 1 — [3.10] is all-NEW.
+  VoiceBuddy [3.10] was different content. 1vid1ad [3.10] is rate
+  limiting & quotas. No inheritance; anchors from earlier 1vid1ad
+  subsections ([0.2], [0.4], [1.3], [3.1], [3.2], [3.3], [3.6], [3.7]).
+
+Note 2 — Design vs dollar — the [3.10] discussion.
+  Before the split was proposed, the question arose whether [3.10]
+  belongs in designTracker or dollarTracker. Verdict: designTracker —
+  the mechanism is design; the numbers and commercial tuning are
+  dollar's. Same pattern as [3.7]–[3.9].
+  The boundary: designTracker [3.10] = the abuse guard mechanism
+  (categories; middleware; keys; window; 429 shape; config knobs;
+  exempts; module; pure function); dollarTracker = the business (the
+  actual numbers — amendable via .env; premium higher limits deferred;
+  commercial-phase tuning).
+  Six explicit designTracker deferrals pointed here — [0.2]-C.10.1;
+  [1.3]-B.8.1; [1.3]-D.8.1; [3.3]-A.5.1; [3.6]-B.6.2; [3.7]-D.5.1 —
+  no reconciliation was needed (unlike [3.8]'s [0.1]-B.4.1 vendor
+  deferral).
+
+Note 3 — Cap retirement doesn't affect [3.10].
+  The OrpQ cap retirement ([0.1]-B-5.1-OrpQ[1].1; [1.3] A1) does not
+  change any [3.10] decision — no [3.10] decision referenced the tier
+  caps as a bound. The D.3.1 boundary statement uses "capacity cap"
+  wording (the current term — [1.3] A1) instead of "concurrency cap"
+  — a prose term, not a decision change; no OrpQ, no appendium.
+  Rate limits bound arrival; the capacity cap bounds in-flight.
+
+Note 4 — [3.10] was settled before the OrpQ cap-retirement discussion;
+  writeup produced after. [3.9] was the last completed writeup; [3.10]
+  is the final Phase 3 writeup. Phase 3 complete after [3.10].
+
+Note 5 — Three categories — the three deferrals named.
+  [1.3]-B.8.1 (anonymous per-IP) — A.1.1 anon category; B.1.1 the
+  limit.
+  [3.3]-A.5.1 (login) — A.1.1 login category; B.3.1 the limit.
+  [3.6]-B.6.2 + [3.7]-D.5.1 (submission rate limit) — A.1.1 user
+  category; B.2.1 the limit.
+
+Note 6 — Middleware with path dispatch.
+  [3.10]-A.2.1 — one FastAPI middleware; inspects request.url.path +
+  auth state → picks the category → applies the limit. Unmatched paths
+  (authenticated GETs; SSE; download; health; webhook) pass through.
+  Why middleware not per-route: the limiter is a cross-cutting concern;
+  per-route dependencies scatter the limiter across route definitions.
+
+Note 7 — Sliding window log.
+  [3.10]-A.4.1 — ZADD + ZREMRANGEBYSCORE + ZCOUNT + EXPIRE. No boundary
+  burst (vs fixed window). Unique member = uuid (ZSET member must be
+  unique — same-ms timestamps would overwrite). Score = timestamp.
+
+Note 8 — The specific limits.
+  [3.10]-B.1.1 — 20/min anon IP.
+  [3.10]-B.2.1 — 30/min user.
+  [3.10]-B.3.1 — 10/min login IP (on /auth/login + /auth/register +
+  /auth/reset-request); no per-email (avoids soft-lockout — [3.3]-
+  A.5.1).
+  [3.10]-B.4.1 — same limits for both tiers (rate limits are abuse
+  protection, not a perk; premium higher limits deferred to dollar).
+  [3.10]-B.5.1 — bounded-queue deferral ([1.3]-D.1.2) retired — rate
+  limits bound arrival; no global queue cap.
+
+Note 9 — 429 shape.
+  [3.10]-C.1.1 — {error_code: "rate_limited", error_message: "too many
+  requests — try again shortly", retry_after_seconds: N, scope:
+  "anonymous"|"submission"|"login", limit: N}. New API-level code
+  (appendium to [3.1]-A.3.1).
+  [3.10]-C.2.1 — Retry-After: N header + retry_after_seconds body
+  extra.
+  [3.10]-C.5.1 — 429 is 4xx → no auto-retry per [3.2]-B.3.1; the
+  client shows the message + retry_after_seconds.
+
+Note 10 — Config keys.
+  [3.10]-C.3.1 — RATE_LIMIT_ANON_PER_MIN_DEFAULT = 20 + RATE_LIMIT_
+  ANON_PER_MIN in .env; same for user (RATE_LIMIT_USER_PER_MIN) +
+  login (RATE_LIMIT_LOGIN_PER_MIN). Per [1.3]-A.2.1's pattern — config
+  class (constant default + .env override).
+
+Note 11 — Exempts.
+  [3.10]-C.4.1 — /api/v1/health + /api/v1/health/ready exempt (systemd
+  + reverse proxy checks); /api/v1/billing/webhook exempt (Stripe
+  retries → entitlement sync); authenticated GETs pass through
+  (unmatched); SSE + download pass through (already auth'd). Only the
+  three categories fire on their paths.
+
+Note 12 — Module home & pure function.
+  [3.10]-D.1.1 — services/rate_limit/ (limiter.py — window ops;
+  category rules) + core/middleware/rate_limit.py (the middleware).
+  [3.10]-D.2.1 — pure function check_rate_limit(redis, scope,
+  identifier, limit, window_seconds) -> RateLimitResult(allowed,
+  retry_after_seconds, current_count); the middleware calls it per
+  category; matches [3.7]-D.2.1's pure-function pattern.
+
+Note 13 — Boundary.
+  [3.10]-D.3.1 — [3.7]/[1.3] capacity cap ≠ [3.10] rate limit
+  (capacity cap bounds in-flight; rate limit bounds arrival); [3.8]
+  ad gate separate; [3.9] billing separate; dollar = numbers
+  amendable via .env + premium higher limits deferred.
+
+Note 14 — Pending appendiums triggered by [3.10].
+  [3.1] appendium A6 — A.3.1 API-level set + rate_limited (429) +
+  extras (retry_after_seconds, scope, limit) (C.1.1).
+  [1.3] appendium — D.1.2 bounded-queue deferral retired (B.5.1; rate
+  limits bound arrival).
+
+Note 15 — Aspects honoured.
+  Modularity — services/rate_limit/ + core/middleware/; the limiter a
+  pure function; the middleware a module.
+  Parallel CPU/GPU — no GPU-relevant work.
+  Monetization-readiness — rate limits are abuse protection; per-tier
+  higher limits deferred to dollar; the abuse guard is the precondition
+  for commercial scale.
+  Portability — no absolute paths; Redis keys structured.
+  Local-first — Redis is local; no cloud.
+  Reproducibility — the limiter is deterministic; config knobs
+  recorded.
+  Progressive activation — numbers as config (dollar may amend);
+  premium-differentiated limits (dollar); the bounded-queue retired.
+
+================================================================================
+WHERE (expanded)
+================================================================================
+
+STAGE
+  Phase 3 — WebApp Logic. Pipeline stage 3 — rate limiting & quotas.
+  The abuse guard. Last Phase 3 subsection. Sits above [3.7] (tier
+  enforcement), [3.8] (ad gate), [3.9] (billing); below Phase 4
+  frontend. The rate-limit layer bounds arrival across the API.
+
+POSITION
+  Phase 3, tenth subsection (last). Follows [3.1] (service contract),
+  [3.2] (bridge), [3.3] (auth), [3.4] (profile), [3.5] (session &
+  state), [3.6] (queue handling), [3.7] (tier enforcement), [3.8] (ad
+  serving integration), [3.9] (subscription & billing). Phase 3
+  complete after [3.10]. Next: Phase 4 (frontend) — or devTracker
+  generation.
+
+PREDECESSOR
+  [0.1] (multi-user + anonymous; two-tier freemium; aspects); [0.2]-
+  C.10.1 (Redis-backed rate limiter); [0.4]-E.3.1 (services/
+  rate_limit/ + core/); [1.3]-B.8.1 (anonymous per-IP); [1.3]-D.1.2
+  (bounded-queue deferral); [1.3]-D.8.1 (boundary); [3.1]-A.3.1
+  (error envelope); [3.1]-A.4.1 (429); [3.1]-A.8.1 (X-Request-ID);
+  [3.1]-B.10.1 (health endpoints); [3.2]-B.3.1 (client retry — 4xx
+  never); [3.3]-A.5.1 (login rate limit); [3.6]-B.6.2 (submission
+  rate limit); [3.7]-B.7.1 (anonymous = noob-equivalent); [3.7]-
+  D.5.1 (boundary).
+
+SUCCESSOR
+  Phase 4 frontend (the rate-limit message UI; retry_after_seconds
+  rendering); Phase 4 [4.4] download flow UI (429 rendering); Phase 4
+  [4.5] auth UI (login 429 rendering); devTracker (services/rate_
+  limit/limiter.py; core/middleware/rate_limit.py; the middleware
+  dispatch code; the constants entries; ERROR_USER_MESSAGES +
+  rate_limited entry); deployTracker (reverse proxy note — X-Forwarded-
+  For for IP extraction; HTTP/2 for SSE); dollarTracker (numbers
+  amendable via .env; premium higher limits deferred).
+
+================================================================================
+PURPOSE BLOCK
+================================================================================
+
+Input                : [0.1] objectives; [0.2]-C.10.1 (Redis-backed
+                       rate limiter); [0.4]-E.3.1 (services/rate_
+                       limit/ + core/); [1.3]-B.8.1/D.1.2/D.8.1
+                       (anonymous per-IP; bounded-queue deferral;
+                       boundary); [3.1]-A.3.1/A.4.1/A.8.1/B.10.1
+                       (envelope; 429; X-Request-ID; health exempts);
+                       [3.2]-B.3.1 (client retry); [3.3]-A.5.1 (login
+                       rate limit); [3.6]-B.6.2 (submission rate
+                       limit); [3.7]-B.7.1/D.5.1 (anonymous;
+                       boundary); engineer direction (confirm all
+                       recommendations).
+Processing           : settle the three categories; the middleware +
+                       path-based dispatch; the Redis keys; the
+                       sliding window log algorithm; the specific
+                       limits; tier independence; the bounded-queue
+                       deferral retirement; the 429 rate_limited
+                       shape; Retry-After header; the config keys;
+                       the exempts; the client behaviour; the module
+                       home; the pure-function interface; the
+                       boundary.
+Output               : the [3.10] spec — the abuse guard mechanism:
+                       categories; middleware; keys; window; limits;
+                       429 shape; config; exempts; module; boundary.
+Software / libraries : FastAPI (the middleware; the dispatch; the
+                       exception handler — 429 shape); Redis (the
+                       rate-limit keys; the sliding window log —
+                       ZADD/ZREMRANGEBYSCORE/ZCOUNT/EXPIRE; the
+                       session lookup for the per-user category);
+                       Pydantic (validation); Python uuid (unique
+                       ZSET member).
+Pipeline position    : pipeline stage 3 — rate limiting & quotas
+                       (Phase 3, last subsection).
+
+================================================================================
+DECISION RECORD
+================================================================================
+
+Condition / Situation-demands
+  [3.10] is the last Phase 3 subsection — the abuse guard. Six
+  designTracker deferrals point here: [0.2]-C.10.1 (Redis-backed rate
+  limiter); [1.3]-B.8.1 (anonymous per-IP); [1.3]-D.8.1 (boundary);
+  [3.3]-A.5.1 (login rate limit — no account lockout); [3.6]-B.6.2 +
+  [3.7]-D.5.1 (submission rate limit). [1.3]-D.1.2 deferred the
+  bounded-queue policy. [3.1] settled the error envelope + status
+  conventions + health endpoints; [3.2] the client retry (4xx never);
+  [3.7] the anonymous-equivalent gates; [3.9] the billing mechanism.
+  [3.10] settles the rate limit categories, the middleware, the keys
+  and window, the specific limits, the 429 shape, the config, the
+  exempts, the module home, the pure-function interface, and the
+  boundary.
+
+Suggestions (if any)
+  Part A — model: three categories (A.1.1); one middleware with path-
+    based dispatch (A.2.1); rate_limit:{scope}:{identifier} keys
+    (A.3.1); sliding window log (A.4.1).
+  Part B — limits: 20/min anon IP (B.1.1); 30/min user (B.2.1);
