@@ -1149,7 +1149,7 @@ PHASE 4 — FRONTEND  (provisional; amendable)
     How   : TBD — settled at 4.2.
     Where : pipeline stage 4 — visual language.
 
-[ ] 4.3  ANIMATION & TRANSITIONS
+[x] 4.3  ANIMATION & TRANSITIONS
     What  : Decide motion rules for UI feedback.
     Why   : Objective 7 — smooth animations.
     How   : TBD — settled at 4.3.
