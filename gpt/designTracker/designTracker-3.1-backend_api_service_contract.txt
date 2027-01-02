@@ -1588,3 +1588,46 @@ CHANGES
 ================================================================================
 END APPENDIUM A4
 ================================================================================
+
+
+
+
+
+================================================================================
+APPENDIUM A7 — amends [3.1]
+================================================================================
+Appended : 2027-01-02
+Amends   : [3.1] — Backend API & service contract (B.3.1 job detail
+           endpoint; B.2.1 job list endpoint — the job projection)
+Reason   : [4.4]-C.4.1 — the download flow UI needs two server facts per
+           job: ad_acked_at (skip the ad gate after a reload — one ad per
+           job, [3.8]-C.4.1) and file_deleted_at (show "Expired" instead
+           of a Download button, [1.5]-B.4.1 / C.1.1). Both exist on the
+           DB row ([3.8]-B.2.1; [1.5]-B.4.1) but were not in the settled
+           projection.
+
+CHANGES
+
+  A7.1  B.3.1 — the job detail projection gains ad_acked_at +
+        file_deleted_at
+        Was : job row projection — status, error_code, error_message,
+               metadata, timestamps, download_url (if completed)
+        Now : the projection above + ad_acked_at (timestamp | null) +
+               file_deleted_at (timestamp | null)
+
+  A7.2  B.2.1 — the job list rows gain the same two fields
+        Was : {items, next_cursor} — the list rows carry the job
+               projection
+        Now : the list rows carry the same projection + ad_acked_at +
+               file_deleted_at
+
+  A7.3  Note — both are server facts read with the existing row fetch
+        (no extra query). The client uses them for the ad-gate
+        precondition ([4.4]-C.5.1) and the "Expired" label ([4.4]-
+        C.6.1); the client stops guessing (a store copy of the ack; an
+        inferred expiry from created_at + RETENTION_HOURS).
+        Source: [4.4]-C.4.1.
+
+================================================================================
+END APPENDIUM A7
+================================================================================
